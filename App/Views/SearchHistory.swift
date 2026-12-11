@@ -49,6 +49,12 @@ private struct SearchHistoryModifier: ViewModifier {
         _raw = AppStorage(wrappedValue: "", SearchHistory.key(list))
     }
 
+    /// At the top on an iPhone too (#143): iOS 26 puts an iPhone's search field at the bottom,
+    /// under the Resume button, and away from where the history box shows.
+    private static var placement: SearchFieldPlacement {
+        DeviceKind.isPhone ? .navigationBarDrawer(displayMode: .always) : .automatic
+    }
+
     func body(content: Content) -> some View {
         content
             // The keyboard coming and going must not move the grid: starting a search keeps
@@ -56,7 +62,7 @@ private struct SearchHistoryModifier: ViewModifier {
             .ignoresSafeArea(.keyboard, edges: .bottom)
             // Inside `.searchable`, so it can read whether search is active.
             .background { SearchWatcher(text: $text, raw: $raw) }
-            .searchable(text: $text, prompt: prompt)
+            .searchable(text: $text, placement: Self.placement, prompt: prompt)
             .onSubmit(of: .search) { raw = SearchHistory.encode(SearchHistory.adding(text, to: SearchHistory.decode(raw))) }
     }
 }
@@ -196,6 +202,8 @@ private struct SearchHistoryBox: View {
     /// From the bottom of the status bar to just under the search field in the toolbar, as in
     /// the placement Zach approved (#109).
     private static let belowToolbar: CGFloat = 70
+    /// On an iPhone the field sits in a bar of its own at the top while searching (#143).
+    private static let belowPhoneField: CGFloat = 64
     /// Space kept between the box and the top of the keyboard.
     private static let keyboardGap: CGFloat = 24
     private static let rowHeight: CGFloat = 45
@@ -204,7 +212,7 @@ private struct SearchHistoryBox: View {
         GeometryReader { proxy in
             // The window's own inset, not the proxy's: the proxy ignores the safe area, so its
             // inset is zero and the box sat on top of the search field.
-            let top = panel.topInset + Self.belowToolbar
+            let top = panel.topInset + (DeviceKind.isPhone ? Self.belowPhoneField : Self.belowToolbar)
             let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             let bottom = min(height, panel.keyboardTop ?? .infinity) - Self.keyboardGap
             ZStack(alignment: .topTrailing) {
@@ -212,6 +220,8 @@ private struct SearchHistoryBox: View {
                     box(maxHeight: max(Self.rowHeight * 2, bottom - top))
                         .padding(.top, top)
                         .padding(.trailing, 16 + proxy.safeAreaInsets.trailing)
+                        // The phone's width, under its full-width search field (#143).
+                        .padding(.leading, DeviceKind.isPhone ? 16 + proxy.safeAreaInsets.leading : 0)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
             }
@@ -235,7 +245,8 @@ private struct SearchHistoryBox: View {
         .scrollBounceBehavior(.basedOnSize)
         // Up to about eight rows; more scroll.
         .frame(height: min(CGFloat(panel.terms.count) * Self.rowHeight + 12, 372, maxHeight))
-        .frame(width: 340)
+        .frame(width: DeviceKind.isPhone ? nil : 340)
+        .frame(maxWidth: DeviceKind.isPhone ? .infinity : nil)
         .clipShape(shape)
         .background { Color.clear.glassEffect(in: shape) }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panel.boxFrame = $0 }

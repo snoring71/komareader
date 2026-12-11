@@ -14,7 +14,7 @@ struct LibraryGridView: View {
     @AppStorage private var sort: SortOrder
     /// "asc" or "desc"; empty is the order's own direction.
     @AppStorage private var sortDirection: String
-    @AppStorage("coverSize") private var coverSize: Double = 150
+    @AppStorage("coverSize") private var coverSize: Double = LibraryGridView.defaultCoverSize
     @AppStorage(TitleGrid.books.key) private var showTitles = true
     /// The size while a pinch is in progress; saved to `coverSize` when it ends.
     @State private var pinchSize: Double?
@@ -97,7 +97,9 @@ struct LibraryGridView: View {
         return SortOrder.forBooks
     }
 
-    static let sizeRange: ClosedRange<Double> = 90...300
+    /// Three columns on an iPhone in portrait, about five on an iPad (#143).
+    static let defaultCoverSize: Double = DeviceKind.isPhone ? 105 : 150
+    static let sizeRange: ClosedRange<Double> = (DeviceKind.isPhone ? 70 : 90)...300
 
     private var size: Double { pinchSize ?? coverSize }
 
@@ -831,7 +833,7 @@ struct SeriesGridView: View {
         case .publishers: return model.catalog.publishers
         }
     }
-    @AppStorage("coverSize") private var coverSize: Double = 150
+    @AppStorage("coverSize") private var coverSize: Double = LibraryGridView.defaultCoverSize
     @AppStorage(TitleGrid.series.key) private var showTitles = true
     @Environment(\.coverStyle) private var style
     @Environment(\.colorScheme) private var colorScheme
