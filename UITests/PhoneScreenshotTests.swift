@@ -42,7 +42,11 @@ final class PhoneScreenshotTests: XCTestCase {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
             sleep(1)
             capture(app, "phone-03-search-history")
-            if app.buttons["Cancel"].firstMatch.exists { app.buttons["Cancel"].firstMatch.tap() }
+            // Out of search: Cancel, or the X beside the field on iOS 26.
+            for name in ["Cancel", "Close"] where app.buttons[name].firstMatch.exists {
+                app.buttons[name].firstMatch.tap()
+                break
+            }
             sleep(1)
         }
 

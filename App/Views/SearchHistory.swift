@@ -77,7 +77,8 @@ private struct SearchWatcher: View {
 
     var body: some View {
         let history = SearchHistory.decode(raw)
-        let shown = isSearching && text.isEmpty && !history.isEmpty
+        // Not over the reader: a book opened while searching left the box above it (#143).
+        let shown = isSearching && text.isEmpty && !history.isEmpty && model.openBook == nil
         Color.clear
             .onChange(of: shown, initial: true) { _, now in
                 model.searchHistoryShown = now

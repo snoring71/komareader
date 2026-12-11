@@ -32,10 +32,14 @@ final class ScreenshotTests: XCTestCase {
         if !firstBook.isHittable || firstBook.frame.maxY > app.frame.maxY - 120 {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.75))
                 .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.4)))
-            sleep(1)
+            // Until the scroll has come to rest: a tap on a grid still gliding only stops it.
+            sleep(2)
         }
         firstBook.tap()
         let page = app.otherElements["reader-page"].firstMatch
+        if !page.waitForExistence(timeout: 10), firstBook.isHittable {
+            firstBook.tap()
+        }
         XCTAssertTrue(page.waitForExistence(timeout: 20), "Reader did not open")
         sleep(2)
         // A book opened for the first time waits on its cover until the reader moves on.
