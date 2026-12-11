@@ -34,6 +34,7 @@ struct BookInfoView: View {
                     }
                     .fullScreenCover(isPresented: $editingCover) {
                         CoverEditorView(book: book, source: source, initialEdit: coverEdit)
+                            .environment(model)
                     }
                     .task(id: model.coverRevision[book.id]) {
                         let record = await model.record(for: book.id)

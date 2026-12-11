@@ -127,9 +127,11 @@ struct ReaderScreen: View {
         .sheet(isPresented: $showInfo) {
             BookInfoView(bookId: state.book.id, source: state.source)
                 .toggleStyle(MonoToggleStyle())
+                .environment(model)
         }
         .sheet(isPresented: $showCrop) {
             PageCropView(state: state)
+                .environment(model)
         }
         // Reading direction changed in Book Info while the book is open.
         .onChange(of: liveBook.direction) { _, direction in

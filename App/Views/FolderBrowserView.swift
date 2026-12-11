@@ -99,7 +99,7 @@ struct FolderBrowserView: View {
         .navigationTitle("Folders")
         .searchableWithHistory(text: $search, prompt: "Search folders", list: "folders")
         .toolbar { LibraryToolbar(sort: $sort, coverSize: $coverSize, showSettings: $showSettings, sortOptions: LibraryGridView.SortOrder.forGroups, sortsByName: true, showTitles: $showTitles) }
-        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()) }
+        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
     }
 
     private struct LetterAnchor {

@@ -480,7 +480,7 @@ struct LibraryGridView: View {
                         Label("Filter", systemImage: filter.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     }
                     .accessibilityIdentifier("library-filter")
-                    .popover(isPresented: $showFilter) { FilterPanel(filter: $filter) }
+                    .popover(isPresented: $showFilter) { FilterPanel(filter: $filter).environment(model) }
                 }
                 if case .readingList = item, !books.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
@@ -521,9 +521,9 @@ struct LibraryGridView: View {
         } message: { kind in
             Text(kind.message)
         }
-        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()) }
+        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
         .sheet(isPresented: $reordering) {
-            if case .readingList(let id) = item { ReadingListOrderView(listId: id) }
+            if case .readingList(let id) = item { ReadingListOrderView(listId: id).environment(model) }
         }
     }
 
@@ -891,7 +891,7 @@ struct SeriesGridView: View {
         .searchableWithHistory(text: $search, prompt: kind == .series ? "Search series" : kind == .authors ? "Search authors" : "Search publishers",
                                list: kind == .series ? "series" : kind == .authors ? "authors" : "publishers")
         .toolbar { LibraryToolbar(sort: $sort, coverSize: $coverSize, showSettings: $showSettings, sortOptions: LibraryGridView.SortOrder.forGroups, sortsByName: true, showTitles: $showTitles) }
-        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()) }
+        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
     }
 
     /// The catalog keeps series by name; the other orders go by each series' newest book.
