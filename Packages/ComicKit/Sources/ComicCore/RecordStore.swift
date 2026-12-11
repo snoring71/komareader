@@ -101,10 +101,21 @@ public final class RecordStore: @unchecked Sendable {
         for url in Self.itemURLs(in: books) where url.pathExtension == "json" {
             guard let data = Self.coordinatedRead(url),
                   let record = try? decoder.decode(BookRecord.self, from: data) else { complete = false; continue }
-            let before = read(bookId: record.bookId)?.cover
+            // One read of this folder's copy, and a write only if the merge changed it: a first
+            // import into iCloud goes over thousands of records.
+            let existing = read(bookId: record.bookId)
             do {
-                let merged = try write(record)
-                if let theirs = record.cover, merged.cover == theirs, before != theirs { theirCoverWon.insert(record.bookId) }
+                var merged = record
+                if let existing {
+                    merged = record.merged(with: existing)
+                    merged.file = record.file
+                    if merged != existing {
+                        try Self.coordinatedWrite(try RecordCoding.encoder().encode(merged), to: recordURL(bookId: record.bookId))
+                    }
+                } else {
+                    try Self.coordinatedWrite(data, to: recordURL(bookId: record.bookId))
+                }
+                if let theirs = record.cover, merged.cover == theirs, existing?.cover != theirs { theirCoverWon.insert(record.bookId) }
             } catch { complete = false }
         }
         let covers = other.appendingPathComponent("covers", isDirectory: true)

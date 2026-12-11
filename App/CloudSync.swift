@@ -11,6 +11,11 @@ import Observation
 /// - Counts what is still uploading or downloading, and the last error, for Settings (#139).
 ///
 /// Comics in the app's own `Books` folder and other libraries' data are left alone.
+///
+/// The query and everything it reports are handled on a background queue (`CloudSyncWatcher`):
+/// a big library has tens of thousands of files, and going over them on the main thread while
+/// a first upload ran froze the app. Only the totals and the changes come to the main thread,
+/// at most once a second.
 @MainActor
 @Observable
 final class CloudSync {
@@ -24,7 +29,7 @@ final class CloudSync {
     }
 
     /// What changed in the library's data folder since the last report.
-    struct Changes {
+    struct Changes: Sendable {
         var bookIds: Set<String> = []
         var coverIds: Set<String> = []
         var tags = false
@@ -32,6 +37,14 @@ final class CloudSync {
         var settings = false
 
         var isEmpty: Bool { bookIds.isEmpty && coverIds.isEmpty && !tags && !lists && !settings }
+    }
+
+    /// What the watcher reports.
+    struct Report: Sendable {
+        var uploading = 0
+        var downloading = 0
+        var error: String?
+        var changes = Changes()
     }
 
     private(set) var status: Status = .off("No library is open.")
@@ -54,21 +67,7 @@ final class CloudSync {
     /// Told about files that changed or arrived (not this device's own writes).
     @ObservationIgnored var onChanges: ((Changes) -> Void)?
 
-    @ObservationIgnored private var query: NSMetadataQuery?
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    @ObservationIgnored private var libraryId: String?
-    /// Every file of ours the query has listed, by path inside the data folder.
-    @ObservationIgnored private var items: [String: ItemState] = [:]
-    /// When each file's download was last asked for, so it is not asked again on every update.
-    @ObservationIgnored private var requested: [String: Date] = [:]
-    @ObservationIgnored private var gathered = false
-
-    private struct ItemState {
-        var isCurrent: Bool
-        var isUploaded: Bool
-        var changed: Date?
-        var error: String?
-    }
+    @ObservationIgnored private var watcher: CloudSyncWatcher?
 
     /// Why sync is off when the app has no iCloud folder.
     static func reasonOff() -> String {
@@ -88,36 +87,17 @@ final class CloudSync {
             status = .off(Self.reasonOff())
             return
         }
-        self.libraryId = libraryId
         status = .starting
-        let query = NSMetadataQuery()
-        query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
-        query.predicate = NSPredicate(format: "%K LIKE '*'", NSMetadataItemFSNameKey)
-        query.notificationBatchingInterval = 1
-        let center = NotificationCenter.default
-        observers = [
-            center.addObserver(forName: .NSMetadataQueryDidFinishGathering, object: query, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.gatherAll() }
-            },
-            center.addObserver(forName: .NSMetadataQueryDidUpdate, object: query, queue: .main) { [weak self] note in
-                let changed = (note.userInfo?[NSMetadataQueryUpdateChangedItemsKey] as? [NSMetadataItem] ?? [])
-                    + (note.userInfo?[NSMetadataQueryUpdateAddedItemsKey] as? [NSMetadataItem] ?? [])
-                let removed = note.userInfo?[NSMetadataQueryUpdateRemovedItemsKey] as? [NSMetadataItem] ?? []
-                MainActor.assumeIsolated { self?.update(changed: changed, removed: removed) }
-            },
-        ]
-        self.query = query
-        query.start()
+        let watcher = CloudSyncWatcher(libraryId: libraryId) { [weak self] report in
+            Task { @MainActor in self?.receive(report) }
+        }
+        self.watcher = watcher
+        watcher.start()
     }
 
     func stop() {
-        query?.stop()
-        query = nil
-        for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        observers = []
-        items = [:]
-        requested = [:]
-        gathered = false
+        watcher?.stop()
+        watcher = nil
         uploading = 0
         downloading = 0
         lastError = nil
@@ -125,14 +105,111 @@ final class CloudSync {
 
     /// Pauses updates while the app is in the background, as Apple asks.
     func setActive(_ active: Bool) {
-        guard let query else { return }
-        if active { query.enableUpdates() } else { query.disableUpdates() }
+        watcher?.setActive(active)
     }
 
     /// Sync Now: asks again for every file that is not up to date, and goes over the whole list.
     func syncNow() {
-        requested = [:]
-        if gathered { gatherAll() }
+        watcher?.syncNow()
+    }
+
+    private func receive(_ report: Report) {
+        guard watcher != nil else { return }
+        if uploading != report.uploading { uploading = report.uploading }
+        if downloading != report.downloading { downloading = report.downloading }
+        if lastError != report.error { lastError = report.error }
+        let newStatus: Status = report.uploading + report.downloading > 0 ? .syncing : .upToDate
+        if status != newStatus { status = newStatus }
+        if !report.changes.isEmpty {
+            lastReceived = Date()
+            onChanges?(report.changes)
+        }
+    }
+}
+
+/// The metadata query behind `CloudSync`, run on its own serial queue. Its state is touched
+/// only on that queue.
+final class CloudSyncWatcher: @unchecked Sendable {
+    private let libraryId: String
+    private let report: @Sendable (CloudSync.Report) -> Void
+    private let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .utility
+        queue.name = "CloudSync"
+        return queue
+    }()
+    private var query: NSMetadataQuery?
+    private var observers: [NSObjectProtocol] = []
+    /// Every file of ours the query has listed, by path inside the data folder.
+    private var items: [String: ItemState] = [:]
+    /// When each file's download was last asked for, so it is not asked again on every update.
+    private var requested: [String: Date] = [:]
+    private var gathered = false
+    /// Changes not yet sent. Reports go at most once a second.
+    private var pending = CloudSync.Changes()
+    private var lastReport = Date.distantPast
+    private var reportScheduled = false
+
+    private struct ItemState {
+        var isCurrent: Bool
+        var isUploaded: Bool
+        var changed: Date?
+        var error: String?
+    }
+
+    init(libraryId: String, report: @escaping @Sendable (CloudSync.Report) -> Void) {
+        self.libraryId = libraryId
+        self.report = report
+    }
+
+    func start() {
+        queue.addOperation { [self] in
+            let query = NSMetadataQuery()
+            query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
+            query.predicate = NSPredicate(format: "%K LIKE '*'", NSMetadataItemFSNameKey)
+            query.notificationBatchingInterval = 2
+            query.operationQueue = queue
+            let center = NotificationCenter.default
+            observers = [
+                center.addObserver(forName: .NSMetadataQueryDidFinishGathering, object: query, queue: queue) { [weak self] _ in
+                    self?.gatherAll()
+                },
+                center.addObserver(forName: .NSMetadataQueryDidUpdate, object: query, queue: queue) { [weak self] note in
+                    let changed = (note.userInfo?[NSMetadataQueryUpdateChangedItemsKey] as? [NSMetadataItem] ?? [])
+                        + (note.userInfo?[NSMetadataQueryUpdateAddedItemsKey] as? [NSMetadataItem] ?? [])
+                    let removed = note.userInfo?[NSMetadataQueryUpdateRemovedItemsKey] as? [NSMetadataItem] ?? []
+                    self?.update(changed: changed, removed: removed)
+                },
+            ]
+            self.query = query
+            query.start()
+        }
+    }
+
+    func stop() {
+        queue.addOperation { [self] in
+            query?.stop()
+            query = nil
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+            observers = []
+            items = [:]
+            requested = [:]
+        }
+    }
+
+    func setActive(_ active: Bool) {
+        queue.addOperation { [self] in
+            guard let query else { return }
+            if active { query.enableUpdates() } else { query.disableUpdates() }
+        }
+    }
+
+    func syncNow() {
+        queue.addOperation { [self] in
+            requested = [:]
+            if gathered { gatherAll() }
+        }
     }
 
     // MARK: Query results
@@ -143,85 +220,99 @@ final class CloudSync {
         defer { query.enableUpdates() }
         let first = !gathered
         gathered = true
-        var changes = Changes()
         var toDownload: [URL] = []
-        for case let item as NSMetadataItem in query.results {
-            note(item, changes: &changes, toDownload: &toDownload, report: !first)
+        for index in 0..<query.resultCount {
+            guard let item = query.result(at: index) as? NSMetadataItem else { continue }
+            note(item, toDownload: &toDownload, report: !first)
         }
-        finish(changes, toDownload: toDownload)
+        finish(toDownload: toDownload, now: true)
     }
 
     private func update(changed: [NSMetadataItem], removed: [NSMetadataItem]) {
-        guard gathered else { return }
-        var changes = Changes()
+        guard gathered, query != nil else { return }
         var toDownload: [URL] = []
-        for item in changed { note(item, changes: &changes, toDownload: &toDownload, report: true) }
+        for item in changed { note(item, toDownload: &toDownload, report: true) }
         for item in removed {
-            guard let url = item.value(forAttribute: NSMetadataItemURLKey) as? URL, let path = relativePath(of: url) else { continue }
-            items[path] = nil
-            requested[path] = nil
+            guard let path = item.value(forAttribute: NSMetadataItemPathKey) as? String,
+                  let relative = relativePath(of: path) else { continue }
+            items[relative] = nil
+            requested[relative] = nil
         }
-        finish(changes, toDownload: toDownload)
+        finish(toDownload: toDownload, now: false)
     }
 
-    private func finish(_ changes: Changes, toDownload: [URL]) {
+    private func finish(toDownload: [URL], now: Bool) {
         if !toDownload.isEmpty {
-            Task.detached(priority: .utility) {
-                let fm = FileManager()
-                for url in toDownload { try? fm.startDownloadingUbiquitousItem(at: url) }
+            let fm = FileManager()
+            for url in toDownload { try? fm.startDownloadingUbiquitousItem(at: url) }
+        }
+        guard !reportScheduled else { return }
+        let wait = 1 - Date().timeIntervalSince(lastReport)
+        if now || wait <= 0 {
+            sendReport()
+        } else {
+            reportScheduled = true
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self else { return }
+                self.queue.addOperation { self.sendReport() }
             }
         }
-        var up = 0, down = 0
-        var error: String?
+    }
+
+    private func sendReport() {
+        reportScheduled = false
+        guard query != nil else { return }
+        lastReport = Date()
+        var result = CloudSync.Report()
         for state in items.values {
-            if !state.isUploaded { up += 1 }
-            if !state.isCurrent { down += 1 }
-            if error == nil, let message = state.error { error = message }
+            if !state.isUploaded { result.uploading += 1 }
+            if !state.isCurrent { result.downloading += 1 }
+            if result.error == nil, let message = state.error { result.error = message }
         }
-        if uploading != up { uploading = up }
-        if downloading != down { downloading = down }
-        if lastError != error { lastError = error }
-        let newStatus: Status = up + down > 0 ? .syncing : .upToDate
-        if status != newStatus { status = newStatus }
-        if !changes.isEmpty {
-            lastReceived = Date()
-            onChanges?(changes)
-        }
+        result.changes = pending
+        pending = CloudSync.Changes()
+        report(result)
     }
 
     /// Records one item's state; asks for its download if it is not up to date, and adds it
-    /// to `changes` if it arrived or changed (and `report` is set).
-    private func note(_ item: NSMetadataItem, changes: inout Changes, toDownload: inout [URL], report: Bool) {
-        guard let url = item.value(forAttribute: NSMetadataItemURLKey) as? URL,
-              let path = relativePath(of: url), let kind = kind(of: path) else { return }
+    /// to the pending changes if it arrived or changed (and `report` is set).
+    private func note(_ item: NSMetadataItem, toDownload: inout [URL], report: Bool) {
+        // The path first: other files are skipped without reading anything else.
+        guard let path = item.value(forAttribute: NSMetadataItemPathKey) as? String,
+              let relative = relativePath(of: path), let kind = kind(of: relative) else { return }
         let downloadStatus = item.value(forAttribute: NSMetadataUbiquitousItemDownloadingStatusKey) as? String
         let isCurrent = downloadStatus == NSMetadataUbiquitousItemDownloadingStatusCurrent
         let isUploaded = (item.value(forAttribute: NSMetadataUbiquitousItemIsUploadedKey) as? Bool) ?? true
-        let hasConflicts = (item.value(forAttribute: NSMetadataUbiquitousItemHasUnresolvedConflictsKey) as? Bool) ?? false
         let changed = item.value(forAttribute: NSMetadataItemFSContentChangeDateKey) as? Date
-        let uploadError = item.value(forAttribute: NSMetadataUbiquitousItemUploadingErrorKey) as? NSError
-        let downloadError = item.value(forAttribute: NSMetadataUbiquitousItemDownloadingErrorKey) as? NSError
-        let previous = items[path]
-        items[path] = ItemState(isCurrent: isCurrent, isUploaded: isUploaded, changed: changed,
-                                error: (uploadError ?? downloadError)?.localizedDescription)
+        var error: String?
+        if !isUploaded {
+            error = (item.value(forAttribute: NSMetadataUbiquitousItemUploadingErrorKey) as? NSError)?.localizedDescription
+        }
+        if !isCurrent, error == nil {
+            error = (item.value(forAttribute: NSMetadataUbiquitousItemDownloadingErrorKey) as? NSError)?.localizedDescription
+        }
+        let previous = items[relative]
+        items[relative] = ItemState(isCurrent: isCurrent, isUploaded: isUploaded, changed: changed, error: error)
 
         if !isCurrent {
-            if let asked = requested[path], Date().timeIntervalSince(asked) < 120 { return }
-            requested[path] = Date()
-            toDownload.append(url)
+            if let asked = requested[relative], Date().timeIntervalSince(asked) < 120 { return }
+            requested[relative] = Date()
+            toDownload.append(URL(fileURLWithPath: path))
             return
         }
-        requested[path] = nil
+        requested[relative] = nil
+        guard report else { return }
         // Arrived, or changed since the last look. A file this device has just written is still
         // waiting to upload: the app already has that change.
         let arrived = previous.map { !$0.isCurrent || $0.changed != changed } ?? true
-        guard report, hasConflicts || (arrived && isUploaded) else { return }
+        let hasConflicts = (item.value(forAttribute: NSMetadataUbiquitousItemHasUnresolvedConflictsKey) as? Bool) ?? false
+        guard hasConflicts || (arrived && isUploaded) else { return }
         switch kind {
-        case .record(let id): changes.bookIds.insert(id)
-        case .cover(let id): changes.coverIds.insert(id)
-        case .tags: changes.tags = true
-        case .lists: changes.lists = true
-        case .settings: changes.settings = true
+        case .record(let id): pending.bookIds.insert(id)
+        case .cover(let id): pending.coverIds.insert(id)
+        case .tags: pending.tags = true
+        case .lists: pending.lists = true
+        case .settings: pending.settings = true
         }
     }
 
@@ -229,17 +320,16 @@ final class CloudSync {
         case record(String), cover(String), tags, lists, settings
     }
 
-    /// The path inside the data folder (`Libraries/<id>/books/<bookId>.json`), from the part
-    /// after the container's `Documents` folder.
-    private func relativePath(of url: URL) -> String? {
-        let parts = url.standardizedFileURL.pathComponents
-        guard let documents = parts.lastIndex(of: "Documents"), documents + 1 < parts.count else { return nil }
-        return parts[(documents + 1)...].joined(separator: "/")
+    /// The path inside the data folder (`Libraries/<id>/books/<bookId>.json`): the part after
+    /// the container's `Documents` folder.
+    private func relativePath(of path: String) -> String? {
+        guard let range = path.range(of: "/Documents/", options: .backwards) else { return nil }
+        return String(path[range.upperBound...])
     }
 
     private func kind(of path: String) -> Kind? {
-        let parts = path.split(separator: "/").map(String.init)
-        if parts == [SyncedSettings.fileName] { return .settings }
+        if path == SyncedSettings.fileName { return .settings }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count >= 3, parts[0] == "Libraries", parts[1] == libraryId else { return nil }
         switch (parts.count, parts[2]) {
         case (3, "tags.json"): return .tags
