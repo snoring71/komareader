@@ -9,6 +9,7 @@ struct ReaderScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.coverStyle) private var coverStyle
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @State private var state: ReaderState
     @State private var scrubPage: Double = 0
     @State private var isScrubbing = false
@@ -46,7 +47,7 @@ struct ReaderScreen: View {
     private var liveBook: Book { model.books.first { $0.id == state.book.id } ?? state.book }
 
     var body: some View {
-        GeometryReader { geo in
+        GeometryReader { _ in
             ZStack {
                 Color(uiColor: state.background.uiColor ?? .black).ignoresSafeArea()
                 PageViewer(state: state)
@@ -90,8 +91,24 @@ struct ReaderScreen: View {
                         .zIndex(4)
                 }
             }
-            .onAppear { state.setLandscape(geo.size.width > geo.size.height) }
-            .onChange(of: geo.size) { _, size in state.setLandscape(size.width > size.height) }
+        }
+        // Measured on a layer that ignores the keyboard: a keyboard (ours, or another app's in
+        // Split View or Slide Over) shortens the safe area, which made a portrait window measure
+        // as landscape and switch to two pages. The controls above still move up for it.
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { state.setLandscape(geo.size.width > geo.size.height) }
+                    // Only while the app is in front: iOS resizes a backgrounded app to the
+                    // other orientation for its App Switcher snapshots, which flipped the layout.
+                    .onChange(of: geo.size) { _, size in
+                        if scenePhase == .active { state.setLandscape(size.width > size.height) }
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase == .active { state.setLandscape(geo.size.width > geo.size.height) }
+                    }
+            }
+            .ignoresSafeArea(.keyboard)
         }
         .opacity(closing ? 0 : 1)
         .scaleEffect(closing ? 0.96 : 1)

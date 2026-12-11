@@ -51,6 +51,10 @@ final class ReaderState {
     /// The images grouped as the two-page layout would show them, for the crop editor.
     @ObservationIgnored private var pairs: [[Int]] = []
     @ObservationIgnored private var isLandscape = false
+    /// The page the reader was on before a layout change put it in a spread with its
+    /// neighbour, so turning back (portrait again, keyboard gone) returns to that page
+    /// rather than the spread's first one. Cleared when the reader turns a page.
+    @ObservationIgnored private var layoutAnchor: DisplayPage?
     @ObservationIgnored private var widePages: Set<Int> = []
     @ObservationIgnored private var sizeTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
@@ -336,8 +340,10 @@ final class ReaderState {
     }
 
     private func relayout() {
-        let shown = currentDisplayPages.first
-        rebuild(keeping: currentPage, preferring: shown)
+        let current = currentDisplayPages
+        let shown = layoutAnchor.flatMap { current.contains($0) ? $0 : nil } ?? current.first
+        rebuild(keeping: shown?.page ?? currentPage, preferring: shown)
+        layoutAnchor = shown
         layoutVersion += 1
         prefetch()
     }
@@ -416,6 +422,7 @@ final class ReaderState {
         let clamped = min(max(0, spread), max(0, spreads.count - 1))
         guard clamped != currentSpread else { return }
         currentSpread = clamped
+        layoutAnchor = nil
         pageDidChange()
     }
 
