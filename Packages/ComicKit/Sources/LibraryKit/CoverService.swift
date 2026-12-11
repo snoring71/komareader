@@ -212,12 +212,16 @@ public actor CoverService {
         var record = store.read(bookId: book.id)
             ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
         if let edit = record.cover, !edit.isDefault { return nil }
+        // Another device's edited cover is already here (its record may still be on its way).
+        if FileManager.default.fileExists(atPath: store.coverURL(bookId: book.id, custom: true).path) { return nil }
         guard let crop = ImageAnalysis.marginCrop(of: page),
               let trimmed = CoverRenderer.crop(page, to: crop),
               let jpeg = try? coverJPEG(trimmed) else { return nil }
         do {
             try store.writeCover(jpeg, bookId: book.id, custom: true)
-            record.cover = BookRecord.CoverEdit(page: 0, crop: crop)
+            // Dated as old as can be, so any cover the user edits or resets on any device wins
+            // the merge over a trim a device worked out by itself, whenever it did.
+            record.cover = BookRecord.CoverEdit(page: 0, crop: crop, updatedAt: BookRecord.CoverEdit.automaticDate)
             try store.write(record)
             return jpeg
         } catch {

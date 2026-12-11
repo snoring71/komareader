@@ -96,15 +96,31 @@ public final class RecordStore: @unchecked Sendable {
         let decoder = RecordCoding.decoder()
         var complete = true
         let books = other.appendingPathComponent("books", isDirectory: true)
+        // Books whose cover edit came from the other folder: its edited cover image goes with it.
+        var theirCoverWon = Set<String>()
         for url in Self.itemURLs(in: books) where url.pathExtension == "json" {
             guard let data = Self.coordinatedRead(url),
                   let record = try? decoder.decode(BookRecord.self, from: data) else { complete = false; continue }
-            do { try write(record) } catch { complete = false }
+            let before = read(bookId: record.bookId)?.cover
+            do {
+                let merged = try write(record)
+                if let theirs = record.cover, merged.cover == theirs, before != theirs { theirCoverWon.insert(record.bookId) }
+            } catch { complete = false }
         }
         let covers = other.appendingPathComponent("covers", isDirectory: true)
+        for id in theirCoverWon {
+            // Their edit is the default cover (a reset): no edited image should stay.
+            let theirCustom = covers.appendingPathComponent("\(id).custom.jpg")
+            let theirPlaceholder = covers.appendingPathComponent(".\(id).custom.jpg.icloud")
+            if !fileManager.fileExists(atPath: theirCustom.path), !fileManager.fileExists(atPath: theirPlaceholder.path) {
+                try? deleteCover(bookId: id, custom: true)
+            }
+        }
         for url in Self.itemURLs(in: covers) where url.pathExtension == "jpg" {
             let target = coversDirectory.appendingPathComponent(url.lastPathComponent)
-            if fileManager.fileExists(atPath: target.path) { continue }
+            let name = url.lastPathComponent
+            let wins = name.hasSuffix(".custom.jpg") && theirCoverWon.contains(String(name.dropLast(".custom.jpg".count)))
+            if fileManager.fileExists(atPath: target.path), !wins { continue }
             guard let data = Self.coordinatedRead(url) else { complete = false; continue }
             do { try Self.coordinatedWrite(data, to: target) } catch { complete = false }
         }

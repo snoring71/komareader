@@ -213,6 +213,10 @@ public struct BookRecord: Codable, Equatable, Sendable {
             self.updatedAt = updatedAt
         }
 
+        /// The date given to edits the app makes by itself (automatic margin trim), so a
+        /// person's edit or reset on any device always wins the merge.
+        public static let automaticDate = Date(timeIntervalSince1970: 0)
+
         /// The first page, uncropped and upright: the same as having no edit.
         public var isDefault: Bool { page == 0 && rotation % 360 == 0 && crop == [0, 0, 1, 1] }
     }
