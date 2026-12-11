@@ -237,6 +237,10 @@ private struct LiftMenuHostView: UIViewRepresentable {
 
         // MARK: UIContextMenuInteractionDelegate
 
+        /// A Mac (#145) opens the menu at the pointer on a right-click, with no lifted copy of
+        /// the tile, so there the tile stays as it is: hiding it left a blank space.
+        private static let liftsTile = !ProcessInfo.processInfo.isiOSAppOnMac
+
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                     configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
             guard let registry else { return nil }
@@ -244,7 +248,7 @@ private struct LiftMenuHostView: UIViewRepresentable {
             guard let id = registry.id(at: point), let entry = registry.entries[id], let menu = entry.menu?() else { return nil }
             // The lifted tile grows into a large view of its cover beside the menu.
             var large: UIContextMenuContentPreviewProvider?
-            if let image = entry.coverImage?() {
+            if Self.liftsTile, let image = entry.coverImage?() {
                 let screen = window?.bounds ?? self.bounds
                 // The cover's shape in the grid, so a wide image is cropped the same way.
                 let aspect = entry.cover.isNull || entry.cover.height == 0 ? nil : entry.cover.width / entry.cover.height
@@ -258,7 +262,7 @@ private struct LiftMenuHostView: UIViewRepresentable {
                                     highlightPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {
             // The lifted copy starts exactly over the tile, so the tile hides now, before the
             // zoom starts: otherwise both show while it grows, a double image.
-            let preview = preview(for: identifier)
+            let preview = Self.liftsTile ? preview(for: identifier) : nil
             if let id = identifier as? String {
                 registry?.menuStarted(id)
                 if preview != nil { registry?.lifted = id }
@@ -290,6 +294,7 @@ private struct LiftMenuHostView: UIViewRepresentable {
             // From the large cover, only the cover goes back: UIKit cross-fades the large view
             // into this one, and the same picture on both sides keeps that from showing (with
             // the icon row in it, the two showed through each other as a flash).
+            guard Self.liftsTile else { return nil }
             if let id = identifier as? String, let landing = coverPreview(for: id) {
                 registry?.landing = id
                 registry?.lifted = nil
@@ -313,6 +318,7 @@ private struct LiftMenuHostView: UIViewRepresentable {
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                     willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                     animator: UIContextMenuInteractionAnimating?) {
+            guard Self.liftsTile else { return }
             registry?.lifted = configuration.identifier as? String
         }
 
