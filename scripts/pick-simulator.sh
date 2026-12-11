@@ -3,9 +3,9 @@
 #   scripts/pick-simulator.sh          an iPad (prefers iPad Pro 13-inch)
 #   scripts/pick-simulator.sh iPhone   an iPhone (prefers a 6.3-inch iPhone 17 Pro or 16 Pro)
 set -euo pipefail
-KIND="${1:-iPad}" xcrun simctl list devices available --json | python3 -c '
+xcrun simctl list devices available --json | python3 -c '
 import json, os, sys, re
-kind = os.environ["KIND"]
+kind = sys.argv[1]
 data = json.load(sys.stdin)["devices"]
 def ver(rt):
     m = re.search(r"iOS-(\d+)-(\d+)", rt)
@@ -21,4 +21,4 @@ for rt in runtimes:
         preferred = [d for d in devices if re.fullmatch(r"iPhone 1[6-9] Pro", d["name"])]
     print((preferred or devices)[0]["udid"]); sys.exit(0)
 sys.exit("No " + kind + " simulator with iOS 26 or later")
-'
+' "${1:-iPad}"
