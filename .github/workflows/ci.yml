@@ -17,7 +17,8 @@ jobs:
   build-and-test:
     name: Build, test and screenshot
     runs-on: macos-26
-    timeout-minutes: 45
+    # The iPad UI tests take about 25 minutes and the iPhone run about 15 (#143).
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
