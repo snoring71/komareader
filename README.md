@@ -1,6 +1,7 @@
 # Comic Reader
 
-A native comic and manga reader for iPad (iPadOS 26+, Liquid Glass), built in SwiftUI.
+A native comic and manga reader for iPad and iPhone (iOS 26+, Liquid Glass), built in SwiftUI. The
+iPad app also runs on Apple Silicon Macs.
 
 - Your library is any iCloud Drive folder you pick (for example `iCloud Drive/Comics`). Books
   show up whether or not they are downloaded, and you can download or remove each one from the
@@ -53,10 +54,28 @@ Package tests run with `swift test` in `Packages/ComicKit`. Launch the app with 
 argument to use a generated sample library; add `-demoCount 10000` for 10,000 extra small books
 to test the grid at scale (Product › Scheme › Edit Scheme › Arguments).
 
+## iPhone and Mac
+
+The same app runs on iPhone (#143) and, as a "Designed for iPad" app, on Macs with Apple Silicon
+(#145). There is no separate Mac app.
+
+- **iPhone:** pick an iPhone (or an iPhone simulator) as the run destination in Xcode. The
+  library starts with smaller covers (three columns in portrait), search sits at the top, and the
+  reader's menu bar splits into two rows when it doesn't fit across.
+- **Mac:** pick **My Mac (Designed for iPad)** as the run destination. A free Apple ID can run it
+  on your own Mac with `FREE_ACCOUNT=1 xcodegen generate`, as on an iPad. Right-click opens the
+  library's long-press menus, a trackpad pinch resizes the grid, and the reader takes the keyboard
+  (#144): ← and → turn pages like taps on that side, Space and Shift-Space go forward and back,
+  and Escape closes a panel or the book.
+- **App Store and TestFlight:** iPhone comes with the same build. For Macs, App Store Connect ›
+  the app › Pricing and Availability › "iPhone and iPad Apps on Apple Silicon Macs" must be on
+  (it is by default); TestFlight builds then install on a Mac through the TestFlight Mac app.
+
 ## CI
 
 - **CI** (`.github/workflows/ci.yml`) runs on every push and pull request on a GitHub macOS runner:
-  package tests, then the app's UI test on an iPad simulator. Screenshots are attached to the run
+  package tests, then the app's UI test on an iPad simulator, then a short iPhone screenshot test
+  (`PhoneScreenshotTests`) on an iPhone simulator. Screenshots are attached to the run
   as the `screenshots` artifact.
 - **TestFlight** (`.github/workflows/testflight.yml`) archives, signs and uploads a build on every
   push to `main` once the App Store Connect secrets are set (see the comments in the workflow).

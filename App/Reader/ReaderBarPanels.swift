@@ -14,6 +14,15 @@ private struct BarPanel<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
+        // Scrolls when the screen is shorter than the panel: an iPhone in landscape (#143).
+        ViewThatFits(in: .vertical) {
+            panel
+            ScrollView { panel }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var panel: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title)
                 .font(.headline)

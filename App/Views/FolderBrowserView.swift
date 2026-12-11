@@ -9,7 +9,7 @@ struct FolderBrowserView: View {
     @State private var search = ""
     @State private var showSettings = false
     @AppStorage("folderSortOrder") private var sort: LibraryGridView.SortOrder = .title
-    @AppStorage("coverSize") private var coverSize: Double = 150
+    @AppStorage("coverSize") private var coverSize: Double = LibraryGridView.defaultCoverSize
     @AppStorage(TitleGrid.folders.key) private var showTitles = true
     /// Keeps the grid's place for the session, for coming back to it (#105).
     @State private var keeper = ScrollKeeper()
@@ -99,7 +99,7 @@ struct FolderBrowserView: View {
         .navigationTitle("Folders")
         .searchableWithHistory(text: $search, prompt: "Search folders", list: "folders")
         .toolbar { LibraryToolbar(sort: $sort, coverSize: $coverSize, showSettings: $showSettings, sortOptions: LibraryGridView.SortOrder.forGroups, sortsByName: true, showTitles: $showTitles) }
-        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()) }
+        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
     }
 
     private struct LetterAnchor {

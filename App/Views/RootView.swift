@@ -81,28 +81,37 @@ struct RootView: View {
             let open = presented.open
             ReaderScreen(book: open.book, source: open.source, options: open.options, defaults: model.readerDefaults, handOff: open.handOff, intro: open.intro, bookmarks: open.bookmarks)
                 .toggleStyle(MonoToggleStyle())
+                // Handed in again: a Mac running the iPad app (#145) presented the reader
+                // without the app's environment and crashed.
+                .environment(model)
                 .id(open.id)
         }
         .sheet(item: $model.bookInfo) { ref in
             BookInfoView(bookId: ref.id)
                 .toggleStyle(MonoToggleStyle())
+                .environment(model)
         }
         .sheet(item: $model.tagEditor) { request in
             TagEditorView(bookIds: request.ids)
+                .environment(model)
         }
         .sheet(item: $model.smartEditor) { request in
             SmartListEditor(listId: request.listId, initial: request.filter)
                 .toggleStyle(MonoToggleStyle())
+                .environment(model)
         }
         .sheet(item: $model.listPicker) { request in
             ReadingListPicker(bookIds: request.ids)
+                .environment(model)
         }
         .sheet(item: $model.dataEditor) { request in
             BookDataEditorView(bookIds: request.ids, seriesName: request.seriesName)
                 .toggleStyle(MonoToggleStyle())
+                .environment(model)
         }
         .fullScreenCover(item: $model.coverEditor) { request in
             CoverEditorView(book: request.book, initialEdit: request.initialEdit)
+                .environment(model)
         }
         .alert("Something went wrong", isPresented: Binding(
             get: { model.errorMessage != nil },

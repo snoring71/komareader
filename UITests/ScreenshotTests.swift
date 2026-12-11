@@ -29,13 +29,19 @@ final class ScreenshotTests: XCTestCase {
 
         // In landscape the All Books heading pushes this book's row to the bottom edge, where a
         // tap lands under the Resume button or off screen. Bring it up into view first.
-        if !firstBook.isHittable || firstBook.frame.maxY > app.frame.maxY - 120 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.75))
-                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.4)))
-            sleep(1)
+        // Continue Reading (left by the tests before this one) can push the row lower still.
+        for _ in 0..<4 where !firstBook.isHittable || firstBook.frame.maxY > app.frame.maxY - 120 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+            // Until the scroll has come to rest: a tap on a grid still gliding only stops it.
+            sleep(2)
         }
         firstBook.tap()
         let page = app.otherElements["reader-page"].firstMatch
+        if !page.waitForExistence(timeout: 10), firstBook.isHittable {
+            firstBook.tap()
+        }
         XCTAssertTrue(page.waitForExistence(timeout: 20), "Reader did not open")
         sleep(2)
         // A book opened for the first time waits on its cover until the reader moves on.

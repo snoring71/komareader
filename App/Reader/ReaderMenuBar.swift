@@ -161,25 +161,22 @@ extension ReaderBarItem {
 /// A glass capsule of icon buttons under the book's title.
 struct ReaderMenuBar: View {
     let items: [ReaderBarItem]
-    @State private var openPanel: String?
+    /// The item whose panel is open. The reader keeps it, so Escape closes a panel before the book.
+    @Binding var openPanel: String?
     @State private var announcement: String?
     @State private var announcementTask: Task<Void, Never>?
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0, items[index - 1].group != item.group {
-                    Capsule()
-                        .fill(.secondary.opacity(0.45))
-                        .frame(width: 1, height: 22)
-                        .padding(.horizontal, 7)
-                }
-                cell(item)
+        // One row where it fits; on a narrow screen (an iPhone in portrait, a slim Split View
+        // window) two rows, split at a divider (#143).
+        ViewThatFits(in: .horizontal) {
+            row(items)
+            let split = Self.splitIndex(items)
+            VStack(spacing: 18) {
+                row(Array(items[..<split]))
+                row(Array(items[split...]))
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .glassEffect(in: .capsule)
         // A container of its own, so its identifier doesn't replace each button's.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader-menu-bar")
@@ -200,6 +197,36 @@ struct ReaderMenuBar: View {
         }
         .animation(.easeInOut(duration: 0.25), value: announcement)
         .onDisappear { announcementTask?.cancel() }
+    }
+
+    /// One glass capsule of items, with a divider between groups.
+    private func row(_ items: [ReaderBarItem]) -> some View {
+        HStack(spacing: 2) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0, items[index - 1].group != item.group {
+                    Capsule()
+                        .fill(.secondary.opacity(0.45))
+                        .frame(width: 1, height: 22)
+                        .padding(.horizontal, 7)
+                }
+                cell(item)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .glassEffect(in: .capsule)
+        .fixedSize()
+    }
+
+    /// Where two rows split: at the group boundary nearest the middle, the first row the
+    /// longer one on a tie.
+    static func splitIndex(_ items: [ReaderBarItem]) -> Int {
+        let boundaries = items.indices.dropFirst().filter { items[$0 - 1].group != items[$0].group }
+        let middle = Double(items.count) / 2
+        return boundaries.min { a, b in
+            let da = abs(Double(a) - middle), db = abs(Double(b) - middle)
+            return da == db ? a > b : da < db
+        } ?? max(1, items.count / 2)
     }
 
     @ViewBuilder

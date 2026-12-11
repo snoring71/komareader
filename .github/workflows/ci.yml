@@ -17,7 +17,8 @@ jobs:
   build-and-test:
     name: Build, test and screenshot
     runs-on: macos-26
-    timeout-minutes: 45
+    # The iPad UI tests take about 25 minutes and the iPhone run about 15 (#143).
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -62,11 +63,32 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | tee build/xcodebuild.log | grep -E "error:|warning: unhandled|Test Case|\*\* (BUILD|TEST)" || exit ${PIPESTATUS[0]}
 
+      # A short run on an iPhone (#143): only the iPhone screenshot test, which skips on an iPad.
+      - name: iPhone screenshots
+        if: success() || failure()
+        run: |
+          UDID=$(scripts/pick-simulator.sh iPhone)
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          mkdir -p screenshots build
+          set -o pipefail
+          TEST_RUNNER_SCREENSHOT_DIR="$PWD/screenshots" xcodebuild test \
+            -project ComicReader.xcodeproj \
+            -scheme ComicReader \
+            -destination "id=$UDID" \
+            -only-testing:ComicReaderUITests/PhoneScreenshotTests \
+            -resultBundlePath build/PhoneUITests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee build/xcodebuild-phone.log | grep -E "error:|warning: unhandled|Test Case|\*\* (BUILD|TEST)" || exit ${PIPESTATUS[0]}
+
       - name: Collect screenshots from the test results
         if: always()
         run: |
           if [ -z "$(ls -A screenshots 2>/dev/null)" ] && [ -d build/UITests.xcresult ]; then
             xcrun xcresulttool export attachments --path build/UITests.xcresult --output-path screenshots || true
+          fi
+          if ! ls screenshots/phone-* >/dev/null 2>&1 && [ -d build/PhoneUITests.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/PhoneUITests.xcresult --output-path screenshots || true
           fi
           ls -la screenshots || true
 
@@ -108,4 +130,6 @@ jobs:
           path: |
             build/UITests.xcresult
             build/xcodebuild.log
+            build/PhoneUITests.xcresult
+            build/xcodebuild-phone.log
           if-no-files-found: ignore

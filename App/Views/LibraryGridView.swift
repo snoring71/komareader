@@ -14,7 +14,7 @@ struct LibraryGridView: View {
     @AppStorage private var sort: SortOrder
     /// "asc" or "desc"; empty is the order's own direction.
     @AppStorage private var sortDirection: String
-    @AppStorage("coverSize") private var coverSize: Double = 150
+    @AppStorage("coverSize") private var coverSize: Double = LibraryGridView.defaultCoverSize
     @AppStorage(TitleGrid.books.key) private var showTitles = true
     /// The size while a pinch is in progress; saved to `coverSize` when it ends.
     @State private var pinchSize: Double?
@@ -97,7 +97,9 @@ struct LibraryGridView: View {
         return SortOrder.forBooks
     }
 
-    static let sizeRange: ClosedRange<Double> = 90...300
+    /// Three columns on an iPhone in portrait, about five on an iPad (#143).
+    static let defaultCoverSize: Double = DeviceKind.isPhone ? 105 : 150
+    static let sizeRange: ClosedRange<Double> = (DeviceKind.isPhone ? 70 : 90)...300
 
     private var size: Double { pinchSize ?? coverSize }
 
@@ -478,7 +480,7 @@ struct LibraryGridView: View {
                         Label("Filter", systemImage: filter.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     }
                     .accessibilityIdentifier("library-filter")
-                    .popover(isPresented: $showFilter) { FilterPanel(filter: $filter) }
+                    .popover(isPresented: $showFilter) { FilterPanel(filter: $filter).environment(model) }
                 }
                 if case .readingList = item, !books.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
@@ -519,9 +521,9 @@ struct LibraryGridView: View {
         } message: { kind in
             Text(kind.message)
         }
-        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()) }
+        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
         .sheet(isPresented: $reordering) {
-            if case .readingList(let id) = item { ReadingListOrderView(listId: id) }
+            if case .readingList(let id) = item { ReadingListOrderView(listId: id).environment(model) }
         }
     }
 
@@ -831,7 +833,7 @@ struct SeriesGridView: View {
         case .publishers: return model.catalog.publishers
         }
     }
-    @AppStorage("coverSize") private var coverSize: Double = 150
+    @AppStorage("coverSize") private var coverSize: Double = LibraryGridView.defaultCoverSize
     @AppStorage(TitleGrid.series.key) private var showTitles = true
     @Environment(\.coverStyle) private var style
     @Environment(\.colorScheme) private var colorScheme
@@ -889,7 +891,7 @@ struct SeriesGridView: View {
         .searchableWithHistory(text: $search, prompt: kind == .series ? "Search series" : kind == .authors ? "Search authors" : "Search publishers",
                                list: kind == .series ? "series" : kind == .authors ? "authors" : "publishers")
         .toolbar { LibraryToolbar(sort: $sort, coverSize: $coverSize, showSettings: $showSettings, sortOptions: LibraryGridView.SortOrder.forGroups, sortsByName: true, showTitles: $showTitles) }
-        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()) }
+        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
     }
 
     /// The catalog keeps series by name; the other orders go by each series' newest book.

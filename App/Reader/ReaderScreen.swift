@@ -33,6 +33,10 @@ struct ReaderScreen: View {
     @State private var restartAsked = false
     /// Shows "Copied" on the Select Text bar for a moment after Copy All.
     @State private var copiedText = false
+    /// The title and menu bar's height (one row of buttons or two), for the prompts below them.
+    @State private var chromeTopHeight: CGFloat = 114
+    /// The menu bar item whose panel is open, if any.
+    @State private var openPanel: String?
 
     init(book: Book, source: BookSource, options: ReaderOptions, defaults: ReaderDefaults,
          handOff: AppModel.HandOff? = nil, intro: CoverIntro? = nil, bookmarks: [Int]? = nil) {
@@ -123,9 +127,11 @@ struct ReaderScreen: View {
         .sheet(isPresented: $showInfo) {
             BookInfoView(bookId: state.book.id, source: state.source)
                 .toggleStyle(MonoToggleStyle())
+                .environment(model)
         }
         .sheet(isPresented: $showCrop) {
             PageCropView(state: state)
+                .environment(model)
         }
         // Reading direction changed in Book Info while the book is open.
         .onChange(of: liveBook.direction) { _, direction in
@@ -134,6 +140,7 @@ struct ReaderScreen: View {
         // Night modes can follow the system appearance (#118).
         .onAppear { state.darkAppearance = colorScheme == .dark }
         .onChange(of: colorScheme) { _, scheme in state.darkAppearance = scheme == .dark }
+        .background { keyCommands }
         .statusBarHidden(true)
         .persistentSystemOverlays(state.showChrome ? .automatic : .hidden)
         .onAppear {
@@ -218,6 +225,10 @@ struct ReaderScreen: View {
         .onChange(of: state.currentSpread) { _, _ in
             if !isScrubbing { scrubPage = Double(state.currentPage) }
         }
+        // A panel goes with the controls, and doesn't come back with them.
+        .onChange(of: state.showChrome) { _, shown in
+            if !shown { openPanel = nil }
+        }
         .onChange(of: state.closeRequested) { _, requested in
             if requested { closeBySwipe() }
         }
@@ -255,6 +266,43 @@ struct ReaderScreen: View {
         withAnimation(.easeOut(duration: 0.55)) { showingCover = false }
     }
 
+    /// Keyboard control (#145), for a Mac or an iPad with a keyboard. Invisible buttons, so the
+    /// shortcuts also show in the list an iPad shows while ⌘ is held.
+    private var keyCommands: some View {
+        let rtl = state.rightToLeft
+        return Group {
+            // The arrows act like taps on that side of the page, so for manga left goes forward.
+            Button(rtl ? "Next Page" : "Previous Page") { keyTurn(left: true) }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+            Button(rtl ? "Previous Page" : "Next Page") { keyTurn(left: false) }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+            Button("Next Page") { keyTurn(left: rtl) }
+                .keyboardShortcut(.space, modifiers: [])
+            Button("Previous Page") { keyTurn(left: !rtl) }
+                .keyboardShortcut(.space, modifiers: .shift)
+            // Closes an open panel first; with nothing open, the book.
+            Button("Close Book") {
+                if openPanel != nil { openPanel = nil } else if !closing, !showInfo, !showCrop { dismiss() }
+            }
+            .keyboardShortcut(.escape, modifiers: [])
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
+    /// A page turn from the keyboard: the same as a tap on that side of the page. On the
+    /// cover, forward opens the book, as a tap does.
+    private func keyTurn(left: Bool) {
+        // Not behind Book Info or the crop sheet, which keep the keys' responder chain.
+        guard !state.comparing, !closing, !showInfo, !showCrop else { return }
+        if showingCover {
+            if left == state.rightToLeft { endIntro() }
+            return
+        }
+        state.handleTap(atFraction: left ? 0 : 1)
+    }
+
     /// Back to the cover, from the page bar. It stays until the reader moves on.
     private func showCover() {
         coverWaits = true
@@ -279,11 +327,12 @@ struct ReaderScreen: View {
     /// (reaching the last page makes it Read again); No leaves it Read.
     private var restartBanner: some View {
         VStack {
-            HStack(spacing: 12) {
+            PromptBanner {
                 Image(systemName: "arrow.counterclockwise")
                     .font(.body.weight(.semibold))
                 Text("Reset reading progress?")
                     .font(.subheadline.weight(.medium))
+            } buttons: {
                 Button {
                     askingRestart = false
                     model.saveProgress(bookId: state.book.id, page: state.currentPage, pageCount: state.pageCount,
@@ -298,23 +347,24 @@ struct ReaderScreen: View {
                     .buttonStyle(.glass)
                     .accessibilityIdentifier("restart-no")
             }
-            .padding(.leading, 18)
-            .padding(.trailing, 8)
-            .padding(.vertical, 8)
-            .glassEffect(in: .capsule)
             // Below the menu bar while the controls show.
-            .padding(.top, state.showChrome ? 140 : 70)
+            .padding(.top, bannerTop)
             Spacer()
         }
     }
 
+    /// Where a prompt sits: under the title and menu bar while they show, however many rows
+    /// the bar takes (#143).
+    private var bannerTop: CGFloat { state.showChrome ? chromeTopHeight + 26 : 70 }
+
     private func handOffBanner(_ handOff: AppModel.HandOff) -> some View {
         VStack {
-            HStack(spacing: 12) {
+            PromptBanner {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.body.weight(.semibold))
                 Text("Jump to page \(handOff.page + 1) from \(handOff.deviceName)?")
                     .font(.subheadline.weight(.medium))
+            } buttons: {
                 Button {
                     self.handOff = nil
                     state.jump(toPage: handOff.page)
@@ -327,12 +377,8 @@ struct ReaderScreen: View {
                 Button("Not Now") { self.handOff = nil }
                     .buttonStyle(.glass)
             }
-            .padding(.leading, 18)
-            .padding(.trailing, 8)
-            .padding(.vertical, 8)
-            .glassEffect(in: .capsule)
             // Below the menu bar while the controls show.
-            .padding(.top, state.showChrome ? 140 : 70)
+            .padding(.top, bannerTop)
             Spacer()
         }
     }
@@ -345,8 +391,9 @@ struct ReaderScreen: View {
                     topBar
                     ReaderMenuBar(items: ReaderBarItem.items(state: state, book: liveBook, model: model) {
                         showCrop = true
-                    })
+                    }, openPanel: $openPanel)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chromeTopHeight = $0 }
                 Spacer()
                 if isScrubbing {
                     scrubPreview
@@ -420,7 +467,7 @@ struct ReaderScreen: View {
     private var textBar: some View {
         VStack {
             Spacer()
-            HStack(spacing: 12) {
+            PromptBanner {
                 Group {
                     switch state.textStatus {
                     case .idle, .searching:
@@ -441,6 +488,7 @@ struct ReaderScreen: View {
                     }
                 }
                 .font(.subheadline.weight(.medium))
+            } buttons: {
                 if [ReaderState.TextStatus.failed, .none, .partial].contains(state.textStatus) {
                     Button("Try Again", systemImage: "arrow.clockwise") { state.retryText() }
                         .buttonStyle(.glass)
@@ -465,10 +513,6 @@ struct ReaderScreen: View {
                     .buttonStyle(.glassProminent)
                     .accessibilityIdentifier("reader-text-done")
             }
-            .padding(.leading, 18)
-            .padding(.trailing, 8)
-            .padding(.vertical, 8)
-            .glassEffect(in: .capsule)
             // Above the page bar when the controls show.
             .padding(.bottom, state.showChrome ? 88 : 24)
         }
@@ -541,6 +585,39 @@ struct ReaderScreen: View {
         .padding(.vertical, 12)
         .glassEffect(in: .capsule)
         .frame(maxWidth: 720)
+    }
+}
+
+/// A glass prompt in the reader: one capsule line where it fits, otherwise the message over
+/// its buttons, so it fits an iPhone in portrait (#143).
+private struct PromptBanner<Message: View, Buttons: View>: View {
+    @ViewBuilder let message: Message
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                message
+                buttons
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 8)
+            .padding(.vertical, 8)
+            .fixedSize()
+            .glassEffect(in: .capsule)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) { message }
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Spacer(minLength: 0)
+                    buttons
+                }
+            }
+            .padding(14)
+            .glassEffect(in: .rect(cornerRadius: 24))
+        }
+        .padding(.horizontal, 16)
     }
 }
 
