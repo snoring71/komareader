@@ -89,7 +89,7 @@ to test the grid at scale (Product › Scheme › Edit Scheme › Arguments).
 2. In App Store Connect › Apps, add a new app: platform iOS, bundle id `com.zach.comicreader`,
    any SKU (for example `comicreader`).
 3. In App Store Connect › Users and Access › Integrations › App Store Connect API, create a team
-   key with the **App Manager** role. Note the Key ID and the Issuer ID, and download the `.p8`
+   key with the **Admin** role. (App Manager is not enough: signing in the cloud needs Admin, or the export fails with "Cloud signing permission error".) Note the Key ID and the Issuer ID, and download the `.p8`
    file (it can only be downloaded once).
 4. In GitHub › Settings › Secrets and variables › Actions, add four repository secrets:
    `APPLE_TEAM_ID` (team id), `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_KEY_P8_BASE64`, the key
