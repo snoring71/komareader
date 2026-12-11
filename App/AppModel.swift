@@ -365,6 +365,11 @@ final class AppModel {
         let page: Int
     }
 
+    struct LiveHandOff: Equatable {
+        let bookId: String
+        let handOff: HandOff
+    }
+
     @ObservationIgnored private(set) var libraryURL: URL?
     @ObservationIgnored private var store: RecordStore?
     @ObservationIgnored private var index: LibraryIndex?
@@ -373,6 +378,18 @@ final class AppModel {
     @ObservationIgnored private var rescanTask: Task<Void, Never>?
     @ObservationIgnored private var progressTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored let deviceId = DeviceIdentity.current(platformPrefix: "ipad")
+    /// Fetches and watches the library's data in iCloud (#137, #138, #139).
+    let cloudSync = CloudSync()
+    /// Shares Book Defaults, file-name rules and appearance between devices (#140).
+    @ObservationIgnored let settingsSync = SettingsSync()
+    /// Records, covers and lists that arrived from other devices, applied together (#138).
+    @ObservationIgnored private var pendingSync = CloudSync.Changes()
+    @ObservationIgnored private var pendingSyncTask: Task<Void, Never>?
+    /// A further-on position for the open book that arrived from another device while reading.
+    var liveHandOff: LiveHandOff?
+    /// Hand-offs already offered for the open book, so one is not offered twice.
+    @ObservationIgnored private var offeredHandOffs: Set<String> = []
+    @ObservationIgnored private var identityObserver: NSObjectProtocol?
 
     static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo")
 
@@ -387,6 +404,7 @@ final class AppModel {
     func start() async {
         watchWindowsClosing()
         guard phase == .starting else { return }
+        watchSync()
         if Self.isDemo {
             let extra = UserDefaults.standard.integer(forKey: "demoCount")
             let demo = await Task.detached { DemoLibrary.make(extraBooks: extra) }.value
@@ -414,6 +432,7 @@ final class AppModel {
 
     func changeFolder() {
         watcher?.stop()
+        cloudSync.stop()
         LibraryLocation.clear()
         books = []
         thumbnails = [:]
@@ -425,13 +444,14 @@ final class AppModel {
             if saveBookmark { try LibraryLocation.save(url) }
             let folderName = url.lastPathComponent
             let isDemo = Self.isDemo
-            let (store, index) = try await Task.detached { () throws -> (RecordStore, LibraryIndex) in
-                let dataRoot = isDemo ? DemoLibrary.dataRoot : LibraryLocation.appDataRoot().url
+            let (store, index, dataRoot, isCloud) = try await Task.detached { () throws -> (RecordStore, LibraryIndex, URL, Bool) in
+                let location: (url: URL, isCloud: Bool) = isDemo ? (DemoLibrary.dataRoot, false) : LibraryLocation.appDataRoot()
+                let dataRoot = location.url, isCloud = location.isCloud
                 let store = try RecordStore.open(dataRoot: dataRoot, folderName: folderName)
                 let index = try LibraryIndex(url: URL.applicationSupportDirectory
                     .appendingPathComponent("Index", isDirectory: true)
                     .appendingPathComponent("\(store.info.libraryId).sqlite"))
-                return (store, index)
+                return (store, index, dataRoot, isCloud)
             }.value
             self.libraryURL = url
             self.libraryName = folderName
@@ -468,6 +488,12 @@ final class AppModel {
             }
             watcher = FolderWatcher(url: url) { [weak self] changed in
                 Task { @MainActor in self?.folderChanged(at: changed) }
+            }
+            if isDemo {
+                cloudSync.stop()
+            } else {
+                cloudSync.start(libraryId: store.info.libraryId, isCloud: isCloud)
+                settingsSync.attach(dataRoot: dataRoot, isCloud: isCloud)
             }
             await rescan()
         } catch {
@@ -819,6 +845,12 @@ final class AppModel {
         var handOff: HandOff?
         if let other = record?.handOff(for: deviceId, openingAt: start), other.progress.page < source.pageCount {
             handOff = HandOff(deviceName: DeviceIdentity.displayName(for: other.device), page: other.progress.page)
+        }
+        // Hand-offs that arrive while this book is open (#138) start afresh, less this one.
+        liveHandOff = nil
+        offeredHandOffs = []
+        if let other = record?.handOff(for: deviceId, openingAt: start) {
+            offeredHandOffs.insert("\(book.id)|\(other.device)|\(other.progress.page)")
         }
         bookInfo = nil
         var options = record?.effectiveReaderOptions ?? ReaderOptions(updatedAt: .distantPast)
@@ -1837,5 +1869,150 @@ final class AppModel {
         if readingBook?.id == id { change(&readingBook!) }
         let book = books[i]
         try? index?.save(book)
+    }
+}
+
+// MARK: - Sync (#137, #138, #139, #140)
+
+extension AppModel {
+    /// Hooks up iCloud change reports, settings arriving from other devices, and iCloud
+    /// account changes. Called once at launch.
+    fileprivate func watchSync() {
+        cloudSync.onChanges = { [weak self] changes in self?.noteSyncChanges(changes) }
+        settingsSync.onApplied = { [weak self] groups in self?.settingsArrived(groups) }
+        identityObserver = NotificationCenter.default.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.iCloudAccountChanged() }
+        }
+    }
+
+    /// Sync Now, from Settings: asks iCloud again for anything not up to date, reads the
+    /// shared settings, and rescans.
+    func syncNow() {
+        cloudSync.syncNow()
+        settingsSync.pull()
+        Task { await self.rescan() }
+    }
+
+    /// The app went to the background or came back: the iCloud watch pauses meanwhile.
+    func setSyncActive(_ active: Bool) {
+        cloudSync.setActive(active)
+    }
+
+    /// Signed out of iCloud, or into another account: the data folder moved (to the device, or
+    /// to the other account's iCloud), so the library is opened again on the right one.
+    private func iCloudAccountChanged() {
+        guard phase == .ready, let libraryURL, !Self.isDemo else { return }
+        watcher?.stop()
+        cloudSync.stop()
+        Task { await self.openLibrary(at: libraryURL, saveBookmark: false) }
+    }
+
+    private func settingsArrived(_ groups: Set<String>) {
+        if groups.contains("bookDefaults") { readerDefaults.reload() }
+        if groups.contains("fileNames") {
+            let rules = Self.loadFileNameRules()
+            if rules != fileNameRules { fileNameRules = rules }
+        }
+        // Library appearance and the reading switches are read by the views from
+        // UserDefaults (@AppStorage), so they update by themselves.
+    }
+
+    /// Collects what arrived and applies it a moment later, so a first sync of thousands of
+    /// records redraws the library a few times rather than once per file.
+    private func noteSyncChanges(_ changes: CloudSync.Changes) {
+        pendingSync.bookIds.formUnion(changes.bookIds)
+        pendingSync.coverIds.formUnion(changes.coverIds)
+        pendingSync.tags = pendingSync.tags || changes.tags
+        pendingSync.lists = pendingSync.lists || changes.lists
+        if changes.settings { settingsSync.pull() }
+        guard pendingSyncTask == nil else { return }
+        pendingSyncTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self else { return }
+            self.pendingSyncTask = nil
+            let changes = self.pendingSync
+            self.pendingSync = CloudSync.Changes()
+            await self.applySyncChanges(changes)
+        }
+    }
+
+    private func applySyncChanges(_ changes: CloudSync.Changes) async {
+        guard phase == .ready, let store else { return }
+        let ids = changes.bookIds
+        let (records, tagList, lists) = await Task.detached(priority: .utility) { () -> ([String: BookRecord], TagList?, LibraryLists?) in
+            var records: [String: BookRecord] = [:]
+            for id in ids {
+                if let record = store.read(bookId: id) { records[id] = record }
+            }
+            return (records, changes.tags ? store.readTagList() : nil, changes.lists ? store.readLists() : nil)
+        }.value
+
+        if let lists, lists != self.lists { self.lists = lists }
+        if let tagList, tagList != self.tagList {
+            self.tagList = tagList
+            updateSummary()
+        }
+
+        if !records.isEmpty {
+            let known = Set(books.map(\.id))
+            // A book deleted on another device, or one this device knows under another id:
+            // the rescan sorts those out.
+            if records.values.contains(where: { $0.isRemoved || !known.contains($0.bookId) }) { rescanSoon() }
+            applyRecords(records)
+            offerLiveHandOff(records)
+        }
+
+        for id in changes.coverIds { await syncedCoverChanged(id) }
+    }
+
+    /// Puts other devices' progress, flags, tags, ratings and edits into the library. The open
+    /// book's own position is left to the reader (see `offerLiveHandOff`).
+    private func applyRecords(_ records: [String: BookRecord]) {
+        let rules = fileNameRules
+        var all = books
+        var changed: [Book] = []
+        for i in all.indices {
+            guard let record = records[all[i].id], !record.isRemoved else { continue }
+            var book = all[i]
+            LibraryIndex.applyRecord(record, to: &book)
+            book.refreshInfo(rules: rules)
+            guard book != all[i] else { continue }
+            all[i] = book
+            changed.append(book)
+        }
+        guard !changed.isEmpty else { return }
+        books = all
+        let index = index
+        Task.detached(priority: .utility) { try? index?.save(changed) }
+    }
+
+    /// While a book is open, another device reading further on it offers a jump there, once
+    /// per device and page.
+    private func offerLiveHandOff(_ records: [String: BookRecord]) {
+        guard let reading = readingBook ?? openBook?.book, let record = records[reading.id] else { return }
+        guard let other = record.handOff(for: deviceId, openingAt: reading.currentPage ?? 0),
+              other.progress.page < (reading.pageCount ?? .max) else { return }
+        let key = "\(reading.id)|\(other.device)|\(other.progress.page)"
+        guard !offeredHandOffs.contains(key) else { return }
+        offeredHandOffs.insert(key)
+        liveHandOff = LiveHandOff(bookId: reading.id,
+                                  handOff: HandOff(deviceName: DeviceIdentity.displayName(for: other.device), page: other.progress.page))
+    }
+
+    /// A cover made or edited on another device arrived: show it if this device's thumbnail is
+    /// older (or there is none yet).
+    private func syncedCoverChanged(_ id: String) async {
+        guard let store, let book = books.first(where: { $0.id == id }), !book.isMissing else { return }
+        guard let thumb = thumbnails[id] else {
+            requestCover(for: book, urgent: false)
+            return
+        }
+        let newer = await Task.detached(priority: .utility) { () -> Bool in
+            guard let cover = store.existingCoverURL(bookId: id),
+                  let coverDate = (try? cover.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  let thumbDate = (try? thumb.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
+            return coverDate > thumbDate
+        }.value
+        if newer { await refreshCover(book) }
     }
 }

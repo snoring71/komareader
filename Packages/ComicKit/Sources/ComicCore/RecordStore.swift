@@ -138,7 +138,10 @@ public final class RecordStore: @unchecked Sendable {
         return merged
     }
 
-    /// Every record in the folder. Files still in iCloud only are skipped (they arrive later).
+    /// Every record in the folder. Records still in iCloud only (written by another device and
+    /// not downloaded yet) are skipped, and their download is started here: iPadOS does not
+    /// fetch files in an app's iCloud folder by itself (#137). They are read once they arrive
+    /// (see the app's CloudSync, or the next rescan).
     ///
     /// Every rescan (each return to the app, and changes in the library folder) reads them all,
     /// so records whose file has the same size and date as last time come from memory instead
@@ -146,16 +149,30 @@ public final class RecordStore: @unchecked Sendable {
     /// directory listing.
     public func allRecords() -> [BookRecord] {
         let decoder = RecordCoding.decoder()
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
         let urls = (try? fileManager.contentsOfDirectory(at: booksDirectory, includingPropertiesForKeys: keys)) ?? []
         let known = recordCache.withLock { $0 }
         var seen: [String: CachedRecord] = [:]
         seen.reserveCapacity(urls.count)
+        var toDownload: [URL] = []
         let records = urls.compactMap { url -> BookRecord? in
+            // An older-style placeholder (".<id>.json.icloud") for a record still in iCloud.
+            if url.pathExtension == "icloud" {
+                toDownload.append(url)
+                return nil
+            }
             guard url.pathExtension == "json" else { return nil }
             let name = url.lastPathComponent
             let values = try? url.resourceValues(forKeys: Set(keys))
             let modified = values?.contentModificationDate, size = values?.fileSize
+            if values?.isUbiquitousItem == true, let status = values?.ubiquitousItemDownloadingStatus, status != .current {
+                // A newer copy is waiting in iCloud: ask for it, and use what is here meanwhile.
+                toDownload.append(url)
+                if status == .notDownloaded {
+                    if let cached = known[name] { seen[name] = cached }
+                    return known[name]?.record
+                }
+            }
             if let modified, let size, let cached = known[name], cached.modified == modified, cached.size == size {
                 seen[name] = cached
                 return cached.record
@@ -165,7 +182,22 @@ public final class RecordStore: @unchecked Sendable {
             return record
         }
         recordCache.withLock { $0 = seen }
+        if !toDownload.isEmpty { Self.startDownloads(toDownload) }
         return records
+    }
+
+    /// Asks iCloud for files still only in iCloud (by their real name or an older-style
+    /// `.name.icloud` placeholder). Returns at once; the files arrive later.
+    public static func startDownloads(_ urls: [URL]) {
+        let fm = FileManager()
+        for url in urls {
+            var target = url
+            let name = url.lastPathComponent
+            if name.hasPrefix("."), url.pathExtension == "icloud" {
+                target = url.deletingLastPathComponent().appendingPathComponent(String(name.dropFirst().dropLast(".icloud".count)))
+            }
+            try? fm.startDownloadingUbiquitousItem(at: target)
+        }
     }
 
     private struct CachedRecord {
@@ -246,10 +278,14 @@ public final class RecordStore: @unchecked Sendable {
     }
 
     /// The cover to show: the user's edited cover if there is one, else the default cover.
+    /// It may still be in iCloud only (made by another device); see `CloudFiles.download`.
     public func existingCoverURL(bookId: String) -> URL? {
         for custom in [true, false] {
             let url = coverURL(bookId: bookId, custom: custom)
             if fileManager.fileExists(atPath: url.path) { return url }
+            // An older-style placeholder for a cover still in iCloud.
+            let placeholder = coversDirectory.appendingPathComponent(".\(url.lastPathComponent).icloud")
+            if fileManager.fileExists(atPath: placeholder.path) { return url }
         }
         return nil
     }
@@ -393,8 +429,10 @@ public final class RecordStore: @unchecked Sendable {
 
     private func writeSchemaDoc(into dataRoot: URL) throws {
         let url = dataRoot.appendingPathComponent("SCHEMA.md")
-        guard !fileManager.fileExists(atPath: url.path) else { return }
-        try Self.coordinatedWrite(Data(SchemaDoc.markdown.utf8), to: url)
+        let data = Data(SchemaDoc.markdown.utf8)
+        // Rewritten when the format gains something (settings.json, #140).
+        guard Self.coordinatedRead(url) != data else { return }
+        try Self.coordinatedWrite(data, to: url)
     }
 }
 

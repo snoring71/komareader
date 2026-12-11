@@ -178,6 +178,9 @@ public actor CoverService {
         do {
             // 1. A cover made by another device (or the Windows app) is already synced.
             if let shared = store.existingCoverURL(bookId: book.id) {
+                // Made on another device and maybe still in iCloud only: fetch the cover (small)
+                // rather than fall back to downloading the whole book (#137).
+                try await CloudFiles.download(shared, timeout: 120)
                 try writeThumbnail(from: try ImageDecoder.downsample(url: shared, maxPixelSize: thumbnailHeight), to: thumbURL)
                 return (thumbURL, nil)
             }

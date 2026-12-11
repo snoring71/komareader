@@ -8,7 +8,7 @@ typealias ReaderOptions = BookRecord.ReaderOptions
 
 /// The reader settings every book starts with (Settings › Book Defaults). A book keeps its
 /// own value for anything changed while reading it; the rest follow these.
-/// Stored on this device only.
+/// Kept in UserDefaults and shared with other devices through settings.json (#140).
 @MainActor
 @Observable
 final class ReaderDefaults {
@@ -68,7 +68,7 @@ final class ReaderDefaults {
 
     private static let key = "readerDefaults"
 
-    /// Saved sets of image adjustments (#123), in the order they were made. On this device.
+    /// Saved sets of image adjustments (#123), in the order they were made. Synced with Book Defaults.
     var namedLooks: [NamedLook] = ReaderDefaults.loadLooks() {
         didSet {
             if let data = try? JSONEncoder().encode(namedLooks) { UserDefaults.standard.set(data, forKey: Self.looksKey) }
@@ -183,7 +183,48 @@ final class ReaderDefaults {
         upscale = false
     }
 
+    /// Set while `reload` copies values in, so each one does not save the whole set again.
+    @ObservationIgnored private var reloading = false
+
+    /// Reads the defaults again after another device's Book Defaults or saved looks arrived
+    /// (settings sync, #140).
+    func reload() {
+        let fresh = ReaderDefaults()
+        reloading = true
+        if direction != fresh.direction { direction = fresh.direction }
+        if portraitLayout != fresh.portraitLayout { portraitLayout = fresh.portraitLayout }
+        if landscapeLayout != fresh.landscapeLayout { landscapeLayout = fresh.landscapeLayout }
+        if fit != fresh.fit { fit = fresh.fit }
+        if background != fresh.background { background = fresh.background }
+        if bindingShadow != fresh.bindingShadow { bindingShadow = fresh.bindingShadow }
+        if splitDoublePages != fresh.splitDoublePages { splitDoublePages = fresh.splitDoublePages }
+        if contrast != fresh.contrast { contrast = fresh.contrast }
+        if sharpness != fresh.sharpness { sharpness = fresh.sharpness }
+        if paperGrain != fresh.paperGrain { paperGrain = fresh.paperGrain }
+        if paperTint != fresh.paperTint { paperTint = fresh.paperTint }
+        if brightness != fresh.brightness { brightness = fresh.brightness }
+        if gamma != fresh.gamma { gamma = fresh.gamma }
+        if saturation != fresh.saturation { saturation = fresh.saturation }
+        if blackAndWhite != fresh.blackAndWhite { blackAndWhite = fresh.blackAndWhite }
+        if autoFix != fresh.autoFix { autoFix = fresh.autoFix }
+        if nightMode != fresh.nightMode { nightMode = fresh.nightMode }
+        if nightOnlyInDark != fresh.nightOnlyInDark { nightOnlyInDark = fresh.nightOnlyInDark }
+        if descreen != fresh.descreen { descreen = fresh.descreen }
+        if jpegCleanup != fresh.jpegCleanup { jpegCleanup = fresh.jpegCleanup }
+        if sharperScaling != fresh.sharperScaling { sharperScaling = fresh.sharperScaling }
+        if keepColorPages != fresh.keepColorPages { keepColorPages = fresh.keepColorPages }
+        if paperStock != fresh.paperStock { paperStock = fresh.paperStock }
+        if autoTrim != fresh.autoTrim { autoTrim = fresh.autoTrim }
+        if pageTurn != fresh.pageTurn { pageTurn = fresh.pageTurn }
+        if pageEdges != fresh.pageEdges { pageEdges = fresh.pageEdges }
+        if upscale != fresh.upscale { upscale = fresh.upscale }
+        reloading = false
+        let looks = Self.loadLooks()
+        if looks != namedLooks { namedLooks = looks }
+    }
+
     private func save() {
+        guard !reloading else { return }
         let stored = Stored(direction: direction, portraitLayout: portraitLayout, landscapeLayout: landscapeLayout,
                             fit: fit, background: background, bindingShadow: bindingShadow, splitDoublePages: splitDoublePages,
                             contrast: contrast, sharpness: sharpness, paperGrain: paperGrain, paperTint: paperTint,

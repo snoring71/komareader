@@ -383,7 +383,7 @@ public final class LibraryIndex: @unchecked Sendable {
     }
 
     /// Copies synced progress and settings into a row.
-    static func applyRecord(_ record: BookRecord, to book: inout Book) {
+    public static func applyRecord(_ record: BookRecord, to book: inout Book) {
         if let latest = record.latestProgress?.progress,
            latest.updatedAt > (book.lastReadAt ?? .distantPast) {
             book.currentPage = latest.page

@@ -49,6 +49,28 @@ app keeps its data on the device instead of syncing it; picking a comics folder 
 still works. Free-account builds expire after 7 days. Run plain `xcodegen generate` to turn iCloud
 back on.
 
+### Turning on iCloud sync (paid developer account)
+
+Once the Apple Developer Program membership is active:
+
+1. Generate the project with your team and without `FREE_ACCOUNT`:
+   `DEVELOPMENT_TEAM=<your 10-character team id> xcodegen generate` (the team id is under
+   developer.apple.com › Account › Membership details).
+2. Open the project, pick your paid team under Signing & Capabilities for **ComicReader** and
+   **ComicThumbnails** if Xcode asks, and run on the iPad. Automatic signing registers the app id
+   and the `iCloud.com.zach.comicreader` container the first time. If Apple says the bundle id or
+   container is taken, change `com.zach` in `project.yml` (bundle ids, the container and
+   `NSUbiquitousContainers`) to a prefix of your own.
+3. The paid build replaces the free one and keeps its data: progress, covers and settings a
+   free build kept on the iPad are merged into iCloud once, on first launch.
+4. Settings › iCloud Sync shows whether sync is on and what is still uploading or downloading.
+   `Files › iCloud Drive › Comic Reader` shows the data folder.
+
+Sync covers reading progress, Read/Favorite/Bookmarked, tags, ratings, edits, lists and covers
+(per library, in `Libraries/<libraryId>/`), and Book Defaults, file-name rules and library
+appearance (`settings.json`). Grid size, pinned items, sort orders and the cover-making policy
+stay per device.
+
 Package tests run with `swift test` in `Packages/ComicKit`. Launch the app with the `-demo`
 argument to use a generated sample library; add `-demoCount 10000` for 10,000 extra small books
 to test the grid at scale (Product › Scheme › Edit Scheme › Arguments).
@@ -59,4 +81,20 @@ to test the grid at scale (Product › Scheme › Edit Scheme › Arguments).
   package tests, then the app's UI test on an iPad simulator. Screenshots are attached to the run
   as the `screenshots` artifact.
 - **TestFlight** (`.github/workflows/testflight.yml`) archives, signs and uploads a build on every
-  push to `main` once the App Store Connect secrets are set (see the comments in the workflow).
+  push to `main` once the App Store Connect secrets are set. Until then it skips.
+
+### Setting up TestFlight
+
+1. Run the app once from Xcode with the paid team (above), so the app id and iCloud container exist.
+2. In App Store Connect › Apps, add a new app: platform iOS, bundle id `com.zach.comicreader`,
+   any SKU (for example `comicreader`).
+3. In App Store Connect › Users and Access › Integrations › App Store Connect API, create a team
+   key with the **App Manager** role. Note the Key ID and the Issuer ID, and download the `.p8`
+   file (it can only be downloaded once).
+4. In GitHub › Settings › Secrets and variables › Actions, add four repository secrets:
+   `APPLE_TEAM_ID` (team id), `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_KEY_P8_BASE64`, the key
+   file base64-encoded: `base64 -i AuthKey_XXXXXXXXXX.p8 | pbcopy` on the Mac, then paste.
+5. Run the TestFlight workflow (Actions › TestFlight › Run workflow), or push to `main`. The build
+   appears in App Store Connect › TestFlight after Apple processes it (about 10 to 30 minutes);
+   install it on the iPad with the TestFlight app. TestFlight builds last 90 days and update
+   themselves; the build number is the workflow's run number.

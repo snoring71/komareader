@@ -78,6 +78,8 @@ struct SettingsView: View {
                     Text("Book Defaults are how books open until you change a setting while reading one. Show Cover First shows the cover when a book opens: for a moment if you've read it before, or until you turn to the first page. Page Turn Sound follows the silent switch and volume.")
                 }
 
+                syncSection
+
                 Section("Library") {
                     LabeledContent("Folder", value: model.libraryName)
                     LabeledContent("Books", value: "\(model.books.filter { !$0.isMissing }.count)")
@@ -100,6 +102,50 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+        }
+    }
+
+    /// iCloud Sync (#139): whether it is on, what is still moving, and Sync Now.
+    @ViewBuilder private var syncSection: some View {
+        let sync = model.cloudSync
+        Section {
+            LabeledContent("Status") {
+                switch sync.status {
+                case .off: Text("Off")
+                case .starting: Text("Checking…")
+                case .syncing: Text("Syncing")
+                case .upToDate: Text("Up to Date")
+                }
+            }
+            .accessibilityIdentifier("settings-sync-status")
+            if sync.isOn {
+                if sync.uploading > 0 {
+                    LabeledContent("Uploading", value: "\(sync.uploading) \(sync.uploading == 1 ? "file" : "files")")
+                }
+                if sync.downloading > 0 {
+                    LabeledContent("Downloading", value: "\(sync.downloading) \(sync.downloading == 1 ? "file" : "files")")
+                }
+                if let received = sync.lastReceived {
+                    LabeledContent("Last Change Received") {
+                        Text(received, format: .relative(presentation: .named))
+                    }
+                }
+                if let error = sync.lastError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+                Button("Sync Now") { model.syncNow() }
+                    .accessibilityIdentifier("settings-sync-now")
+            }
+        } header: {
+            Text("iCloud Sync")
+        } footer: {
+            if let reason = sync.offReason {
+                Text(reason)
+            } else {
+                Text("Reading progress, Read and Favorite marks, tags, ratings, lists, covers and your Book Defaults, file-name rules and library appearance are kept in iCloud Drive › Comic Reader and shared with your other devices.")
             }
         }
     }
