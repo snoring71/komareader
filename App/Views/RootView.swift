@@ -42,6 +42,12 @@ struct RootView: View {
                     // Start from the top of the stack when another sidebar item is picked.
                     .id(model.selection)
                     .overlay(alignment: .bottomTrailing) { ResumeButton() }
+                    // Books dragged in from Files or another app are copied into the open folder (#151).
+                    .dropDestination(for: DroppedBook.self) { items, _ in
+                        model.importBooks(items.map(\.url), temporary: true)
+                        return !items.isEmpty
+                    }
+                    .overlay(alignment: .top) { ImportProgressPill() }
                 } sidebar: {
                     SidebarView()
                 }
@@ -108,6 +114,21 @@ struct RootView: View {
             BookDataEditorView(bookIds: request.ids, seriesName: request.seriesName)
                 .toggleStyle(MonoToggleStyle())
                 .environment(model)
+        }
+        // Open In, the share sheet, Mail and AirDrop (#151).
+        .onOpenURL { model.handleOpenURL($0) }
+        .alert(model.pendingOpenURLs.count == 1 ? "Add This Book?" : "Add These Books?", isPresented: $model.importPrompt) {
+            Button("Cancel", role: .cancel) { model.pendingOpenURLs = [] }
+            Button("Add") { model.importPendingOpenURLs() }
+        } message: {
+            let folder = model.importFolderPath
+            Text("\(model.pendingOpenURLs.map(\.lastPathComponent).joined(separator: ", ")) will be copied into \(folder.isEmpty ? model.libraryName : folder).")
+        }
+        .fileImporter(isPresented: $model.importerShown, allowedContentTypes: BookImport.contentTypes, allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { model.importBooks(urls) }
+        }
+        .sheet(isPresented: $model.wifiUploadShown) {
+            WiFiUploadView().environment(model)
         }
         .sheet(isPresented: $model.librariesShown) {
             NavigationStack {
@@ -214,6 +235,26 @@ struct ResumeButton: View {
             .opacity(model.searchHistoryShown ? 0 : 1)
             .allowsHitTesting(!model.searchHistoryShown)
             .animation(.easeInOut(duration: 0.25), value: model.searchHistoryShown)
+        }
+    }
+}
+
+/// Shows how far an import has got (#151).
+struct ImportProgressPill: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let status = model.importStatus {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Adding \(min(status.done + 1, status.total)) of \(status.total)…")
+                    .font(.subheadline.weight(.medium))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .glassEffect(.regular, in: .capsule)
+            .padding(.top, 8)
+            .transition(.opacity)
         }
     }
 }
