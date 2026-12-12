@@ -201,28 +201,27 @@ struct FolderCell: View {
     }
 }
 
-/// A folder's cover with its folder badge: the part of its tile that lifts on a long press,
-/// drawn both in the grid and into the lifted preview.
+/// A folder's cover with the books and subfolders behind it peeking out above, like a series
+/// stack (#59): the part of its tile that lifts on a long press, drawn both in the grid and into
+/// the lifted preview.
 struct FolderCover: View {
     @Environment(AppModel.self) private var model
     @Environment(\.coverStyle) private var style
-    @Environment(\.liftRendering) private var rendering
     let folder: FolderInfo
     var liftID: String?
     var preloaded: UIImage?
 
     var body: some View {
         let cover = folder.coverBookId.flatMap { model.book(id: $0) }
+        // One card per item behind the cover, up to two: the books directly in the folder
+        // and its subfolders each count as one.
+        let cards = max(0, min(folder.directCount + folder.children.count - 1, 2))
         CoverImage(url: cover.flatMap { model.thumbnails[$0.id] }, title: folder.name,
                    revision: cover.flatMap { model.coverRevision[$0.id] } ?? 0, preloaded: preloaded)
-            .overlay(alignment: .topLeading) {
-                Image(systemName: "folder.fill")
-                    .font(.caption.weight(.semibold))
-                    .padding(6)
-                    .badgeBackground(plain: rendering)
-                    .padding(6)
-            }
-            .modifier(CoverPart(liftID: liftID, cornerRadius: style.cornerRadius))
+            .modifier(CoverPart(liftID: liftID, cornerRadius: style.cornerRadius, stackCards: cards))
+            .background { StackCards(count: cards) }
+            // Every tile keeps room for the stack, so all the covers in a row share a bottom edge.
+            .padding(.top, StackCards.peek)
             .onAppear { if let cover { model.requestCover(for: cover, urgent: true) } }
     }
 }
