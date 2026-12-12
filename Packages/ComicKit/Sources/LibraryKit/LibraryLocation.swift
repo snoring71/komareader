@@ -20,6 +20,11 @@ public enum LibraryLocation {
         return url
     }
 
+    /// The folder saved before several libraries (#148), to carry it into the library list.
+    public static func savedBookmark(defaults: UserDefaults = .standard) -> Data? {
+        defaults.data(forKey: bookmarkKey)
+    }
+
     public static func clear(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: bookmarkKey)
     }

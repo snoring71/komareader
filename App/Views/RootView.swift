@@ -109,6 +109,17 @@ struct RootView: View {
                 .toggleStyle(MonoToggleStyle())
                 .environment(model)
         }
+        .sheet(isPresented: $model.librariesShown) {
+            NavigationStack {
+                LibrariesView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { model.librariesShown = false }
+                        }
+                    }
+            }
+            .environment(model)
+        }
         .fullScreenCover(item: $model.coverEditor) { request in
             CoverEditorView(book: request.book, initialEdit: request.initialEdit)
                 .environment(model)
@@ -134,7 +145,7 @@ struct WelcomeView: View {
         ContentUnavailableView {
             Label("Choose Your Comics Folder", systemImage: "books.vertical")
         } description: {
-            Text("Pick the iCloud Drive folder that holds your comics, such as iCloud Drive › Comics. Books stay where they are; nothing in the folder is changed.")
+            Text("Pick the folder that holds your comics, such as iCloud Drive › Comics. Books stay where they are; nothing in the folder is changed. No folder yet? Keep books on this \(DeviceKind.isPhone ? "iPhone" : "iPad") and add them from Files.")
         } actions: {
             Button { showPicker = true } label: {
                 // Inverse text on the black or white accent glass (#55).
@@ -144,6 +155,15 @@ struct WelcomeView: View {
                 .controlSize(.large)
             Button("Use the Comic Reader Folder") { Task { await model.useAppFolder() } }
                 .buttonStyle(.glass)
+            // A library inside the app, for people with no cloud folder (#150).
+            Button("Keep Books on This \(DeviceKind.isPhone ? "iPhone" : "iPad")") { Task { await model.addDeviceLibrary(named: "Comics") } }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier("welcome-device-library")
+            // Libraries already added, for when the open one could not be reached (#149).
+            ForEach(model.libraries) { entry in
+                Button("Open \(entry.name)", systemImage: entry.source.systemImage) { Task { await model.switchLibrary(to: entry.id) } }
+                    .buttonStyle(.glass)
+            }
         }
         .fileImporter(isPresented: $showPicker, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {

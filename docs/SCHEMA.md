@@ -45,6 +45,12 @@ size, pinned items) are not here.
 `folderName` is the name of the folder the user chose as their library. A device that
 picks a folder with the same name uses the same `libraryId`.
 
+`sourceKey` is optional, and set for libraries whose books are not in a folder picked in
+Files: `device:<name>` for a library kept on the device, `webdav://<host>/<path>`,
+`smb://<host>/<share>/<path>`, `komga://<host>/...` and so on, or `files:<parent>/<name>` for a
+second Files folder whose name another library already uses. When it is set, devices match
+by `sourceKey` instead of `folderName`, and it stands in for `folderName` in the id below.
+
 ## tags.json
 
 ```json
@@ -190,7 +196,7 @@ device does not bring it back.
 Two devices can meet the same library or book before iCloud has synced, so new ids are
 worked out from names rather than picked at random:
 
-- A new library's `libraryId` comes from its `folderName`.
+- A new library's `libraryId` comes from its `sourceKey` if it has one, else its `folderName`.
 - A book seen for the first time gets its `bookId` from its `file.path`. A book that moves
   keeps the id it already has.
 
@@ -201,7 +207,7 @@ and write it as an upper-case UUID string. Ids made earlier at random stay valid
 For example, the folder `Comics` gives `20E7415A-EB37-81FE-87FB-C83F1AF87C00` and the path
 `Saga/Saga 001.cbz` gives `D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA`.
 
-If two `library.json` files name the same folder, use the one whose `libraryId` is the
+If two `library.json` files name the same folder (or the same `sourceKey`), use the one whose `libraryId` is the
 worked-out id, else the lowest `libraryId` (compared as text), and merge the other's records into it. If two
 records in one library have the same `file.path` and do not disagree on `file.size`, keep the
 record whose `bookId` is the worked-out id, else the lowest `bookId`, merge the other into it

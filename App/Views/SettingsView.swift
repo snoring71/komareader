@@ -81,15 +81,17 @@ struct SettingsView: View {
                 syncSection
 
                 Section("Library") {
-                    LabeledContent("Folder", value: model.libraryName)
+                    // Several libraries (#148): add, switch, rename and remove.
+                    NavigationLink {
+                        LibrariesView()
+                    } label: {
+                        LabeledContent("Libraries", value: model.libraryName)
+                    }
+                    .accessibilityIdentifier("settings-libraries")
                     LabeledContent("Books", value: "\(model.books.filter { !$0.isMissing }.count)")
                     // How series, numbers and authors are read from file names (#77).
                     NavigationLink("File Names") { FileNamesView() }
                         .accessibilityIdentifier("settings-file-names")
-                    Button("Change Library Folder…") {
-                        dismiss()
-                        model.changeFolder()
-                    }
                 }
 
                 Section("About") {

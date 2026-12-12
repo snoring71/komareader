@@ -408,18 +408,82 @@ final class AppModel {
         if Self.isDemo {
             let extra = UserDefaults.standard.integer(forKey: "demoCount")
             let demo = await Task.detached { DemoLibrary.make(extraBooks: extra) }.value
-            await openLibrary(at: demo, saveBookmark: false)
-        } else if let saved = LibraryLocation.restore() {
-            await openLibrary(at: saved, saveBookmark: false)
+            await openLibrary(at: demo, folderName: demo.lastPathComponent, sourceKey: nil)
+        } else if let entry = libraries.first(where: { $0.id == LibraryList.currentId }) ?? libraries.first {
+            await open(entry)
         } else {
             phase = .needsFolder
         }
     }
 
-    /// The user picked a folder in the system folder picker.
+    // MARK: Libraries (#148)
+
+    /// The libraries on this device, in the order the user sees them.
+    private(set) var libraries: [LibraryEntry] = LibraryList.load() {
+        didSet { LibraryList.save(libraries) }
+    }
+    /// The library open now.
+    private(set) var currentLibraryId: String?
+    /// Libraries, opened from the sidebar's library menu.
+    var librariesShown = false
+
+    var currentLibrary: LibraryEntry? { libraries.first { $0.id == currentLibraryId } }
+
+    /// The user picked a folder in the system folder picker: adds it as a library and opens it.
     func choose(folder url: URL) async {
-        _ = url.startAccessingSecurityScopedResource()
-        await openLibrary(at: url, saveBookmark: true)
+        await addFilesLibrary(url)
+    }
+
+    /// Adds a folder picked in Files (#149) and opens it. A folder already in the list opens.
+    func addFilesLibrary(_ url: URL) async {
+        let accessing = url.startAccessingSecurityScopedResource()
+        do {
+            let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            let name = url.lastPathComponent
+            if let existing = libraries.first(where: { entry in
+                guard case .files(let data) = entry.source else { return false }
+                return resolve(bookmark: data)?.standardizedFileURL == url.standardizedFileURL
+            }) {
+                await switchLibrary(to: existing.id)
+                return
+            }
+            // Another Files folder with this name already has the name's data: this one gets
+            // its own, keyed by its parent folder too.
+            let clash = libraries.contains { $0.sourceKey == nil && $0.folderName == name }
+            let key = clash ? "files:\(url.deletingLastPathComponent().lastPathComponent)/\(name)" : nil
+            // The library this device had before keeps its settings (first library only).
+            let entry = LibraryEntry(name: name, source: .files(bookmark: bookmark), folderName: name, sourceKey: key,
+                                     settingsSuffix: libraries.isEmpty ? "" : nil)
+            libraries.append(entry)
+            await switchLibrary(to: entry.id)
+        } catch {
+            if accessing { url.stopAccessingSecurityScopedResource() }
+            errorMessage = "Could not add the folder: \(error.localizedDescription)"
+        }
+    }
+
+    /// Adds a library kept inside the app (#150), shown in Files under On My iPad › Comic Reader.
+    func addDeviceLibrary(named requested: String) async {
+        var name = requested.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        if name.isEmpty || name.hasPrefix(".") { name = "Comics" }
+        let taken = Set(libraries.compactMap { entry -> String? in
+            if case .onDevice(let folder) = entry.source { return folder.lowercased() }
+            return nil
+        })
+        var folder = name, n = 2
+        while taken.contains(folder.lowercased()) { folder = "\(name) \(n)"; n += 1 }
+        let url = LibraryList.onDeviceRoot.appendingPathComponent(folder, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        } catch {
+            errorMessage = "Could not make the library: \(error.localizedDescription)"
+            return
+        }
+        let entry = LibraryEntry(name: folder, source: .onDevice(folder: folder), folderName: folder, sourceKey: "device:\(folder)",
+                                 settingsSuffix: libraries.isEmpty ? "" : nil)
+        libraries.append(entry)
+        await switchLibrary(to: entry.id)
     }
 
     /// Uses "iCloud Drive/Comic Reader/Books" when the user does not have a library folder yet.
@@ -427,27 +491,141 @@ final class AppModel {
         let root = await Task.detached { LibraryLocation.appDataRoot().url }.value
         let books = root.appendingPathComponent("Books", isDirectory: true)
         try? FileManager.default.createDirectory(at: books, withIntermediateDirectories: true)
-        await openLibrary(at: books, saveBookmark: true)
+        await addFilesLibrary(books)
     }
 
-    func changeFolder() {
+    func renameLibrary(_ id: String, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let i = libraries.firstIndex(where: { $0.id == id }) else { return }
+        libraries[i].name = name
+        if id == currentLibraryId { libraryName = name }
+    }
+
+    func moveLibraries(from offsets: IndexSet, to destination: Int) {
+        libraries.move(fromOffsets: offsets, toOffset: destination)
+    }
+
+    /// Takes a library off this device's list. Its books are not touched, and its synced data
+    /// (progress, covers) stays in iCloud, so adding it again brings everything back. A library
+    /// kept on the device keeps its folder in Files for the same reason.
+    func removeLibrary(_ id: String) async {
+        guard let entry = libraries.first(where: { $0.id == id }) else { return }
+        libraries.removeAll { $0.id == id }
+        clearSettings(of: entry)
+        guard id == currentLibraryId else { return }
+        if let next = libraries.first {
+            currentLibraryId = nil
+            await switchLibrary(to: next.id)
+        } else {
+            closeLibrary()
+            currentLibraryId = nil
+            LibraryList.currentId = nil
+            LibraryLocation.clear()
+            phase = .needsFolder
+        }
+    }
+
+    /// Per-device settings of a removed library, so adding the folder again starts fresh.
+    private func clearSettings(of entry: LibraryEntry) {
+        guard !entry.settingsSuffix.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasSuffix(entry.settingsSuffix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    /// Closes the open library and opens another.
+    func switchLibrary(to id: String) async {
+        guard let entry = libraries.first(where: { $0.id == id }) else { return }
+        if id == currentLibraryId, phase == .ready { return }
+        if phase == .ready {
+            // The library screen stays up (and Settings with it), empty with a spinner,
+            // until the other library's books are read.
+            closeLibrary()
+            isScanning = true
+        } else {
+            phase = .starting
+        }
+        await open(entry)
+        isScanning = false
+    }
+
+    /// Stops everything the open library was doing and forgets its books.
+    private func closeLibrary() {
+        flushProgress()
+        LibraryPosition.flush()
+        openBook = nil
         watcher?.stop()
+        watcher = nil
         cloudSync.stop()
-        LibraryLocation.clear()
+        rescanTask?.cancel()
+        downloadQueueTask?.cancel()
+        downloadQueueTask = nil
+        queuedDownloads = []
+        metadataTask?.cancel()
+        metadataTask = nil
+        pendingSyncTask?.cancel()
+        pendingSyncTask = nil
+        pendingSync = CloudSync.Changes()
+        if let covers { Task { await covers.setPaused(true) } }
+        covers = nil
+        store = nil
+        index = nil
+        libraryURL = nil
         books = []
         thumbnails = [:]
-        phase = .needsFolder
+        coverRevision = [:]
+        tagList = TagList()
+        lists = LibraryLists()
+        LibraryPosition.isSuspended = true
+        selection = .all
+        libraryPath = []
+        LibraryPosition.isSuspended = false
+        scrollMemory.clear()
+        isScanning = false
     }
 
-    private func openLibrary(at url: URL, saveBookmark: Bool) async {
+    private func resolve(bookmark: Data) -> URL? {
+        var stale = false
+        return try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+    }
+
+    /// Opens a library from the list: finds its folder, then reads it like any library.
+    private func open(_ entry: LibraryEntry) async {
+        currentLibraryId = entry.id
+        LibraryList.currentId = entry.id
+        LibraryScope.suffix = entry.settingsSuffix
+        pinned = Self.loadPinned()
+        let url: URL
+        switch entry.source {
+        case .files(let bookmark):
+            var stale = false
+            guard let resolved = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else {
+                errorMessage = "“\(entry.name)” can't be found. If it's on a drive or in another app, connect it and try again, or choose the folder again in Settings › Libraries."
+                phase = .needsFolder
+                return
+            }
+            _ = resolved.startAccessingSecurityScopedResource()
+            if stale, let fresh = try? resolved.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil),
+               let i = libraries.firstIndex(where: { $0.id == entry.id }) {
+                libraries[i].source = .files(bookmark: fresh)
+            }
+            url = resolved
+        case .onDevice(let folder):
+            url = LibraryList.onDeviceRoot.appendingPathComponent(folder, isDirectory: true)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        await openLibrary(at: url, folderName: entry.folderName, sourceKey: entry.sourceKey)
+        libraryName = entry.name
+    }
+
+    private func openLibrary(at url: URL, folderName: String, sourceKey: String?) async {
         do {
-            if saveBookmark { try LibraryLocation.save(url) }
-            let folderName = url.lastPathComponent
             let isDemo = Self.isDemo
             let (store, index, dataRoot, isCloud) = try await Task.detached { () throws -> (RecordStore, LibraryIndex, URL, Bool) in
                 let location: (url: URL, isCloud: Bool) = isDemo ? (DemoLibrary.dataRoot, false) : LibraryLocation.appDataRoot()
                 let dataRoot = location.url, isCloud = location.isCloud
-                let store = try RecordStore.open(dataRoot: dataRoot, folderName: folderName)
+                let store = try RecordStore.open(dataRoot: dataRoot, folderName: folderName, sourceKey: sourceKey)
                 let index = try LibraryIndex(url: URL.applicationSupportDirectory
                     .appendingPathComponent("Index", isDirectory: true)
                     .appendingPathComponent("\(store.info.libraryId).sqlite"))
@@ -575,7 +753,8 @@ final class AppModel {
     /// Whether a pinned item still has something to show: a folder or series can go away.
     func pinStillExists(_ item: SidebarItem) -> Bool { exists(item) }
 
-    private static let pinnedKey = "pinnedItems"
+    /// Per library (#148).
+    private static var pinnedKey: String { LibraryScope.key("pinnedItems") }
 
     /// The pinned items, starting from the folders pinned before series could be (the old
     /// `pinnedFolders` list, kept as it was in case an older build runs again).
@@ -584,6 +763,7 @@ final class AppModel {
         if let keys = defaults.stringArray(forKey: pinnedKey) {
             return keys.compactMap(SidebarItem.init(storageKey:)).filter(\.isPinnable)
         }
+        guard LibraryScope.suffix.isEmpty else { return [] }
         let folders = (defaults.stringArray(forKey: "pinnedFolders") ?? []).map(SidebarItem.folder)
         defaults.set(folders.map(\.storageKey), forKey: pinnedKey)
         return folders
@@ -626,6 +806,12 @@ final class AppModel {
     /// Rescans the library folder. `showProgress` shows the spinner (for a rescan the user asked for).
     func rescan(showProgress: Bool = true) async {
         guard let libraryURL, let store, let index else { return }
+        // A USB drive unplugged, or another app's folder signed out (#149): keep the books as
+        // they were rather than marking every one missing.
+        guard await Task.detached(operation: { FileManager.default.fileExists(atPath: libraryURL.path) }).value else {
+            if showProgress { errorMessage = "“\(libraryName)” can't be reached right now. If it's on a drive or in another app, connect it, then pull down in the sidebar to look again." }
+            return
+        }
         if showProgress { isScanning = true }
         defer { if showProgress { isScanning = false } }
         let covers = covers
