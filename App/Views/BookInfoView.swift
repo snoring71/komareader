@@ -205,9 +205,11 @@ struct BookInfoView: View {
                     LabeledContent("On This iPad") { ProgressView() }
                 } else if book.isDownloaded {
                     LabeledContent("On This iPad", value: "Yes")
-                    Button("Remove from iPad", systemImage: "icloud.and.arrow.up") { model.removeDownload(book) }
+                    if model.canRemoveDownloads {
+                        Button("Remove from iPad", systemImage: "icloud.and.arrow.up") { model.removeDownload(book) }
+                    }
                 } else {
-                    LabeledContent("On This iPad", value: "No, in iCloud only")
+                    LabeledContent("On This iPad", value: "No, \(model.elsewhereName) only")
                     Button("Download", systemImage: "icloud.and.arrow.down") { Task { await model.download(book) } }
                 }
             } header: {

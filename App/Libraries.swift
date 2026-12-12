@@ -8,11 +8,26 @@ enum LibrarySource: Codable, Hashable, Sendable {
     case files(bookmark: Data)
     /// A folder inside the app's own Documents, shown in Files as On My iPad › Comic Reader (#150).
     case onDevice(folder: String)
+    /// A folder on a WebDAV server (#153). `url` is the folder's address; the password is in
+    /// the Keychain under the library's id.
+    case webdav(url: String, user: String)
+    /// A folder on an SMB share (#155). The password is in the Keychain under the library's id.
+    case smb(host: String, share: String, folder: String, user: String)
+
+    /// Network libraries list their books from a server and download them on demand.
+    var isNetwork: Bool {
+        switch self {
+        case .webdav, .smb: true
+        default: false
+        }
+    }
 
     @MainActor var kindName: String {
         switch self {
         case .files: "Files Folder"
         case .onDevice: DeviceKind.isPhone ? "On This iPhone" : "On This iPad"
+        case .webdav(let url, _): "WebDAV · \(URL(string: url)?.host() ?? url)"
+        case .smb(let host, let share, _, _): "SMB · \(host)/\(share)"
         }
     }
 
@@ -20,11 +35,12 @@ enum LibrarySource: Codable, Hashable, Sendable {
         switch self {
         case .files: "folder"
         case .onDevice: DeviceKind.isPhone ? "iphone" : "ipad"
+        case .webdav, .smb: "server.rack"
         }
     }
 
     /// Whether books can be copied into it (imports and Wi-Fi uploads, #151, #152).
-    var isWritable: Bool { true }
+    var isWritable: Bool { !isNetwork }
 }
 
 /// One library this device knows about. The list is kept per device, since each device may

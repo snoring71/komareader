@@ -51,6 +51,23 @@ public actor CoverService {
         onMetadata = handler
     }
 
+    /// How a book that is not on the device is fetched for its cover, and let go of again.
+    /// Nil for iCloud and Files folders (download, then evict); network libraries (#153, #155)
+    /// download into their mirror folder and delete the copy.
+    public struct Fetcher: Sendable {
+        public var fetch: @Sendable (Book, URL) async throws -> Void
+        public var discard: @Sendable (URL) -> Void
+        public init(fetch: @escaping @Sendable (Book, URL) async throws -> Void, discard: @escaping @Sendable (URL) -> Void) {
+            self.fetch = fetch
+            self.discard = discard
+        }
+    }
+    private var fetcher: Fetcher?
+
+    public func setFetcher(_ fetcher: Fetcher?) {
+        self.fetcher = fetcher
+    }
+
     public func setAllowsCloudDownloads(_ allowed: Bool) {
         guard allowed != allowsCloudDownloads else { return }
         allowsCloudDownloads = allowed
@@ -160,8 +177,8 @@ public actor CoverService {
         guard let job = jobs.removeValue(forKey: id) else { return }
         running.insert(id)
         if cloud { cloudRunning += 1 }
-        Task.detached(priority: .utility) { [store, thumbnailDirectory] in
-            let (result, metadata) = await Self.makeCover(book: job.book, fileURL: job.fileURL, store: store, thumbnailDirectory: thumbnailDirectory)
+        Task.detached(priority: .utility) { [store, thumbnailDirectory, fetcher] in
+            let (result, metadata) = await Self.makeCover(book: job.book, fileURL: job.fileURL, store: store, thumbnailDirectory: thumbnailDirectory, fetcher: fetcher)
             await self.finish(id: id, thumbnail: result, metadata: metadata, cloud: cloud)
         }
     }
@@ -177,7 +194,7 @@ public actor CoverService {
         pump()
     }
 
-    private static func makeCover(book: Book, fileURL: URL, store: RecordStore, thumbnailDirectory: URL) async -> (URL?, BookData?) {
+    private static func makeCover(book: Book, fileURL: URL, store: RecordStore, thumbnailDirectory: URL, fetcher: Fetcher?) async -> (URL?, BookData?) {
         let thumbURL = thumbnailDirectory.appendingPathComponent("\(book.id).jpg")
         do {
             // 1. A cover made by another device (or the Windows app) is already synced.
@@ -189,10 +206,24 @@ public actor CoverService {
                 return (thumbURL, nil)
             }
             // 2. Otherwise read the first page, fetching the book from iCloud if needed.
+            if let fetcher {
+                let wasDownloaded = book.isDownloaded && FileManager.default.fileExists(atPath: fileURL.path)
+                if !wasDownloaded { try await fetcher.fetch(book, fileURL) }
+                defer { if !wasDownloaded { fetcher.discard(fileURL) } }
+                return try await coverFromFile(book: book, fileURL: fileURL, store: store, thumbURL: thumbURL)
+            }
             let wasDownloaded = CloudFiles.isDownloaded(fileURL)
             if !wasDownloaded { try await CloudFiles.download(fileURL) }
             defer { if !wasDownloaded { try? CloudFiles.evict(fileURL) } }
+            return try await coverFromFile(book: book, fileURL: fileURL, store: store, thumbURL: thumbURL)
+        } catch {
+            return (nil, nil)
+        }
+    }
 
+    /// Makes the shared cover and the thumbnail from a book that is on the device.
+    private static func coverFromFile(book: Book, fileURL: URL, store: RecordStore, thumbURL: URL) async throws -> (URL?, BookData?) {
+        do {
             // Decoded larger than the cover, so the margin check still sees a one-pixel white edge.
             // While the file is here (a book in iCloud is removed again below), read its metadata
             // too, in the same pass over the archive where it can.

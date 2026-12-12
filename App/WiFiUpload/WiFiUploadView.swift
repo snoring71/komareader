@@ -66,6 +66,10 @@ struct WiFiUploadView: View {
 
     private func start() {
         guard server == nil, let root = model.libraryURL else { return }
+        guard model.currentLibrary?.source.isWritable != false else {
+            state = .failed("“\(model.libraryName)” is read from a server. Open a library on this device or a Files folder to upload into it.")
+            return
+        }
         addresses = UploadServer.localAddresses()
         UIApplication.shared.isIdleTimerDisabled = true
         let server = UploadServer(root: root) { newState in

@@ -1145,7 +1145,7 @@ enum BookMenu {
         }
         let file: UIMenuElement
         if book.isDownloaded {
-            file = Item.action("Remove from iPad", "icloud.and.arrow.up") { model.removeDownload(book) }
+            file = model.canRemoveDownloads ? Item.action("Remove from iPad", "icloud.and.arrow.up") { model.removeDownload(book) } : UIMenu(title: "", children: [])
         } else {
             file = Item.action("Download", "icloud.and.arrow.down") { Task { await model.download(book) } }
         }
@@ -1534,7 +1534,7 @@ struct SelectionToolbar: ToolbarContent {
                 if books.contains(where: { !$0.isDownloaded }) {
                     Button("Download", systemImage: "icloud.and.arrow.down") { finish { model.download(ids) } }
                 }
-                if books.contains(where: \.isDownloaded) {
+                if model.canRemoveDownloads, books.contains(where: \.isDownloaded) {
                     Button("Remove from iPad", systemImage: "icloud.and.arrow.up") { finish { model.removeDownloads(ids) } }
                 }
             }

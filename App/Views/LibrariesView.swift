@@ -9,6 +9,7 @@ struct LibrariesView: View {
     @State private var newName = ""
     @State private var renaming: LibraryEntry?
     @State private var removing: LibraryEntry?
+    @State private var networkForm: NetworkLibraryForm.Kind?
 
     var body: some View {
         Form {
@@ -51,15 +52,22 @@ struct LibrariesView: View {
                     askDeviceName = true
                 }
                 .accessibilityIdentifier("add-library-device")
+                Button("WebDAV Server…", systemImage: "server.rack") { networkForm = .webdav }
+                    .accessibilityIdentifier("add-library-webdav")
+                Button("SMB Shared Folder…", systemImage: "externaldrive.connected.to.line.below") { networkForm = .smb }
+                    .accessibilityIdentifier("add-library-smb")
             } header: {
                 Text("Add Library")
             } footer: {
-                Text("A folder from Files can be in iCloud Drive, On My iPad, on a USB drive, on a server connected in Files, or in the Dropbox, Google Drive or OneDrive apps. A library on this device is a folder in Files › On My iPad › Comic Reader, where you can add books.")
+                Text("A folder from Files can be in iCloud Drive, On My iPad, on a USB drive, on a server connected in Files, or in the Dropbox, Google Drive or OneDrive apps. A library on this device is a folder in Files › On My iPad › Comic Reader, where you can add books. WebDAV and SMB libraries list books from a NAS or computer and download them as you read.")
             }
         }
         .foregroundStyle(.primary)
         .navigationTitle("Libraries")
         .toolbar { EditButton() }
+        .sheet(item: $networkForm) { kind in
+            NetworkLibraryForm(kind: kind).environment(model)
+        }
         .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
                 Task { await model.addFilesLibrary(url) }
