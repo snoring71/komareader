@@ -2004,6 +2004,8 @@ extension AppModel {
     private func syncedCoverChanged(_ id: String) async {
         guard let store, let book = books.first(where: { $0.id == id }), !book.isMissing else { return }
         guard let thumb = thumbnails[id] else {
+            // A cover that failed before (its download timed out, say) gets another go.
+            await covers?.invalidate(bookId: id)
             requestCover(for: book, urgent: false)
             return
         }

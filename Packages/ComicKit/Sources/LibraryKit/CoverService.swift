@@ -103,9 +103,13 @@ public actor CoverService {
         }
         let needsCloud: Bool
         if let job = jobs[book.id] {
-            needsCloud = job.needsCloud
+            // Waiting to download the whole book, but another device's cover has arrived since
+            // (#137): it moves to the quick queue, whether or not it is on screen.
+            let coverArrived = job.needsCloud && store.existingCoverURL(bookId: book.id) != nil
+            needsCloud = job.needsCloud && !coverArrived
             // Already queued: only move it up if it is on screen now.
-            guard urgent else { return }
+            guard urgent || coverArrived else { return }
+            if coverArrived { pendingCloud.removeAll { $0 == book.id } }
         } else {
             needsCloud = !book.isDownloaded && store.existingCoverURL(bookId: book.id) == nil
         }
