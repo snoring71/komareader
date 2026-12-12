@@ -211,6 +211,7 @@ struct SidebarView: View {
                 }
                 Divider()
                 Button("Manage Libraries…", systemImage: "books.vertical") { model.librariesShown = true }
+                Button("Browse Catalogues…", systemImage: "books.vertical.circle") { model.catalogsShown = true }
             } label: {
                 HStack(spacing: 4) {
                     Text(model.libraries.count > 1 ? model.libraryName : "Library")
