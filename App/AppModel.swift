@@ -2009,11 +2009,14 @@ extension AppModel {
             requestCover(for: book, urgent: false)
             return
         }
+        // Only a cover edited (or reset) since this device made its thumbnail needs a new one,
+        // the same test a rescan makes. The file's own date is no guide: copying covers into
+        // iCloud, or another device's copy of the same first page arriving, gives it a new date,
+        // and that made every thumbnail in the library get made again.
         let newer = await Task.detached(priority: .utility) { () -> Bool in
-            guard let cover = store.existingCoverURL(bookId: id),
-                  let coverDate = (try? cover.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+            guard let edited = store.read(bookId: id)?.cover?.updatedAt,
                   let thumbDate = (try? thumb.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
-            return coverDate > thumbDate
+            return edited > thumbDate
         }.value
         if newer { await refreshCover(book) }
     }
