@@ -14,6 +14,7 @@ struct ComicReaderApp: App {
                 .toggleStyle(MonoToggleStyle())
                 .task { await model.start() }
                 .onChange(of: scenePhase) { _, phase in
+                    model.setSyncActive(phase != .background)
                     if phase == .active {
                         // Only after the app was really away (it comes back through inactive).
                         // Pulling down Control Center or the notifications, or a system alert,

@@ -103,9 +103,13 @@ public actor CoverService {
         }
         let needsCloud: Bool
         if let job = jobs[book.id] {
-            needsCloud = job.needsCloud
+            // Waiting to download the whole book, but another device's cover has arrived since
+            // (#137): it moves to the quick queue, whether or not it is on screen.
+            let coverArrived = job.needsCloud && store.existingCoverURL(bookId: book.id) != nil
+            needsCloud = job.needsCloud && !coverArrived
             // Already queued: only move it up if it is on screen now.
-            guard urgent else { return }
+            guard urgent || coverArrived else { return }
+            if coverArrived { pendingCloud.removeAll { $0 == book.id } }
         } else {
             needsCloud = !book.isDownloaded && store.existingCoverURL(bookId: book.id) == nil
         }
@@ -178,6 +182,9 @@ public actor CoverService {
         do {
             // 1. A cover made by another device (or the Windows app) is already synced.
             if let shared = store.existingCoverURL(bookId: book.id) {
+                // Made on another device and maybe still in iCloud only: fetch the cover (small)
+                // rather than fall back to downloading the whole book (#137).
+                try await CloudFiles.download(shared, timeout: 120)
                 try writeThumbnail(from: try ImageDecoder.downsample(url: shared, maxPixelSize: thumbnailHeight), to: thumbURL)
                 return (thumbURL, nil)
             }
@@ -209,12 +216,16 @@ public actor CoverService {
         var record = store.read(bookId: book.id)
             ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
         if let edit = record.cover, !edit.isDefault { return nil }
+        // Another device's edited cover is already here (its record may still be on its way).
+        if FileManager.default.fileExists(atPath: store.coverURL(bookId: book.id, custom: true).path) { return nil }
         guard let crop = ImageAnalysis.marginCrop(of: page),
               let trimmed = CoverRenderer.crop(page, to: crop),
               let jpeg = try? coverJPEG(trimmed) else { return nil }
         do {
             try store.writeCover(jpeg, bookId: book.id, custom: true)
-            record.cover = BookRecord.CoverEdit(page: 0, crop: crop)
+            // Dated as old as can be, so any cover the user edits or resets on any device wins
+            // the merge over a trim a device worked out by itself, whenever it did.
+            record.cover = BookRecord.CoverEdit(page: 0, crop: crop, updatedAt: BookRecord.CoverEdit.automaticDate)
             try store.write(record)
             return jpeg
         } catch {

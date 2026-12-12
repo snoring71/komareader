@@ -12,6 +12,7 @@ on any platform, may read and write these files by following the rules below.
 ```
 Comic Reader/
   SCHEMA.md                         this file
+  settings.json                     settings shared by all devices
   Libraries/<libraryId>/
     library.json                    which library folder this data belongs to
     tags.json                       the library's tags, kept even with no books
@@ -20,6 +21,23 @@ Comic Reader/
     covers/<bookId>.jpg             default cover (first page, about 1200 px tall)
     covers/<bookId>.custom.jpg      cover edited by the user, if any
 ```
+
+## settings.json
+
+```json
+{ "schema": 1, "groups": {
+  "libraryAppearance": { "updatedAt": "2026-12-11T20:00:00.000Z",
+                         "values": { "library.coverShape": "manga", "library.roundedCorners": true } },
+  "bookDefaults": { "updatedAt": "...", "values": { "readerDefaults": { "direction": "rightToLeft" } } } } }
+```
+
+Settings that follow the user to every device, in groups: `bookDefaults` (Book Defaults and
+saved looks), `fileNames` (how series, numbers and authors are read from file names),
+`libraryAppearance` (cover shape, corners, shadow) and `reading` (Show Cover First, page-turn
+sound and haptics). A setting left at its built-in value is absent. Each group changes as a
+whole: merge two copies group by group, keeping whichever has the later `updatedAt`. Keep
+groups you do not know as they are. Settings about one device (Wi-Fi-only cover making, grid
+size, pinned items) are not here.
 
 ## library.json
 

@@ -293,6 +293,29 @@ import Testing
         #expect(Set(merged.progress.keys) == ["ipad", "win"])
     }
 
+    /// A hand-edited cover from one device beats an automatic trim from another when local
+    /// data is imported, and its edited image comes with it.
+    @Test func importedCoverEditBringsItsImage() throws {
+        let local = tempRoot(), cloud = tempRoot()
+        let file = BookRecord.FileInfo(path: "b.cbz", size: 1, modified: nil)
+        let cloudStore = try RecordStore.open(dataRoot: cloud, folderName: "Books")
+        var trimmed = BookRecord(bookId: "B", file: file)
+        trimmed.cover = .init(page: 0, crop: [0, 0.02, 1, 0.96], updatedAt: BookRecord.CoverEdit.automaticDate)
+        try cloudStore.write(trimmed)
+        try cloudStore.writeCover(Data("auto".utf8), bookId: "B", custom: true)
+
+        let localStore = try RecordStore.open(dataRoot: local, folderName: "Books")
+        var edited = BookRecord(bookId: "B", file: file)
+        edited.cover = .init(page: 3, crop: [0.1, 0.1, 0.8, 0.8], updatedAt: Date(timeIntervalSince1970: 1_000_000))
+        try localStore.write(edited)
+        try localStore.writeCover(Data("hand".utf8), bookId: "B", custom: true)
+
+        try RecordStore.importLibraries(from: local, into: cloud)
+        let merged = try #require(cloudStore.read(bookId: "B"))
+        #expect(merged.cover?.page == 3)
+        #expect(try Data(contentsOf: cloudStore.coverURL(bookId: "B", custom: true)) == Data("hand".utf8))
+    }
+
     @Test func epubIsSwitchedOff() {
         #expect(BookFormat.from(pathExtension: "epub") == .epub)
         #expect(BookFormat.enabled(pathExtension: "epub") == nil)
