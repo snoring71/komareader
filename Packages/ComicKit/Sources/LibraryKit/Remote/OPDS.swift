@@ -9,6 +9,12 @@ public struct OPDSFeed: Sendable, Equatable {
     public var entries: [OPDSEntry]
     public var links: [OPDSLink]
 
+    public init(title: String, entries: [OPDSEntry], links: [OPDSLink]) {
+        self.title = title
+        self.entries = entries
+        self.links = links
+    }
+
     public var nextURL: URL? { links.first { $0.rel == "next" }?.url }
     public var searchURL: URL? { links.first { $0.rel == "search" }?.url }
     public var searchType: String? { links.first { $0.rel == "search" }?.type }
