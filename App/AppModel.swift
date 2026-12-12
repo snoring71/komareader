@@ -524,6 +524,15 @@ final class AppModel {
             client = WebDAVClient(baseURL: url, user: user, password: password)
             key = "webdav://\(url.host() ?? "")\(url.port.map { ":\($0)" } ?? "")\(url.path(percentEncoded: false))"
             folderName = url.lastPathComponent.isEmpty || url.lastPathComponent == "/" ? (url.host() ?? "WebDAV") : url.lastPathComponent
+        case .komga(let text, _), .kavita(let text):
+            guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), let host = url.host() else {
+                return "Enter the server's address, starting with https:// or http://."
+            }
+            guard !password.isEmpty else { return "Enter the API key or password." }
+            client = Self.serverClient(source, password: password)!
+            let kind = if case .komga = source { "komga" } else { "kavita" }
+            key = "\(kind)://\(host)\(url.port.map { ":\($0)" } ?? "")\(url.path(percentEncoded: false))"
+            folderName = kind == "komga" ? "Komga" : "Kavita"
         case .smb(let host, let share, let folder, let user):
             guard !host.isEmpty, !share.isEmpty else { return "Enter the server and the share's name." }
             client = SMBFileClient(host: host, share: share, folder: folder, user: user, password: password)
@@ -563,6 +572,20 @@ final class AppModel {
             return URL(string: text).map { WebDAVClient(baseURL: $0, user: user, password: password) }
         case .smb(let host, let share, let folder, let user):
             return SMBFileClient(host: host, share: share, folder: folder, user: user, password: password)
+        case .komga, .kavita:
+            return Self.serverClient(entry.source, password: password)
+        default:
+            return nil
+        }
+    }
+
+    /// A Komga (#156) or Kavita (#157) client.
+    private static func serverClient(_ source: LibrarySource, password: String) -> RemoteFileClient? {
+        switch source {
+        case .komga(let text, let user):
+            return URL(string: text).map { KomgaClient(baseURL: $0, user: user, password: password) }
+        case .kavita(let text):
+            return URL(string: text).map { KavitaClient(baseURL: $0, apiKey: password) }
         default:
             return nil
         }
@@ -721,7 +744,7 @@ final class AppModel {
         case .onDevice(let folder):
             url = LibraryList.onDeviceRoot.appendingPathComponent(folder, isDirectory: true)
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        case .webdav, .smb:
+        case .webdav, .smb, .komga, .kavita:
             remote = client(for: entry)
             url = Self.mirrorFolder(for: entry)
         }
@@ -757,7 +780,10 @@ final class AppModel {
                 // A network library's book is downloaded for its cover and deleted again.
                 await covers.setFetcher(.init(fetch: { book, url in
                     try await RemoteMirror.download(client: remote, path: book.relativePath, format: book.format, to: url, progress: nil)
-                }, discard: { url in try? RemoteMirror.remove(url) }))
+                }, discard: { url in try? RemoteMirror.remove(url) }, cover: (remote as? ComicServerClient).map { server in
+                    // Komga and Kavita have covers of their own: no need to fetch the book.
+                    { book in try await server.cover(path: book.relativePath) }
+                }))
             }
             coverPolicy.onChange = { [weak covers] allowed in
                 Task { await covers?.setAllowsCloudDownloads(allowed) }
@@ -927,11 +953,13 @@ final class AppModel {
         // A network library lists its server first (#153, #155); if the server can't be
         // reached the books stay as they were.
         var listed: [ScannedBook]?
+        var serverProgress: [String: ServerProgress] = [:]
         if let remote {
             let scanningLibrary = currentLibraryId
             if showProgress { isScanning = true }
             do {
                 listed = try await RemoteScanner.scan(client: remote, mirror: libraryURL)
+                if let server = remote as? ComicServerClient { serverProgress = await server.serverProgress() }
             } catch {
                 if showProgress {
                     isScanning = false
@@ -954,7 +982,10 @@ final class AppModel {
         do {
             let (updated, staleCovers, found, tagList, lists) = try await Task.detached(priority: .userInitiated) { () throws -> ([Book], [String], [String: URL], TagList, LibraryLists) in
                 let scanned = listed ?? LibraryScanner.scan(root: libraryURL)
-                let records = store.consolidatedRecords()
+                var records = store.consolidatedRecords()
+                if !serverProgress.isEmpty {
+                    records = Self.applying(serverProgress, to: records, in: store, scanned: scanned)
+                }
                 // Covers edited on another device since this device made its thumbnail.
                 let stale = records.compactMap { record -> String? in
                     guard let edited = record.cover?.updatedAt, let thumb = covers?.existingThumbnail(bookId: record.bookId),
@@ -996,6 +1027,30 @@ final class AppModel {
         } catch {
             errorMessage = "Could not scan the library: \(error.localizedDescription)"
         }
+    }
+
+    /// Progress read on the server's own reader or another app (#156, #157) that is newer
+    /// than any progress in the book's record: kept as the "server" device's progress, so it
+    /// syncs and wins like any other device's.
+    nonisolated private static func applying(_ progress: [String: ServerProgress], to records: [BookRecord], in store: RecordStore,
+                                             scanned: [ScannedBook]) -> [BookRecord] {
+        var result = records
+        var indexByPath: [String: Int] = [:]
+        for (i, record) in records.enumerated() where indexByPath[record.file.path] == nil { indexByPath[record.file.path] = i }
+        let scannedByPath = Dictionary(scanned.map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a })
+        for (path, server) in progress {
+            let existing = indexByPath[path].map { result[$0] }
+            if let latest = existing?.latestProgress?.progress, latest.updatedAt >= server.updatedAt { continue }
+            if let reset = existing?.progressReset?.updatedAt, reset >= server.updatedAt { continue }
+            let entry = BookRecord.Progress(page: server.page, pageCount: server.pageCount, finished: server.finished, updatedAt: server.updatedAt)
+            let book = scannedByPath[path]
+            var record = existing ?? BookRecord(bookId: StableID.book(path: path), file: .init(path: path, size: book?.size, modified: book?.modified))
+            guard record.progress["server"] != entry else { continue }
+            record.progress["server"] = entry
+            try? store.write(record)
+            if let i = indexByPath[path] { result[i] = record } else { indexByPath[path] = result.count; result.append(record) }
+        }
+        return result
     }
 
     // MARK: Books
@@ -1347,6 +1402,7 @@ final class AppModel {
         }
         progressTasks[bookId]?.cancel()
         let token = UUID()
+        let server = remote as? ComicServerClient, serverPath = book.relativePath
         pendingProgress[bookId] = immediately ? nil : (token, write)
         progressTasks[bookId] = Task.detached(priority: .utility) { [weak self] in
             if !immediately {
@@ -1354,6 +1410,8 @@ final class AppModel {
                 if Task.isCancelled { return }
             }
             write()
+            // Komga or Kavita hear about it too (#156, #157).
+            await server?.pushProgress(path: serverPath, page: page, pageCount: pageCount, finished: isFinished)
             // Written: nothing left for flushProgress (unless a newer write took its place).
             await MainActor.run {
                 if self?.pendingProgress[bookId]?.token == token { self?.pendingProgress[bookId] = nil }

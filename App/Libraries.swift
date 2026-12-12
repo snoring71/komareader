@@ -13,11 +13,15 @@ enum LibrarySource: Codable, Hashable, Sendable {
     case webdav(url: String, user: String)
     /// A folder on an SMB share (#155). The password is in the Keychain under the library's id.
     case smb(host: String, share: String, folder: String, user: String)
+    /// A Komga server (#156): user name and password, or an API key with no user name.
+    case komga(url: String, user: String)
+    /// A Kavita server (#157), signed in with the user's API key (in the Keychain).
+    case kavita(url: String)
 
     /// Network libraries list their books from a server and download them on demand.
     var isNetwork: Bool {
         switch self {
-        case .webdav, .smb: true
+        case .webdav, .smb, .komga, .kavita: true
         default: false
         }
     }
@@ -28,6 +32,8 @@ enum LibrarySource: Codable, Hashable, Sendable {
         case .onDevice: DeviceKind.isPhone ? "On This iPhone" : "On This iPad"
         case .webdav(let url, _): "WebDAV · \(URL(string: url)?.host() ?? url)"
         case .smb(let host, let share, _, _): "SMB · \(host)/\(share)"
+        case .komga(let url, _): "Komga · \(URL(string: url)?.host() ?? url)"
+        case .kavita(let url): "Kavita · \(URL(string: url)?.host() ?? url)"
         }
     }
 
@@ -35,7 +41,7 @@ enum LibrarySource: Codable, Hashable, Sendable {
         switch self {
         case .files: "folder"
         case .onDevice: DeviceKind.isPhone ? "iphone" : "ipad"
-        case .webdav, .smb: "server.rack"
+        case .webdav, .smb, .komga, .kavita: "server.rack"
         }
     }
 
