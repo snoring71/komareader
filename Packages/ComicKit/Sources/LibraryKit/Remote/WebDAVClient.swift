@@ -53,14 +53,14 @@ public final class WebDAVClient: NSObject, RemoteFileClient, URLSessionTaskDeleg
 
     public func list(_ path: String) async throws -> [RemoteItem] {
         let folderURL = url(for: path, directory: true)
-        var request = request(folderURL, method: "PROPFIND")
-        request.setValue("1", forHTTPHeaderField: "Depth")
-        request.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data("""
+        var propfind = request(folderURL, method: "PROPFIND")
+        propfind.setValue("1", forHTTPHeaderField: "Depth")
+        propfind.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        propfind.httpBody = Data("""
         <?xml version="1.0" encoding="utf-8"?>
         <d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>
         """.utf8)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: propfind)
         guard let http = response as? HTTPURLResponse else { throw RemoteError.badResponse }
         guard http.statusCode == 207 || http.statusCode == 200 else { throw RemoteError.http(http.statusCode) }
         return try Self.parse(data, folderURL: folderURL)
@@ -92,9 +92,9 @@ public final class WebDAVClient: NSObject, RemoteFileClient, URLSessionTaskDeleg
     }
 
     public func download(_ path: String, to destination: URL, progress: (@Sendable (Double) -> Void)?) async throws {
-        let request = request(url(for: path, directory: false), method: "GET")
+        let get = request(url(for: path, directory: false), method: "GET")
         let watcher = DownloadProgress(progress)
-        let (temp, response) = try await session.download(for: request, delegate: watcher)
+        let (temp, response) = try await session.download(for: get, delegate: watcher)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             try? FileManager.default.removeItem(at: temp)
             throw RemoteError.http((response as? HTTPURLResponse)?.statusCode ?? 0)
