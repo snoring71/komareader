@@ -2231,10 +2231,13 @@ extension AppModel {
     /// Signed out of iCloud, or into another account: the data folder moved (to the device, or
     /// to the other account's iCloud), so the library is opened again on the right one.
     private func iCloudAccountChanged() {
-        guard phase == .ready, let libraryURL, !Self.isDemo else { return }
-        watcher?.stop()
-        cloudSync.stop()
-        Task { await self.openLibrary(at: libraryURL, saveBookmark: false) }
+        guard phase == .ready, libraryURL != nil, !Self.isDemo, let entry = currentLibrary else { return }
+        closeLibrary()
+        isScanning = true
+        Task {
+            await self.open(entry)
+            self.isScanning = false
+        }
     }
 
     private func settingsArrived(_ groups: Set<String>) {
