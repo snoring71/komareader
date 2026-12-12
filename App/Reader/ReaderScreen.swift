@@ -120,6 +120,12 @@ struct ReaderScreen: View {
         .presentationBackground(.clear)
         .animation(.easeInOut(duration: 0.25), value: state.showChrome)
         .animation(.easeInOut(duration: 0.25), value: handOff)
+        // Another device read further on while this book is open (#138).
+        .onChange(of: model.liveHandOff) { _, live in
+            guard let live, live.bookId == state.book.id else { return }
+            model.liveHandOff = nil
+            if live.handOff.page > state.currentPage { handOff = live.handOff }
+        }
         .animation(.easeInOut(duration: 0.25), value: askingRestart)
         .animation(.easeInOut(duration: 0.2), value: state.selectingText)
         .animation(.easeInOut(duration: 0.2), value: state.comparing)
