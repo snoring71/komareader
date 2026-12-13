@@ -56,6 +56,10 @@ struct LibrariesView: View {
                     .accessibilityIdentifier("add-library-webdav")
                 Button("SMB Shared Folder…", systemImage: "externaldrive.connected.to.line.below") { networkForm = .smb }
                     .accessibilityIdentifier("add-library-smb")
+                Button("Komga Server…", systemImage: "server.rack") { networkForm = .komga }
+                    .accessibilityIdentifier("add-library-komga")
+                Button("Kavita Server…", systemImage: "server.rack") { networkForm = .kavita }
+                    .accessibilityIdentifier("add-library-kavita")
             } header: {
                 Text("Add Library")
             } footer: {

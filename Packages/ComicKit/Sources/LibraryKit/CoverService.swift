@@ -57,9 +57,13 @@ public actor CoverService {
     public struct Fetcher: Sendable {
         public var fetch: @Sendable (Book, URL) async throws -> Void
         public var discard: @Sendable (URL) -> Void
-        public init(fetch: @escaping @Sendable (Book, URL) async throws -> Void, discard: @escaping @Sendable (URL) -> Void) {
+        /// A cover image from the server itself (Komga, Kavita), used instead of the book's first page.
+        public var cover: (@Sendable (Book) async throws -> Data)?
+        public init(fetch: @escaping @Sendable (Book, URL) async throws -> Void, discard: @escaping @Sendable (URL) -> Void,
+                    cover: (@Sendable (Book) async throws -> Data)? = nil) {
             self.fetch = fetch
             self.discard = discard
+            self.cover = cover
         }
     }
     private var fetcher: Fetcher?
@@ -128,7 +132,8 @@ public actor CoverService {
             guard urgent || coverArrived else { return }
             if coverArrived { pendingCloud.removeAll { $0 == book.id } }
         } else {
-            needsCloud = !book.isDownloaded && store.existingCoverURL(bookId: book.id) == nil
+            // A server with covers of its own (#156, #157) is quick, like a local book.
+            needsCloud = !book.isDownloaded && store.existingCoverURL(bookId: book.id) == nil && fetcher?.cover == nil
         }
         // Only a book queued already can be in a queue: searching them for every new book made
         // queueing a whole library's covers take time that grew with the square of its size.
@@ -206,6 +211,14 @@ public actor CoverService {
                 return (thumbURL, nil)
             }
             // 2. Otherwise read the first page, fetching the book from iCloud if needed.
+            if let fetcher, let cover = fetcher.cover, !(book.isDownloaded && FileManager.default.fileExists(atPath: fileURL.path)) {
+                let data = try await cover(book)
+                let image = try ImageDecoder.downsample(data: data, maxPixelSize: sharedCoverHeight)
+                guard let jpeg = try coverJPEG(image) else { return (nil, nil) }
+                try store.writeCover(jpeg, bookId: book.id)
+                try writeThumbnail(from: try ImageDecoder.downsample(data: jpeg, maxPixelSize: thumbnailHeight), to: thumbURL)
+                return (thumbURL, nil)
+            }
             if let fetcher {
                 let wasDownloaded = book.isDownloaded && FileManager.default.fileExists(atPath: fileURL.path)
                 if !wasDownloaded { try await fetcher.fetch(book, fileURL) }
