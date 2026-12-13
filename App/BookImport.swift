@@ -106,6 +106,10 @@ extension AppModel {
     /// a drop) are deleted afterwards.
     func importBooks(_ urls: [URL], temporary: Bool = false) {
         guard let root = libraryURL, !urls.isEmpty else { return }
+        guard currentLibrary?.source.isWritable != false else {
+            errorMessage = "Books can't be added to “\(libraryName)”, which is read from a server. Open a library on this \(DeviceKind.isPhone ? "iPhone" : "iPad") or a Files folder first."
+            return
+        }
         let path = importFolderPath
         let folder = path.isEmpty ? root : root.appendingPathComponent(path, isDirectory: true)
         importStatus = ImportStatus(total: urls.count, done: 0)

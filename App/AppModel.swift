@@ -372,6 +372,8 @@ final class AppModel {
 
     @ObservationIgnored private(set) var libraryURL: URL?
     @ObservationIgnored private var store: RecordStore?
+    /// The server of a network library (#153, #155); nil for folders on the device or in Files.
+    @ObservationIgnored private(set) var remote: RemoteFileClient?
     @ObservationIgnored private var index: LibraryIndex?
     @ObservationIgnored private var covers: CoverService?
     @ObservationIgnored private var watcher: FolderWatcher?
@@ -437,6 +439,16 @@ final class AppModel {
 
     var currentLibrary: LibraryEntry? { libraries.first { $0.id == currentLibraryId } }
 
+    /// Whether books can be taken off the device and fetched again: not in a library kept on
+    /// the device (#150), where the device copy is the only one.
+    var canRemoveDownloads: Bool {
+        if case .onDevice = currentLibrary?.source { return false }
+        return true
+    }
+
+    /// Where a book that is not on the device is (Book Info).
+    var elsewhereName: String { currentLibrary?.source.isNetwork == true ? "on the server" : "in iCloud" }
+
     /// The user picked a folder in the system folder picker: adds it as a library and opens it.
     func choose(folder url: URL) async {
         await addFilesLibrary(url)
@@ -494,6 +506,76 @@ final class AppModel {
         await switchLibrary(to: entry.id)
     }
 
+    /// Adds a WebDAV (#153) or SMB (#155) library after checking that its folder can be listed.
+    /// Returns an error message, or nil once the library is added and opening.
+    func addNetworkLibrary(name: String, source: LibrarySource, password: String) async -> String? {
+        let entryId = UUID().uuidString
+        let client: RemoteFileClient
+        let key: String
+        let folderName: String
+        switch source {
+        case .webdav(let text, let user):
+            guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil else {
+                return "Enter the folder's address, starting with https:// or http://."
+            }
+            client = WebDAVClient(baseURL: url, user: user, password: password)
+            key = "webdav://\(url.host() ?? "")\(url.port.map { ":\($0)" } ?? "")\(url.path(percentEncoded: false))"
+            folderName = url.lastPathComponent.isEmpty || url.lastPathComponent == "/" ? (url.host() ?? "WebDAV") : url.lastPathComponent
+        case .smb(let host, let share, let folder, let user):
+            guard !host.isEmpty, !share.isEmpty else { return "Enter the server and the share's name." }
+            client = SMBFileClient(host: host, share: share, folder: folder, user: user, password: password)
+            let path = [share, folder].filter { !$0.isEmpty }.joined(separator: "/")
+            key = "smb://\(host)/\(path)"
+            folderName = (path as NSString).lastPathComponent
+        default:
+            return nil
+        }
+        do {
+            _ = try await client.list("")
+        } catch {
+            client.close()
+            return error.localizedDescription
+        }
+        client.close()
+        if let existing = libraries.first(where: { $0.sourceKey == key }) {
+            Keychain.setPassword(password, for: existing.id)
+            await switchLibrary(to: existing.id)
+            return nil
+        }
+        var entry = LibraryEntry(name: name.isEmpty ? folderName : name, source: source, folderName: folderName, sourceKey: key,
+                                 settingsSuffix: libraries.isEmpty ? "" : nil)
+        entry.id = entryId
+        if entry.settingsSuffix.hasPrefix(".") { entry.settingsSuffix = ".\(entryId)" }
+        Keychain.setPassword(password, for: entry.id)
+        libraries.append(entry)
+        await switchLibrary(to: entry.id)
+        return nil
+    }
+
+    /// The client for a network library, with its password from the Keychain.
+    private func client(for entry: LibraryEntry) -> RemoteFileClient? {
+        let password = Keychain.password(for: entry.id) ?? ""
+        switch entry.source {
+        case .webdav(let text, let user):
+            return URL(string: text).map { WebDAVClient(baseURL: $0, user: user, password: password) }
+        case .smb(let host, let share, let folder, let user):
+            return SMBFileClient(host: host, share: share, folder: folder, user: user, password: password)
+        default:
+            return nil
+        }
+    }
+
+    /// Where a network library keeps the books it has downloaded.
+    private static func mirrorFolder(for entry: LibraryEntry) -> URL {
+        var url = URL.applicationSupportDirectory.appendingPathComponent("Network Libraries/\(entry.id)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        // Downloads can be fetched again, so they stay out of device backups.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        return url
+    }
+
     /// Uses "iCloud Drive/Comic Reader/Books" when the user does not have a library folder yet.
     func useAppFolder() async {
         let root = await Task.detached { LibraryLocation.appDataRoot().url }.value
@@ -520,18 +602,30 @@ final class AppModel {
         guard let entry = libraries.first(where: { $0.id == id }) else { return }
         libraries.removeAll { $0.id == id }
         clearSettings(of: entry)
+        if entry.source.isNetwork {
+            Keychain.delete(entry.id)
+            let mirror = URL.applicationSupportDirectory.appendingPathComponent("Network Libraries/\(entry.id)", isDirectory: true)
+            if id != currentLibraryId { try? FileManager.default.removeItem(at: mirror) } else { removedMirror = mirror }
+        }
         guard id == currentLibraryId else { return }
         if let next = libraries.first {
             currentLibraryId = nil
             await switchLibrary(to: next.id)
+            if let removedMirror { try? FileManager.default.removeItem(at: removedMirror) }
+            removedMirror = nil
         } else {
             closeLibrary()
+            if let removedMirror { try? FileManager.default.removeItem(at: removedMirror) }
+            removedMirror = nil
             currentLibraryId = nil
             LibraryList.currentId = nil
             LibraryLocation.clear()
             phase = .needsFolder
         }
     }
+
+    /// A removed network library's downloads, deleted once it has closed.
+    @ObservationIgnored private var removedMirror: URL?
 
     /// Bumped whenever a library closes. Work started for a library (its opening, a rescan,
     /// cover and metadata callbacks) checks it after each wait and drops its results if another
@@ -584,6 +678,8 @@ final class AppModel {
         pendingSync = CloudSync.Changes()
         if let covers { Task { await covers.setPaused(true) } }
         covers = nil
+        remote?.close()
+        remote = nil
         store = nil
         index = nil
         libraryURL = nil
@@ -629,6 +725,9 @@ final class AppModel {
         case .onDevice(let folder):
             url = LibraryList.onDeviceRoot.appendingPathComponent(folder, isDirectory: true)
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        case .webdav, .smb:
+            remote = client(for: entry)
+            url = Self.mirrorFolder(for: entry)
         }
         let generation = libraryGeneration
         await openLibrary(at: url, folderName: entry.folderName, sourceKey: entry.sourceKey)
@@ -668,6 +767,12 @@ final class AppModel {
                 }
             }
             await covers.setAllowsCloudDownloads(coverPolicy.allowsCloudDownloads)
+            if let remote {
+                // A network library's book is downloaded for its cover and deleted again.
+                await covers.setFetcher(.init(fetch: { book, url in
+                    try await RemoteMirror.download(client: remote, path: book.relativePath, format: book.format, to: url, progress: nil)
+                }, discard: { url in try? RemoteMirror.remove(url) }))
+            }
             coverPolicy.onChange = { [weak covers] allowed in
                 Task { await covers?.setAllowsCloudDownloads(allowed) }
             }
@@ -840,6 +945,24 @@ final class AppModel {
         let generation = libraryGeneration
         // A USB drive unplugged, or another app's folder signed out (#149): keep the books as
         // they were rather than marking every one missing.
+        // A network library lists its server first (#153, #155); if the server can't be
+        // reached the books stay as they were.
+        var listed: [ScannedBook]?
+        if let remote {
+            if showProgress { isScanning = true }
+            do {
+                listed = try await RemoteScanner.scan(client: remote, mirror: libraryURL)
+            } catch {
+                guard generation == libraryGeneration else { return }
+                if showProgress {
+                    isScanning = false
+                    errorMessage = "Couldn't reach “\(libraryName)”: \(error.localizedDescription)"
+                }
+                return
+            }
+            // Another library opened meanwhile.
+            guard generation == libraryGeneration else { return }
+        }
         let reachable = await Task.detached(operation: { FileManager.default.fileExists(atPath: libraryURL.path) }).value
         guard generation == libraryGeneration else { return }
         guard reachable else {
@@ -853,7 +976,7 @@ final class AppModel {
         let rules = fileNameRules
         do {
             let (updated, staleCovers, found, tagList, lists) = try await Task.detached(priority: .userInitiated) { () throws -> ([Book], [String], [String: URL], TagList, LibraryLists) in
-                let scanned = LibraryScanner.scan(root: libraryURL)
+                let scanned = listed ?? LibraryScanner.scan(root: libraryURL)
                 let records = store.consolidatedRecords()
                 // Covers edited on another device since this device made its thumbnail.
                 let stale = records.compactMap { record -> String? in
@@ -921,13 +1044,18 @@ final class AppModel {
             downloadProgress[id] = nil
         }
         do {
-            try await CloudFiles.download(url, expectedSize: book.size) { [weak self] fraction in
+            let progress: @Sendable (Double) -> Void = { [weak self] fraction in
                 Task { @MainActor in
                     guard let self, self.downloading.contains(id) else { return }
                     // Whole percents only, so the reader isn't redrawn on every byte.
                     let rounded = (fraction * 100).rounded() / 100
                     if self.downloadProgress[id] != rounded { self.downloadProgress[id] = rounded }
                 }
+            }
+            if let remote {
+                try await RemoteMirror.download(client: remote, path: book.relativePath, format: book.format, to: url, progress: progress)
+            } else {
+                try await CloudFiles.download(url, expectedSize: book.size, progress: progress)
             }
             updateBook(book.id) { $0.isDownloaded = true }
             if downloadQueueTask == nil { readFileMetadata() }
@@ -972,11 +1100,16 @@ final class AppModel {
         let targets = books.filter { ids.contains($0.id) && $0.isDownloaded && !$0.isMissing }
             .compactMap { book in fileURL(for: book).map { (book.id, $0) } }
         guard !targets.isEmpty else { return }
+        let isNetwork = remote != nil
         Task {
             let removed = await Task.detached(priority: .userInitiated) { () -> Set<String> in
                 var removed: Set<String> = []
-                for (id, url) in targets where CloudFiles.isInCloud(url) {
-                    if (try? CloudFiles.evict(url)) != nil { removed.insert(id) }
+                for (id, url) in targets {
+                    if isNetwork {
+                        if (try? RemoteMirror.remove(url)) != nil { removed.insert(id) }
+                    } else if CloudFiles.isInCloud(url), (try? CloudFiles.evict(url)) != nil {
+                        removed.insert(id)
+                    }
                 }
                 return removed
             }.value
@@ -990,7 +1123,7 @@ final class AppModel {
     func removeDownload(_ book: Book) {
         guard let url = fileURL(for: book) else { return }
         do {
-            try CloudFiles.evict(url)
+            if remote != nil { try RemoteMirror.remove(url) } else { try CloudFiles.evict(url) }
             updateBook(book.id) { $0.isDownloaded = false }
         } catch {
             errorMessage = "Could not remove \(book.title) from this iPad: \(error.localizedDescription)"

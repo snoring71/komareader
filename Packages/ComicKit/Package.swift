@@ -11,6 +11,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
+        // SMB shares (#155). MIT licence, pure Swift.
+        .package(url: "https://github.com/kishikawakatsumi/SMBClient.git", from: "0.3.1"),
     ],
     targets: [
         // System libarchive (ZIP, RAR4/5, 7z, TAR) with vendored public headers.
@@ -25,7 +27,8 @@ let package = Package(
         // iCloud folder scanning, download/evict, local GRDB index, cover generation.
         .target(
             name: "LibraryKit",
-            dependencies: ["ComicCore", "ArchiveKit", .product(name: "GRDB", package: "GRDB.swift")]
+            dependencies: ["ComicCore", "ArchiveKit", .product(name: "GRDB", package: "GRDB.swift"),
+                           .product(name: "SMBClient", package: "SMBClient")]
         ),
         .testTarget(name: "ComicCoreTests", dependencies: ["ComicCore"]),
         .testTarget(
