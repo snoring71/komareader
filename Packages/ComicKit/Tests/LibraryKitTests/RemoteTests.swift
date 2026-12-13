@@ -44,4 +44,11 @@ import Testing
         #expect(RemoteScanner.visit(path: "", items: root, mirror: mirror, into: &books) == ["Saga"])
         #expect(books.map(\.relativePath) == ["One.cbr"])
     }
+
+    @Test func smbTimeoutsSayTheComputerWasNotReached() {
+        let timeout = NSError(domain: NSPOSIXErrorDomain, code: 60)
+        let message = SMBFileClient.explain(timeout, host: "192.168.1.1", share: "Comics")
+        #expect(message.hasPrefix("Couldn't reach 192.168.1.1."))
+        #expect(SMBFileClient.explain(SMBFileClient.TimedOut(), host: "pc", share: "Comics").hasPrefix("Couldn't reach pc."))
+    }
 }
