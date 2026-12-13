@@ -8,13 +8,10 @@ import UniformTypeIdentifiers
 /// drop, the Import button and Wi-Fi upload.
 enum BookImport {
     /// File types offered in the Import picker and accepted by drops.
-    static let contentTypes: [UTType] = {
-        var types: [UTType] = [.pdf, .zip, .folder]
-        for ext in ["cbz", "cbr", "cb7", "cbt", "rar", "7z", "tar"] {
-            if let type = UTType(filenameExtension: ext) { types.append(type) }
-        }
-        return types
-    }()
+    /// What the import picker lets you choose: any file or folder. Cloud apps such as
+    /// Google Drive label files by their own MIME types (a .cbz is often just "data"), so a
+    /// list of comic types greys those files out. `copy` skips anything that isn't a book.
+    static let contentTypes: [UTType] = [.data, .folder]
 
     /// Whether a file name is a book the app reads (or a folder, which may hold pages).
     static func isBook(name: String) -> Bool {
