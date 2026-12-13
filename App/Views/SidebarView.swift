@@ -29,7 +29,9 @@ struct SidebarView: View {
                         // Less the "Unknown" group, which is not a name (#78).
                         row(.authors, count: model.catalog.authors.filter { !$0.name.isEmpty }.count)
                         row(.publishers, count: model.catalog.publishers.filter { !$0.name.isEmpty }.count)
-                        row(.folders, count: max(0, model.catalog.folders.count - 1)) // less the library folder itself
+                        if !model.isAllLibraries {
+                            row(.folders, count: max(0, model.catalog.folders.count - 1)) // less the library folder itself
+                        }
                         row(.downloaded, count: counts[.downloaded])
                     }
                     if !pinned.isEmpty {
@@ -51,9 +53,14 @@ struct SidebarView: View {
                         row(.bookmarked, count: counts[.bookmarked])
                         if let missing = counts[.missing] { row(.missing, count: missing) }
                     }
-                    readingListsSection
-                    smartListsSection
-                    tagsSection
+                    if model.isAllLibraries {
+                        // Reading lists, smart lists and tags belong to one library (#158).
+                        librariesSection
+                    } else {
+                        readingListsSection
+                        smartListsSection
+                        tagsSection
+                    }
                 }
                 .padding(.bottom, 24)
             }
@@ -81,6 +88,37 @@ struct SidebarView: View {
             Button("Delete Tag", role: .destructive) { if let tag = deleting { model.deleteTag(tag) } }
         } message: {
             Text("The tag is removed from every book. The books are not deleted.")
+        }
+    }
+
+    /// All Libraries' libraries (#158): tap one to show or hide its books.
+    @ViewBuilder private var librariesSection: some View {
+        let hidden = model.hiddenFromAll
+        SidebarSection("Libraries") {
+            ForEach(model.libraries) { entry in
+                let shown = !hidden.contains(entry.id)
+                Button {
+                    model.setShownInAll(entry.id, !shown)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: entry.source.systemImage)
+                            .frame(width: 22)
+                        Text(entry.name)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: shown ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(shown ? Color.primary : Color.secondary)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 18)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(shown ? .isSelected : [])
+                .accessibilityIdentifier("sidebar-library-\(entry.name)")
+            }
         }
     }
 
@@ -205,13 +243,20 @@ struct SidebarView: View {
                     get: { model.currentLibraryId ?? "" },
                     set: { id in Task { await model.switchLibrary(to: id) } }
                 )) {
+                    // Every library's books together (#158).
+                    if model.libraries.count > 1 {
+                        Label("All Libraries", systemImage: "square.stack.3d.up").tag(LibraryEntry.allId)
+                    }
                     ForEach(model.libraries) { entry in
                         Label(entry.name, systemImage: entry.source.systemImage).tag(entry.id)
                     }
                 }
                 Divider()
                 Button("Manage Libraries…", systemImage: "books.vertical") { model.librariesShown = true }
-                Button("Browse Catalogues…", systemImage: "books.vertical.circle") { model.catalogsShown = true }
+                // Catalogue downloads go into the open library, so not into All Libraries.
+                if !model.isAllLibraries {
+                    Button("Browse Catalogues…", systemImage: "books.vertical.circle") { model.catalogsShown = true }
+                }
             } label: {
                 HStack(spacing: 4) {
                     Text(model.libraries.count > 1 ? model.libraryName : "Library")

@@ -67,7 +67,8 @@ struct FilterChips: View {
     @Binding var filter: LibraryFilter
     /// Rules typed in the search field, shown as chips too but removed by editing the search.
     var typed: LibraryFilter
-    var onSave: () -> Void
+    /// Nil hides Save as Smart List (All Libraries has no lists of its own, #158).
+    var onSave: (() -> Void)?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -104,10 +105,12 @@ struct FilterChips: View {
                         .tint(.primary)
                         .accessibilityIdentifier("filter-clear")
                 }
-                Button("Save as Smart List…", systemImage: "plus.circle", action: onSave)
-                    .font(.footnote)
-                    .tint(.primary)
-                    .accessibilityIdentifier("filter-save-smart")
+                if let onSave {
+                    Button("Save as Smart List…", systemImage: "plus.circle", action: onSave)
+                        .font(.footnote)
+                        .tint(.primary)
+                        .accessibilityIdentifier("filter-save-smart")
+                }
             }
             .padding(.horizontal)
             .padding(.vertical, 6)

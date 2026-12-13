@@ -73,6 +73,11 @@ struct LibraryEntry: Codable, Hashable, Identifiable, Sendable {
         self.sourceKey = sourceKey
         self.settingsSuffix = settingsSuffix ?? ".\(id)"
     }
+
+    /// The id that stands for All Libraries (#158) in `LibraryList.currentId`.
+    static let allId = "all-libraries"
+    /// All Libraries' suffix for its own pins, position and reopened book.
+    static let allSuffix = ".all-libraries"
 }
 
 /// The libraries saved on this device and which one is open.

@@ -105,7 +105,12 @@ extension AppModel {
     /// Copies books into the open library's open folder, then rescans. `temporary` files (from
     /// a drop) are deleted afterwards.
     func importBooks(_ urls: [URL], temporary: Bool = false) {
-        guard let root = libraryURL, !urls.isEmpty else { return }
+        guard !urls.isEmpty else { return }
+        guard !isAllLibraries else {
+            errorMessage = "All Libraries shows several libraries, so books can't be added to it. Switch to one library first."
+            return
+        }
+        guard let root = libraryURL else { return }
         guard currentLibrary?.source.isWritable != false else {
             errorMessage = "Books can't be added to “\(libraryName)”, which is read from a server. Open a library on this \(DeviceKind.isPhone ? "iPhone" : "iPad") or a Files folder first."
             return
