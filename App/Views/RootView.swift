@@ -127,6 +127,17 @@ struct RootView: View {
         .fileImporter(isPresented: $model.importerShown, allowedContentTypes: BookImport.contentTypes, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { model.importBooks(urls) }
         }
+        .sheet(isPresented: $model.catalogsShown) {
+            NavigationStack {
+                CatalogsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { model.catalogsShown = false }
+                        }
+                    }
+            }
+            .environment(model)
+        }
         .sheet(isPresented: $model.wifiUploadShown) {
             WiFiUploadView().environment(model)
         }

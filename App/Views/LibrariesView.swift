@@ -61,6 +61,18 @@ struct LibrariesView: View {
             } footer: {
                 Text("A folder from Files can be in iCloud Drive, On My iPad, on a USB drive, on a server connected in Files, or in the Dropbox, Google Drive or OneDrive apps. A library on this device is a folder in Files › On My iPad › Comic Reader, where you can add books. WebDAV and SMB libraries list books from a NAS or computer and download them as you read.")
             }
+
+            Section {
+                NavigationLink {
+                    CatalogsView()
+                } label: {
+                    Label("Catalogues", systemImage: "books.vertical.circle")
+                }
+                .accessibilityIdentifier("settings-catalogs")
+            } footer: {
+                Text("Browse OPDS catalogues from Komga, Kavita, Calibre and other servers, and download books into the open library.")
+            }
+            .foregroundStyle(.primary)
         }
         .foregroundStyle(.primary)
         .navigationTitle("Libraries")

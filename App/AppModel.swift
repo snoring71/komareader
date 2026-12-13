@@ -436,6 +436,9 @@ final class AppModel {
     /// The Import Books picker and the Upload over Wi-Fi screen (#151, #152).
     var importerShown = false
     var wifiUploadShown = false
+    /// OPDS catalogues (#154): the browser sheet and the downloads it started.
+    var catalogsShown = false
+    let catalogDownloads = CatalogDownloads()
 
     var currentLibrary: LibraryEntry? { libraries.first { $0.id == currentLibraryId } }
 
