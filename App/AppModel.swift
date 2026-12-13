@@ -426,6 +426,14 @@ final class AppModel {
     private(set) var currentLibraryId: String?
     /// Libraries, opened from the sidebar's library menu.
     var librariesShown = false
+    /// Books being copied in (#151), for the progress pill.
+    var importStatus: ImportStatus?
+    /// Files opened in the app from elsewhere, waiting for the user to add them (#151).
+    var pendingOpenURLs: [URL] = []
+    var importPrompt = false
+    /// The Import Books picker and the Upload over Wi-Fi screen (#151, #152).
+    var importerShown = false
+    var wifiUploadShown = false
 
     var currentLibrary: LibraryEntry? { libraries.first { $0.id == currentLibraryId } }
 

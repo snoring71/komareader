@@ -691,6 +691,13 @@ struct LibraryToolbar: ToolbarContent {
                     }
                 }
                 Section {
+                    // Adding books (#151, #152).
+                    Button("Import Books…", systemImage: "square.and.arrow.down") { model.importerShown = true }
+                        .accessibilityIdentifier("library-import")
+                    Button("Upload over Wi-Fi…", systemImage: "wifi") { model.wifiUploadShown = true }
+                        .accessibilityIdentifier("library-wifi-upload")
+                }
+                Section {
                     Button("Rescan Library", systemImage: "arrow.clockwise") { Task { await model.rescan() } }
                     Button("Settings…", systemImage: "gear") { showSettings = true }
                 }

@@ -42,6 +42,24 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         # Libraries kept on the device (#150) show in Files › On My iPad › Comic Reader.
         UIFileSharingEnabled: true
+        # Open In / share sheet / AirDrop for comic files (#151).
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Comic Book
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.zach.comicreader.cbz
+              - com.zach.comicreader.cbr
+              - com.zach.comicreader.cb7
+              - com.zach.comicreader.cbt
+              - com.adobe.pdf
+              - public.zip-archive
+              - com.rarlab.rar-archive
+              - org.7-zip.7-zip-archive
+        # Upload over Wi-Fi (#152) serves a page on the local network.
+        NSLocalNetworkUsageDescription: Upload over Wi-Fi lets a computer on your network send books to Comic Reader.
+        NSBonjourServices:
+          - _http._tcp
         # Save Image in the share sheet (Share Page) only shows when the app may add to Photos.
         NSPhotoLibraryAddUsageDescription: Save pages you share from the reader to your photo library.
         UILaunchScreen: {}
