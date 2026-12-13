@@ -56,8 +56,13 @@ targets:
               - public.zip-archive
               - com.rarlab.rar-archive
               - org.7-zip.7-zip-archive
-        # Upload over Wi-Fi (#152) serves a page on the local network.
-        NSLocalNetworkUsageDescription: Upload over Wi-Fi lets a computer on your network send books to Comic Reader.
+        # Upload over Wi-Fi (#152) serves a page on the local network; SMB/WebDAV/OPDS/Komga/Kavita
+        # libraries (#153-#157) read from computers and NAS boxes on it.
+        NSLocalNetworkUsageDescription: Comic Reader uses your local network to read libraries on your computer or NAS, and to receive books over Wi-Fi.
+        # Home servers often speak plain http (nas.local, a bare host name). Only local
+        # networking is exempted; internet servers still need https.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         NSBonjourServices:
           - _http._tcp
         # Save Image in the share sheet (Share Page) only shows when the app may add to Photos.
