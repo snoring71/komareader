@@ -230,6 +230,17 @@ import Testing
         #expect(a.info.libraryId == StableID.library(folderName: "Comics"))
     }
 
+    @Test func librariesFromOtherSourcesGetTheirOwnData() throws {
+        let root = tempRoot()
+        let files = try RecordStore.open(dataRoot: root, folderName: "Comics")
+        let device = try RecordStore.open(dataRoot: root, folderName: "Comics", sourceKey: "device:Comics")
+        #expect(files.info.libraryId != device.info.libraryId)
+        #expect(device.info.libraryId == StableID.library(folderName: "device:Comics"))
+        // Opening again finds the same data folders.
+        #expect(try RecordStore.open(dataRoot: root, folderName: "Comics", sourceKey: "device:Comics").info.libraryId == device.info.libraryId)
+        #expect(try RecordStore.open(dataRoot: root, folderName: "Comics").info.libraryId == files.info.libraryId)
+    }
+
     @Test func duplicateLibrariesAreFoldedTogether() throws {
         let root = tempRoot()
         // An older library made with a random id, as builds before stable ids did.

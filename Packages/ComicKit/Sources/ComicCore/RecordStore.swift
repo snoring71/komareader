@@ -33,7 +33,11 @@ public final class RecordStore: @unchecked Sendable {
     /// data folders do claim the same folder name, every device keeps the same one (the one with
     /// the worked-out id, else the lowest id) and merges the others into it. The others are left
     /// in place, so a device still writing to one loses nothing; merging again is harmless.
-    public static func open(dataRoot: URL, folderName: String) throws -> RecordStore {
+    ///
+    /// `sourceKey` (#148) identifies a library that is not a Files folder (see
+    /// `LibraryInfo.sourceKey`); it takes the folder name's place in matching and in the id.
+    public static func open(dataRoot: URL, folderName: String, sourceKey: String? = nil) throws -> RecordStore {
+        let matchKey = sourceKey ?? folderName
         let libraries = dataRoot.appendingPathComponent("Libraries", isDirectory: true)
         let fm = FileManager()
         try fm.createDirectory(at: libraries, withIntermediateDirectories: true)
@@ -44,14 +48,14 @@ public final class RecordStore: @unchecked Sendable {
             let infoURL = dir.appendingPathComponent("library.json")
             if let data = Self.coordinatedRead(infoURL),
                let info = try? decoder.decode(LibraryInfo.self, from: data),
-               info.folderName == folderName {
+               info.matchKey == matchKey {
                 matches.append((dir, info))
             }
         }
 
-        let preferredId = StableID.library(folderName: folderName)
+        let preferredId = StableID.library(folderName: matchKey)
         guard !matches.isEmpty else {
-            let info = LibraryInfo(libraryId: preferredId, folderName: folderName)
+            let info = LibraryInfo(libraryId: preferredId, folderName: folderName, sourceKey: sourceKey)
             let dir = libraries.appendingPathComponent(info.libraryId, isDirectory: true)
             let store = try RecordStore(root: dir, info: info)
             let infoURL = dir.appendingPathComponent("library.json")
@@ -85,7 +89,7 @@ public final class RecordStore: @unchecked Sendable {
         for dir in dirs {
             guard let data = Self.coordinatedRead(dir.appendingPathComponent("library.json")),
                   let info = try? decoder.decode(LibraryInfo.self, from: data) else { continue }
-            let store = try open(dataRoot: dataRoot, folderName: info.folderName)
+            let store = try open(dataRoot: dataRoot, folderName: info.folderName, sourceKey: info.sourceKey)
             try store.absorb(libraryAt: dir)
         }
     }

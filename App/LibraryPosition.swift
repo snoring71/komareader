@@ -5,16 +5,21 @@ import Foundation
 /// place.
 @MainActor
 enum LibraryPosition {
-    private static let selectionKey = "library.selection"
-    private static let pathKey = "library.path"
-    private static let anchorListKey = "library.anchorList"
-    private static let anchorBookKey = "library.anchorBook"
+    // Per library (#148): the library this device had first keeps the plain keys.
+    private static var selectionKey: String { LibraryScope.key("library.selection") }
+    private static var pathKey: String { LibraryScope.key("library.path") }
+    private static var anchorListKey: String { LibraryScope.key("library.anchorList") }
+    private static var anchorBookKey: String { LibraryScope.key("library.anchorBook") }
 
     /// The demo library (UI tests) always starts on All Books.
     static var isEnabled: Bool { !AppModel.isDemo }
 
+    /// True while a library closes (#148), so resetting the view does not overwrite where the
+    /// user was in it.
+    static var isSuspended = false
+
     static func save(selection: SidebarItem?, path: [SidebarItem]) {
-        guard isEnabled else { return }
+        guard isEnabled, !isSuspended else { return }
         let defaults = UserDefaults.standard
         defaults.set(selection?.storageKey, forKey: selectionKey)
         defaults.set(path.map(\.storageKey), forKey: pathKey)

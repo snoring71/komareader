@@ -9,7 +9,8 @@ import UIKit
 /// Closing the reader first is how to land on the library. A first version used `@SceneStorage`.
 @MainActor
 enum ReaderRestore {
-    private static let bookKey = "reader.restore.book"
+    /// Per library (#148); the library open at launch is the one the book was in.
+    private static var bookKey: String { LibraryScope.key("reader.restore.book") }
 
     static var isEnabled: Bool { LibraryPosition.isEnabled }
 

@@ -199,7 +199,31 @@ struct SidebarView: View {
     /// "Library" and the button that puts the sidebar away.
     private var header: some View {
         ZStack {
-            Text("Library").font(.title3.weight(.semibold))
+            // The open library, and a menu to switch to another (#148).
+            Menu {
+                Picker("Library", selection: Binding(
+                    get: { model.currentLibraryId ?? "" },
+                    set: { id in Task { await model.switchLibrary(to: id) } }
+                )) {
+                    ForEach(model.libraries) { entry in
+                        Label(entry.name, systemImage: entry.source.systemImage).tag(entry.id)
+                    }
+                }
+                Divider()
+                Button("Manage Libraries…", systemImage: "books.vertical") { model.librariesShown = true }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(model.libraries.count > 1 ? model.libraryName : "Library")
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 50)
+            }
+            .accessibilityIdentifier("library-switcher")
             HStack {
                 Spacer()
                 Button {

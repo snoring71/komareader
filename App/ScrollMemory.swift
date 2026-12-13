@@ -23,6 +23,9 @@ final class ScrollMemory {
 
     /// Nil forgets the position: the view is back at the top.
     func set(_ spot: Spot?, for key: String) { spots[key] = spot }
+
+    /// Forgets every position (another library opened, #148).
+    func clear() { spots = [:] }
 }
 
 /// One library grid's part in `ScrollMemory`: told what is on screen, it keeps the view's
