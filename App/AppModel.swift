@@ -533,6 +533,12 @@ final class AppModel {
         }
     }
 
+    /// Bumped whenever a library closes. Work started for a library (its opening, a rescan,
+    /// cover and metadata callbacks) checks it after each wait and drops its results if another
+    /// library has opened meanwhile: a rescan of a big library still running when the user
+    /// switched used to put the old library's books back.
+    @ObservationIgnored private var libraryGeneration = 0
+
     /// Per-device settings of a removed library, so adding the folder again starts fresh.
     private func clearSettings(of entry: LibraryEntry) {
         guard !entry.settingsSuffix.isEmpty else { return }
@@ -560,6 +566,7 @@ final class AppModel {
 
     /// Stops everything the open library was doing and forgets its books.
     private func closeLibrary() {
+        libraryGeneration += 1
         flushProgress()
         LibraryPosition.flush()
         openBook = nil
@@ -623,11 +630,14 @@ final class AppModel {
             url = LibraryList.onDeviceRoot.appendingPathComponent(folder, isDirectory: true)
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         }
+        let generation = libraryGeneration
         await openLibrary(at: url, folderName: entry.folderName, sourceKey: entry.sourceKey)
+        guard generation == libraryGeneration, currentLibraryId == entry.id else { return }
         libraryName = entry.name
     }
 
     private func openLibrary(at url: URL, folderName: String, sourceKey: String?) async {
+        let generation = libraryGeneration
         do {
             let isDemo = Self.isDemo
             let (store, index, dataRoot, isCloud) = try await Task.detached { () throws -> (RecordStore, LibraryIndex, URL, Bool) in
@@ -639,27 +649,39 @@ final class AppModel {
                     .appendingPathComponent("\(store.info.libraryId).sqlite"))
                 return (store, index, dataRoot, isCloud)
             }.value
+            guard generation == libraryGeneration else { return }
             self.libraryURL = url
             self.libraryName = folderName
             self.store = store
             self.index = index
             let covers = CoverService(store: store, thumbnailDirectory: cacheRoot.appendingPathComponent("Thumbnails/\(store.info.libraryId)", isDirectory: true))
             await covers.setHandler { [weak self] id, url in
-                Task { @MainActor in self?.noteCoverReady(id, url) }
+                Task { @MainActor in
+                    guard self?.libraryGeneration == generation else { return }
+                    self?.noteCoverReady(id, url)
+                }
             }
             await covers.setMetadataHandler { [weak self] id, metadata in
-                Task { @MainActor in self?.noteFileMetadata([id: metadata]) }
+                Task { @MainActor in
+                    guard self?.libraryGeneration == generation else { return }
+                    self?.noteFileMetadata([id: metadata])
+                }
             }
             await covers.setAllowsCloudDownloads(coverPolicy.allowsCloudDownloads)
             coverPolicy.onChange = { [weak covers] allowed in
                 Task { await covers?.setAllowsCloudDownloads(allowed) }
             }
+            guard generation == libraryGeneration else { return }
             self.covers = covers
             // The cached book list and the covers already made, read in one go off the main
             // thread, so the library shows with its covers before the rescan finishes.
             let (cached, thumbs, tagList, lists) = await Task.detached(priority: .userInitiated) {
                 ((try? index.allBooks()) ?? [], covers.existingThumbnails(), store.readTagList(), store.readLists())
             }.value
+            guard generation == libraryGeneration else {
+                await covers.setPaused(true)
+                return
+            }
             self.tagList = tagList
             self.lists = lists
             self.thumbnails = thumbs
@@ -683,6 +705,7 @@ final class AppModel {
             }
             await rescan()
         } catch {
+            guard generation == libraryGeneration else { return }
             errorMessage = "Could not open the library: \(error.localizedDescription)"
             phase = .needsFolder
         }
@@ -814,14 +837,17 @@ final class AppModel {
     /// Rescans the library folder. `showProgress` shows the spinner (for a rescan the user asked for).
     func rescan(showProgress: Bool = true) async {
         guard let libraryURL, let store, let index else { return }
+        let generation = libraryGeneration
         // A USB drive unplugged, or another app's folder signed out (#149): keep the books as
         // they were rather than marking every one missing.
-        guard await Task.detached(operation: { FileManager.default.fileExists(atPath: libraryURL.path) }).value else {
+        let reachable = await Task.detached(operation: { FileManager.default.fileExists(atPath: libraryURL.path) }).value
+        guard generation == libraryGeneration else { return }
+        guard reachable else {
             if showProgress { errorMessage = "“\(libraryName)” can't be reached right now. If it's on a drive or in another app, connect it, then pull down in the sidebar to look again." }
             return
         }
         if showProgress { isScanning = true }
-        defer { if showProgress { isScanning = false } }
+        defer { if showProgress, generation == libraryGeneration { isScanning = false } }
         let covers = covers
         let known = thumbnails
         let rules = fileNameRules
@@ -845,6 +871,8 @@ final class AppModel {
                 }
                 return (books, stale, found, store.readTagList(), store.readLists())
             }.value
+            // Another library opened while this one was being scanned: drop the results.
+            guard generation == libraryGeneration else { return }
             // Lists made, changed or deleted on another device.
             if lists != self.lists { self.lists = lists }
             // Assigning redraws everything that shows books, so only do it when something changed.
