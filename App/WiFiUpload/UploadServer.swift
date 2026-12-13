@@ -140,7 +140,11 @@ final class UploadServer: @unchecked Sendable {
             guard name.hasPrefix("en") else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-                addresses.append((name, String(cString: host)))
+                let address = String(cString: host)
+                // 169.254.x.x is a self-assigned link-local address (an adapter with no network
+                // behind it, or a direct device link) that a computer on the Wi-Fi can't reach.
+                if address.hasPrefix("169.254.") { continue }
+                addresses.append((name, address))
             }
         }
         return addresses.sorted { $0.name < $1.name }.map(\.address)
