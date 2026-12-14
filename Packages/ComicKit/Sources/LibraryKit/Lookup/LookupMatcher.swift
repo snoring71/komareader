@@ -22,6 +22,13 @@ public enum LookupMatcher {
         public var url: String?
         public var values: BookData
 
+        public init(source: LookupSource, sourceId: String, url: String?, values: BookData) {
+            self.source = source
+            self.sourceId = sourceId
+            self.url = url
+            self.values = values
+        }
+
         public func online(at date: Date = Date()) -> BookRecord.Online {
             BookRecord.Online(source: source.rawValue, id: sourceId, url: url, values: values, updatedAt: date)
         }
