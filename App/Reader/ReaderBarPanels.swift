@@ -81,6 +81,21 @@ struct PageLayoutPanel: View {
                     set: { strength in state.change { $0.bindingShadow = strength.rawValue } }
                 ))
             }
+            // The page table (#165): hide, join or shift pages.
+            Toggle("Shift Pairs by One", isOn: Binding(
+                get: { state.pageTable.shift },
+                set: { on in state.changePageTable { $0.shift = on } }
+            ))
+            .font(.subheadline.weight(.medium))
+            .accessibilityIdentifier("settings-shift-pairs")
+            Button {
+                state.pageTableShown = true
+            } label: {
+                Label("Page Table…", systemImage: "list.number")
+                    .font(.subheadline.weight(.medium))
+            }
+            .buttonStyle(.glass)
+            .accessibilityIdentifier("reader-page-table")
             Toggle("Page Edges", isOn: setting(state, \.pageEdges) { $0.pageEdges = $1 })
                 .font(.subheadline.weight(.medium))
                 .accessibilityIdentifier("settings-page-edges")

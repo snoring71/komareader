@@ -304,6 +304,8 @@ final class AppModel {
         var intro: CoverIntro?
         /// Bookmarked pages, from the synced record (newer than the library's copy).
         var bookmarks: [Int]?
+        /// The book's page table (#165).
+        var pageTable: BookRecord.PageTable?
         var id: String { book.id }
     }
 
@@ -1325,7 +1327,7 @@ final class AppModel {
         // Something else may have opened in the meantime.
         if restoring, openBook != nil { return }
         openBook = OpenBook(book: current, source: source, handOff: handOff, options: options, intro: intro,
-                            bookmarks: record?.pageBookmarks?.pages)
+                            bookmarks: record?.pageBookmarks?.pages, pageTable: record?.pageTable)
     }
 
     /// Average cover colours, so a book opened again gets its background at once.
@@ -1577,6 +1579,13 @@ final class AppModel {
         guard let book = books.first(where: { $0.id == bookId }) else { return }
         let now = Date()
         updateRecord(book) { record in record.pageBookmarks = .init(pages: pages, updatedAt: now) }
+    }
+
+    /// Saves a book's page table (#165) to its record. Only the reader shows it, so the
+    /// library's rows don't change.
+    func savePageTable(bookId: String, table: BookRecord.PageTable) {
+        guard let book = books.first(where: { $0.id == bookId }) ?? readingBook.flatMap({ $0.id == bookId ? $0 : nil }) else { return }
+        updateRecord(book) { record in record.pageTable = table }
     }
 
     func setFavorite(_ book: Book, _ favorite: Bool) {

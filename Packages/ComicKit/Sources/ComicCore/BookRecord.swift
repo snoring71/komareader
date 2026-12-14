@@ -29,6 +29,8 @@ public struct BookRecord: Codable, Equatable, Sendable {
     public var removed: Removed?
     /// The user's star rating (#84).
     public var rating: Rating?
+    /// Pages hidden, joined into spreads or shown on their own in the reader (#165).
+    public var pageTable: PageTable?
 
     public init(bookId: String, file: FileInfo) {
         self.schema = Self.currentSchema
@@ -172,6 +174,51 @@ public struct BookRecord: Codable, Equatable, Sendable {
         }
     }
 
+    /// The book's page table (#165): how its images are laid out in the reader, beyond the
+    /// reader settings. Page numbers are zero-based image indexes, sorted, no duplicates. The
+    /// whole table is one group, so the newest table wins.
+    public struct PageTable: Codable, Equatable, Sendable {
+        /// Images the reader skips (ads, scanner test pages, duplicates).
+        public var hidden: [Int]
+        /// Images shown on one screen with the next shown image, as a spread, in any layout.
+        public var joined: [Int]
+        /// Images that stand on their own in two-page layout, so the pairs after them move on by one.
+        public var alone: [Int]
+        /// In two-page layout, the first page after the cover stands on its own: every pair in
+        /// the book moves on by one.
+        public var shift: Bool
+        public var updatedAt: Date
+
+        public init(hidden: [Int] = [], joined: [Int] = [], alone: [Int] = [], shift: Bool = false, updatedAt: Date = Date()) {
+            self.hidden = Self.clean(hidden)
+            self.joined = Self.clean(joined)
+            self.alone = Self.clean(alone)
+            self.shift = shift
+            self.updatedAt = updatedAt
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(hidden: try c.decodeIfPresent([Int].self, forKey: .hidden) ?? [],
+                      joined: try c.decodeIfPresent([Int].self, forKey: .joined) ?? [],
+                      alone: try c.decodeIfPresent([Int].self, forKey: .alone) ?? [],
+                      shift: try c.decodeIfPresent(Bool.self, forKey: .shift) ?? false,
+                      updatedAt: try c.decode(Date.self, forKey: .updatedAt))
+        }
+
+        private static func clean(_ pages: [Int]) -> [Int] { Array(Set(pages.filter { $0 >= 0 })).sorted() }
+
+        /// Nothing set: the book lays out as it would without a table.
+        public var isEmpty: Bool { hidden.isEmpty && joined.isEmpty && alone.isEmpty && !shift }
+
+        /// Turns `page` on or off in one of the lists.
+        public mutating func toggle(_ list: WritableKeyPath<PageTable, [Int]>, _ page: Int) {
+            var pages = self[keyPath: list]
+            if let at = pages.firstIndex(of: page) { pages.remove(at: at) } else { pages.append(page) }
+            self[keyPath: list] = Self.clean(pages)
+        }
+    }
+
     /// The book was deleted from the library (only offered once its file is missing).
     public struct Removed: Codable, Equatable, Sendable {
         public var updatedAt: Date
@@ -185,7 +232,7 @@ public struct BookRecord: Codable, Equatable, Sendable {
         let others: [Date?] = [
             metadata?.updatedAt, tags?.updatedAt, cover?.updatedAt, flags?.updatedAt,
             readerSettings?.updatedAt, readerOptions?.updatedAt, latestProgress?.progress.updatedAt,
-            progressReset?.updatedAt, pageBookmarks?.updatedAt, rating?.updatedAt,
+            progressReset?.updatedAt, pageBookmarks?.updatedAt, rating?.updatedAt, pageTable?.updatedAt,
         ]
         return others.allSatisfy { ($0 ?? .distantPast) <= removed.updatedAt }
     }
@@ -335,6 +382,7 @@ public extension BookRecord {
         result.pageBookmarks = Self.newer(pageBookmarks, other.pageBookmarks) { $0.updatedAt }
         result.removed = Self.newer(removed, other.removed) { $0.updatedAt }
         result.rating = Self.newer(rating, other.rating) { $0.updatedAt }
+        result.pageTable = Self.newer(pageTable, other.pageTable) { $0.updatedAt }
         if result.file.fingerprint == nil { result.file.fingerprint = other.file.fingerprint }
         for (device, theirs) in other.progress {
             if let mine = result.progress[device], mine.updatedAt >= theirs.updatedAt { continue }
