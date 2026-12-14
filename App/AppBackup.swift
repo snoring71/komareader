@@ -22,6 +22,8 @@ final class AppBackup {
         let url: URL
         let manifest: DataBackup.Manifest
         var id: URL { url }
+        static func == (a: Entry, b: Entry) -> Bool { a.url == b.url && a.manifest == b.manifest }
+        func hash(into hasher: inout Hasher) { hasher.combine(url) }
     }
 
     private(set) var entries: [Entry] = []
