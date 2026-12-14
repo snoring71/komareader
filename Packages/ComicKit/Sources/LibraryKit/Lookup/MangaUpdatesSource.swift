@@ -23,7 +23,7 @@ public struct MangaUpdatesSource: LookupProvider {
         return Self.result(json, style: style, hitTitle: nil) ?? result
     }
 
-    static func result(_ record: JSONValue, style: NameStyle, hitTitle: String?) -> LookupResult? {
+    static func result(_ record: LookupJSON, style: NameStyle, hitTitle: String?) -> LookupResult? {
         guard let id = record["series_id"].string, let main = record["title"].string else { return nil }
         let associated = record["associated"].array.compactMap { $0["title"].string }
         let japanese = associated.first(where: LookupText.hasJapanese)

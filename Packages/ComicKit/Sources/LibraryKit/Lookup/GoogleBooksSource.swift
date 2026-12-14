@@ -45,7 +45,7 @@ public struct GoogleBooksSource: VolumeLookupProvider {
         return json["items"].array.compactMap(Self.result)
     }
 
-    static func result(_ item: JSONValue) -> LookupResult? {
+    static func result(_ item: LookupJSON) -> LookupResult? {
         guard let id = item["id"].string else { return nil }
         let info = item["volumeInfo"]
         guard let fullTitle = info["title"].string else { return nil }

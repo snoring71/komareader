@@ -33,7 +33,7 @@ public struct AniListSource: LookupProvider {
         return Self.result(json["data"]["Media"], style: style)
     }
 
-    static func result(_ media: JSONValue, style: NameStyle) -> LookupResult? {
+    static func result(_ media: LookupJSON, style: NameStyle) -> LookupResult? {
         guard let id = media["id"].string else { return nil }
         let title = media["title"]
         let native = title["native"].string, romaji = title["romaji"].string, english = title["english"].string

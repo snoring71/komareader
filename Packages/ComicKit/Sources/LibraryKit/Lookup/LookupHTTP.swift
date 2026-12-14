@@ -64,21 +64,21 @@ public actor LookupHTTP {
         throw LookupError.rateLimited(source)
     }
 
-    public func json(for request: URLRequest, source: String) async throws -> JSONValue {
+    public func json(for request: URLRequest, source: String) async throws -> LookupJSON {
         let data = try await data(for: request, source: source)
-        guard !data.isEmpty else { return JSONValue(nil) }
+        guard !data.isEmpty else { return LookupJSON(nil) }
         guard let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
             throw LookupError.badResponse(source)
         }
-        return JSONValue(object)
+        return LookupJSON(object)
     }
 
-    public func json(_ url: URL, source: String) async throws -> JSONValue {
+    public func json(_ url: URL, source: String) async throws -> LookupJSON {
         try await json(for: URLRequest(url: url), source: source)
     }
 
     /// POSTs `body` as JSON.
-    public nonisolated func json(post url: URL, body: [String: Any], source: String) async throws -> JSONValue {
+    public nonisolated func json(post url: URL, body: [String: Any], source: String) async throws -> LookupJSON {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -90,7 +90,7 @@ public actor LookupHTTP {
 
 /// A forgiving walk through parsed JSON: a missing key or a value of another type reads as
 /// nil, so a service adding or reshaping a field costs that field, not the whole result.
-public struct JSONValue: @unchecked Sendable {
+public struct LookupJSON: @unchecked Sendable {
     public let raw: Any?
 
     public init(_ raw: Any?) { self.raw = raw is NSNull ? nil : raw }
@@ -99,11 +99,11 @@ public struct JSONValue: @unchecked Sendable {
         self.init(try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]))
     }
 
-    public subscript(key: String) -> JSONValue { JSONValue((raw as? [String: Any])?[key]) }
+    public subscript(key: String) -> LookupJSON { LookupJSON((raw as? [String: Any])?[key]) }
 
-    public subscript(index: Int) -> JSONValue {
-        guard let array = raw as? [Any], array.indices.contains(index) else { return JSONValue(nil) }
-        return JSONValue(array[index])
+    public subscript(index: Int) -> LookupJSON {
+        guard let array = raw as? [Any], array.indices.contains(index) else { return LookupJSON(nil) }
+        return LookupJSON(array[index])
     }
 
     public var isNull: Bool { raw == nil }
@@ -129,9 +129,9 @@ public struct JSONValue: @unchecked Sendable {
 
     public var bool: Bool? { raw as? Bool }
 
-    public var array: [JSONValue] { (raw as? [Any])?.map { JSONValue($0) } ?? [] }
+    public var array: [LookupJSON] { (raw as? [Any])?.map { LookupJSON($0) } ?? [] }
 
-    public var object: [String: JSONValue] { ((raw as? [String: Any]) ?? [:]).mapValues { JSONValue($0) } }
+    public var object: [String: LookupJSON] { ((raw as? [String: Any]) ?? [:]).mapValues { LookupJSON($0) } }
 
     /// Strings in an array, or a lone string as a list of one; objects in the array give their
     /// `name` (or `title`).

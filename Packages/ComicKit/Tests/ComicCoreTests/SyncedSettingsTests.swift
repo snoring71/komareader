@@ -32,7 +32,7 @@ import Testing
     @Test func fileRoundTripsAndMerges() throws {
         let root = tempRoot()
         #expect(SyncedSettings.read(dataRoot: root) == nil)
-        let readerDefaults: JSONValue = .object(["direction": .string("rightToLeft"), "contrast": .number(0.25), "pages": .number(2),
+        let readerDefaults: LookupJSON = .object(["direction": .string("rightToLeft"), "contrast": .number(0.25), "pages": .number(2),
                                                  "looks": .array([.null, .bool(true)])])
         try SyncedSettings.write(groups: ["bookDefaults": .init(values: ["readerDefaults": readerDefaults], updatedAt: Date(timeIntervalSince1970: 100))], dataRoot: root)
         try SyncedSettings.write(groups: ["reading": .init(values: ["reader.pageTurnSound": .bool(true)], updatedAt: Date(timeIntervalSince1970: 50))], dataRoot: root)

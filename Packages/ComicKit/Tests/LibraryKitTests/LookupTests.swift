@@ -6,7 +6,7 @@ import Testing
 /// Online lookup (#173, #174). The answers below follow each service's documented shape; they
 /// are not recorded from the live services.
 @Suite struct LookupTests {
-    func json(_ text: String) -> JSONValue { JSONValue(data: Data(text.utf8)) }
+    func json(_ text: String) -> LookupJSON { LookupJSON(data: Data(text.utf8)) }
 
     @Test func aniListKeepsNativeTitlesAndNames() throws {
         let media = json("""

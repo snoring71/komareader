@@ -33,14 +33,14 @@ public struct MangaBakaSource: LookupProvider {
     }
 
     /// The list in a search answer: `data` as a list (or `data.results`/`data.series`).
-    static func items(_ json: JSONValue) -> [JSONValue] {
+    static func items(_ json: LookupJSON) -> [LookupJSON] {
         for candidate in [json["data"], json["data"]["results"], json["data"]["series"], json["results"]] where !candidate.array.isEmpty {
             return candidate.array
         }
         return []
     }
 
-    static func result(_ item: JSONValue, style: NameStyle) -> LookupResult? {
+    static func result(_ item: LookupJSON, style: NameStyle) -> LookupResult? {
         guard let id = item["id"].string else { return nil }
         if item["state"].string == "deleted" { return nil }
 
@@ -122,7 +122,7 @@ public struct MangaBakaSource: LookupProvider {
     }
 
     /// The original (Japanese) publisher, else the English one.
-    static func publisher(_ list: JSONValue, japanese: Bool) -> String? {
+    static func publisher(_ list: LookupJSON, japanese: Bool) -> String? {
         let all = list.array
         let original = all.filter { ($0["type"].string ?? "").lowercased() == "original" }
         let english = all.filter { ($0["type"].string ?? "").lowercased() == "english" }
@@ -130,7 +130,7 @@ public struct MangaBakaSource: LookupProvider {
         return pick?["name"].string ?? pick?.string
     }
 
-    static func cover(_ cover: JSONValue) -> URL? {
+    static func cover(_ cover: LookupJSON) -> URL? {
         let candidates = [cover["x350"]["x1"].string, cover["x350"].string, cover["x250"]["x1"].string, cover["x250"].string,
                           cover["raw"]["url"].string, cover["raw"].string]
         return candidates.compactMap { $0 }.first.flatMap(URL.init(string:))
