@@ -106,7 +106,8 @@ public enum SpreadLayout {
             } else if halvesStart(at: index) {
                 result.append([pages[index], pages[index + 1]])
                 index += 2
-            } else if pairable(index) && pairable(index + 1) {
+            } else if pairable(index) && pairable(index + 1) && !joinsNext(index + 1) {
+                // (A page joined with the one after it goes with that one, not this one.)
                 result.append([pages[index], pages[index + 1]])
                 index += 2
             } else {
