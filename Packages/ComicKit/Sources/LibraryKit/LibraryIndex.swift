@@ -44,8 +44,11 @@ public struct Book: Codable, FetchableRecord, PersistableRecord, Identifiable, H
     public var fileData: BookData?
     /// The user's own edits, from the synced record's `metadata` group (#76).
     public var userData: BookData?
-    /// What the library shows: the user's edits, else the file's data, else what the file name
-    /// says (#77). Worked out by `refreshInfo`.
+    /// The book's match to an online source, from the synced record's `online` group (#173).
+    /// Nil when the book was never matched; a removed match has no values.
+    public var online: BookRecord.Online? = nil
+    /// What the library shows: the user's edits, else the online match (#173), else the file's
+    /// data, else what the file name says (#77). Worked out by `refreshInfo`.
     public var info = BookData()
 
     /// One to five stars, from the synced record (#84).
@@ -59,6 +62,7 @@ public struct Book: Codable, FetchableRecord, PersistableRecord, Identifiable, H
     public mutating func refreshInfo(rules: FileNameRules) {
         let fromName = FileNameReader.read(title, folder: folder, rules: rules)
         var merged = (fileData ?? BookData()).overlaid(on: fromName)
+        merged = (online?.values ?? BookData()).overlaid(on: merged)
         // The file's own tags are kept, but the user's tags are what the library shows as tags.
         merged = (userData ?? BookData()).overlaid(on: merged)
         info = merged
@@ -69,9 +73,10 @@ public struct Book: Codable, FetchableRecord, PersistableRecord, Identifiable, H
         metadataTitle = merged.title
     }
 
-    /// What the book would show without the user's edits: the file's data, else the file name's.
+    /// What the book would show without the user's edits: the online match, else the file's
+    /// data, else the file name's.
     public func baseInfo(rules: FileNameRules) -> BookData {
-        (fileData ?? BookData()).overlaid(on: FileNameReader.read(title, folder: folder, rules: rules))
+        (online?.values ?? BookData()).overlaid(on: (fileData ?? BookData()).overlaid(on: FileNameReader.read(title, folder: folder, rules: rules)))
     }
 
     /// Takes the values `refreshInfo` works out from another copy of the same book.
@@ -200,6 +205,11 @@ public final class LibraryIndex: @unchecked Sendable {
         migrator.registerMigration("ratings-84") { db in
             guard try !db.columns(in: "book").contains(where: { $0.name.lowercased() == "rating" }) else { return }
             try db.alter(table: "book") { t in t.add(column: "rating", .integer) }
+        }
+        // Online matches (#173), named for its issue and guarded like the others.
+        migrator.registerMigration("online-match-173") { db in
+            guard try !db.columns(in: "book").contains(where: { $0.name.lowercased() == "online" }) else { return }
+            try db.alter(table: "book") { t in t.add(column: "online", .text) }
         }
         return migrator
     }
@@ -419,6 +429,10 @@ public final class LibraryIndex: @unchecked Sendable {
         if let metadata = record.metadata {
             let values = metadata.values
             book.userData = values.isEmpty ? nil : values
+        }
+        // The online match (#173), also put under the user's edits by `refreshInfo`.
+        if let online = record.online {
+            book.online = online
         }
     }
 
