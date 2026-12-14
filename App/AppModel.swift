@@ -38,6 +38,7 @@ final class AppModel {
             guard reading != (oldValue != nil) else { return }
             // Making covers competes with decoding pages for the processor and the disk.
             Task { [covers] in await covers?.setPaused(reading) }
+            for part in parts.values { Task { await part.covers.setPaused(reading) } }
             if !reading {
                 applyReadingProgress()
                 flushFileMetadata()
@@ -376,6 +377,18 @@ final class AppModel {
     @ObservationIgnored private(set) var remote: RemoteFileClient?
     @ObservationIgnored private var index: LibraryIndex?
     @ObservationIgnored private var covers: CoverService?
+    /// All Libraries (#158): each library's folder, store, index and covers, by library id.
+    /// Empty when one library is open, where `store`, `index` and `covers` are used instead.
+    @ObservationIgnored private var parts: [String: LibraryPart] = [:]
+    /// Every library's books in All Libraries, including those of libraries hidden from it;
+    /// `books` holds the ones shown.
+    @ObservationIgnored private var allLibraryBooks: [Book] = []
+    /// All Libraries: which library each reading or smart list is saved in, and each book's
+    /// folder in its own library (All Libraries puts the library's name in front).
+    @ObservationIgnored private var listOwners: [String: String] = [:]
+    @ObservationIgnored private var ownFolders: [String: String] = [:]
+    /// Bumped when libraries are shown or hidden in All Libraries, so views redraw.
+    private(set) var hiddenFromAllRevision = 0
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var rescanTask: Task<Void, Never>?
     @ObservationIgnored private var progressTasks: [String: Task<Void, Never>] = [:]
@@ -411,6 +424,8 @@ final class AppModel {
             let extra = UserDefaults.standard.integer(forKey: "demoCount")
             let demo = await Task.detached { DemoLibrary.make(extraBooks: extra) }.value
             await openLibrary(at: demo, folderName: demo.lastPathComponent, sourceKey: nil)
+        } else if LibraryList.currentId == LibraryEntry.allId, libraries.count > 1 {
+            await openAllLibraries()
         } else if let entry = libraries.first(where: { $0.id == LibraryList.currentId }) ?? libraries.first {
             await open(entry)
         } else {
@@ -451,6 +466,19 @@ final class AppModel {
 
     /// Where a book that is not on the device is (Book Info).
     var elsewhereName: String { currentLibrary?.source.isNetwork == true ? "on the server" : "in iCloud" }
+
+    /// `canRemoveDownloads` for one book, which in All Libraries depends on its library (#158).
+    func canRemoveDownload(of book: Book) -> Bool {
+        guard isAllLibraries else { return canRemoveDownloads }
+        if case .onDevice = part(of: book.id)?.part.entry.source { return false }
+        return true
+    }
+
+    /// `elsewhereName` for one book.
+    func elsewhereName(of book: Book) -> String {
+        guard isAllLibraries else { return elsewhereName }
+        return part(of: book.id)?.part.entry.source.isNetwork == true ? "on the server" : "in iCloud"
+    }
 
     /// The user picked a folder in the system folder picker: adds it as a library and opens it.
     func choose(folder url: URL) async {
@@ -631,7 +659,21 @@ final class AppModel {
         if entry.source.isNetwork {
             Keychain.delete(entry.id)
             let mirror = URL.applicationSupportDirectory.appendingPathComponent("Network Libraries/\(entry.id)", isDirectory: true)
-            if id != currentLibraryId { try? FileManager.default.removeItem(at: mirror) } else { removedMirror = mirror }
+            if id != currentLibraryId, !isAllLibraries { try? FileManager.default.removeItem(at: mirror) } else { removedMirror = mirror }
+        }
+        if isAllLibraries {
+            // All Libraries shows the rest, or the one left on its own.
+            let next = libraries.count > 1 ? LibraryEntry.allId : libraries.first?.id
+            closeLibrary()
+            currentLibraryId = nil
+            if let next { await switchLibrary(to: next) } else { phase = .needsFolder }
+            if let removedMirror { try? FileManager.default.removeItem(at: removedMirror) }
+            removedMirror = nil
+            if next == nil {
+                LibraryList.currentId = nil
+                LibraryLocation.clear()
+            }
+            return
         }
         guard id == currentLibraryId else { return }
         if let next = libraries.first {
@@ -670,7 +712,8 @@ final class AppModel {
 
     /// Closes the open library and opens another.
     func switchLibrary(to id: String) async {
-        guard let entry = libraries.first(where: { $0.id == id }) else { return }
+        let all = id == LibraryEntry.allId
+        guard all ? libraries.count > 1 : libraries.contains(where: { $0.id == id }) else { return }
         if id == currentLibraryId, phase == .ready { return }
         if phase == .ready {
             // The library screen stays up (and Settings with it), empty with a spinner,
@@ -680,7 +723,11 @@ final class AppModel {
         } else {
             phase = .starting
         }
-        await open(entry)
+        if all {
+            await openAllLibraries()
+        } else if let entry = libraries.first(where: { $0.id == id }) {
+            await open(entry)
+        }
         isScanning = false
     }
 
@@ -706,6 +753,14 @@ final class AppModel {
         covers = nil
         remote?.close()
         remote = nil
+        for part in parts.values {
+            Task { await part.covers.setPaused(true) }
+            part.remote?.close()
+        }
+        parts = [:]
+        allLibraryBooks = []
+        listOwners = [:]
+        ownFolders = [:]
         store = nil
         index = nil
         libraryURL = nil
@@ -793,15 +848,7 @@ final class AppModel {
                 }
             }
             await covers.setAllowsCloudDownloads(coverPolicy.allowsCloudDownloads)
-            if let remote {
-                // A network library's book is downloaded for its cover and deleted again.
-                await covers.setFetcher(.init(fetch: { book, url in
-                    try await RemoteMirror.download(client: remote, path: book.relativePath, format: book.format, to: url, progress: nil)
-                }, discard: { url in try? RemoteMirror.remove(url) }, cover: (remote as? ComicServerClient).map { server in
-                    // Komga and Kavita have covers of their own: no need to fetch the book.
-                    { book in try await server.cover(path: book.relativePath) }
-                }))
-            }
+            if let remote { await Self.setFetcher(of: covers, remote: remote) }
             coverPolicy.onChange = { [weak covers] allowed in
                 Task { await covers?.setAllowsCloudDownloads(allowed) }
             }
@@ -912,6 +959,9 @@ final class AppModel {
             if !pinned.contains(item) { pinned.append(item) }
         } else {
             pinned.removeAll { $0 == item }
+            // All Libraries shows each library's pins too, so unpinning there unpins it in the
+            // library it came from (#158).
+            if isAllLibraries { unpinInLibraries(item) }
         }
     }
 
@@ -1084,12 +1134,14 @@ final class AppModel {
     // MARK: Books
 
     func fileURL(for book: Book) -> URL? {
-        libraryURL.map { book.relativePath.isEmpty ? $0 : $0.appendingPathComponent(book.relativePath) }
+        let root = isAllLibraries ? part(of: book.id)?.part.url : libraryURL
+        return root.map { book.relativePath.isEmpty ? $0 : $0.appendingPathComponent(book.relativePath) }
     }
 
     func requestCover(for book: Book, urgent: Bool) {
-        guard thumbnails[book.id] == nil, let url = fileURL(for: book), let covers else { return }
-        Task { await covers.request(book, fileURL: url, urgent: urgent) }
+        guard thumbnails[book.id] == nil, let url = fileURL(for: book), let covers = coversFor(book.id) else { return }
+        let ownBook = own(book)
+        Task { await covers.request(ownBook, fileURL: url, urgent: urgent) }
     }
 
     func download(_ book: Book) async {
@@ -1110,7 +1162,7 @@ final class AppModel {
                     if self.downloadProgress[id] != rounded { self.downloadProgress[id] = rounded }
                 }
             }
-            if let remote {
+            if let remote = remoteFor(book.id) {
                 try await RemoteMirror.download(client: remote, path: book.relativePath, format: book.format, to: url, progress: progress)
             } else {
                 try await CloudFiles.download(url, expectedSize: book.size, progress: progress)
@@ -1155,14 +1207,13 @@ final class AppModel {
     /// Removes several books from this iPad (they stay in iCloud).
     func removeDownloads(_ ids: Set<String>) {
         queuedDownloads.removeAll { ids.contains($0) }
-        let targets = books.filter { ids.contains($0.id) && $0.isDownloaded && !$0.isMissing }
-            .compactMap { book in fileURL(for: book).map { (book.id, $0) } }
+        let targets = books.filter { ids.contains($0.id) && $0.isDownloaded && !$0.isMissing && canRemoveDownload(of: $0) }
+            .compactMap { book in fileURL(for: book).map { (book.id, $0, remoteFor(book.id) != nil) } }
         guard !targets.isEmpty else { return }
-        let isNetwork = remote != nil
         Task {
             let removed = await Task.detached(priority: .userInitiated) { () -> Set<String> in
                 var removed: Set<String> = []
-                for (id, url) in targets {
+                for (id, url, isNetwork) in targets {
                     if isNetwork {
                         if (try? RemoteMirror.remove(url)) != nil { removed.insert(id) }
                     } else if CloudFiles.isInCloud(url), (try? CloudFiles.evict(url)) != nil {
@@ -1181,7 +1232,7 @@ final class AppModel {
     func removeDownload(_ book: Book) {
         guard let url = fileURL(for: book) else { return }
         do {
-            if remote != nil { try RemoteMirror.remove(url) } else { try CloudFiles.evict(url) }
+            if remoteFor(book.id) != nil { try RemoteMirror.remove(url) } else { try CloudFiles.evict(url) }
             updateBook(book.id) { $0.isDownloaded = false }
         } catch {
             errorMessage = "Could not remove \(book.title) from this iPad: \(error.localizedDescription)"
@@ -1285,7 +1336,7 @@ final class AppModel {
         guard let thumbnailURL = thumbnails[book.id] else { return nil }
         let key = "\(book.id)|\(coverRevision[book.id] ?? 0)" as NSString
         let knownColor = coverColors.object(forKey: key)
-        let store = store, bookId = book.id
+        let store = storeFor(book.id), bookId = ownId(book.id)
         let loaded = await Task.detached(priority: .userInitiated) { () -> (image: UIImage, color: UIColor, fullSize: URL?)? in
             guard let data = try? Data(contentsOf: thumbnailURL), let decoded = UIImage(data: data) else { return nil }
             let image = decoded.preparingForDisplay() ?? decoded
@@ -1300,8 +1351,9 @@ final class AppModel {
 
     /// The book's synced record, read fresh from the data folder.
     func record(for bookId: String) async -> BookRecord? {
-        guard let store else { return nil }
-        return await Task.detached(priority: .userInitiated) { store.read(bookId: bookId) }.value
+        guard let store = storeFor(bookId) else { return nil }
+        let id = ownId(bookId)
+        return await Task.detached(priority: .userInitiated) { store.read(bookId: id) }.value
     }
 
     /// The book opened most recently, for the Resume button.
@@ -1418,19 +1470,21 @@ final class AppModel {
             if readingBook?.id == bookId { readingBook = nil }
             updateBook(bookId, change)
         }
-        guard let store, let book = (whileReading ? readingBook : nil) ?? books.first(where: { $0.id == bookId }) else { return }
+        guard let store = storeFor(bookId), let found = (whileReading ? readingBook : nil) ?? books.first(where: { $0.id == bookId }) else { return }
+        // In All Libraries the book's own library knows it by its own id.
+        let book = own(found), ownBookId = book.id
         let deviceId = deviceId
-        let index = whileReading ? index : nil
+        let index = whileReading ? indexFor(bookId) : nil
         let write: @Sendable () -> Void = {
             try? index?.save(book)
-            var record = store.read(bookId: bookId) ?? BookRecord(bookId: bookId, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
+            var record = store.read(bookId: ownBookId) ?? BookRecord(bookId: ownBookId, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
             record.file = .init(path: book.relativePath, size: book.size, modified: book.modified, fingerprint: record.file.fingerprint)
             record.progress[deviceId] = .init(page: page, pageCount: pageCount, finished: isFinished, updatedAt: now)
             try? store.write(record)
         }
         progressTasks[bookId]?.cancel()
         let token = UUID()
-        let server = remote as? ComicServerClient, serverPath = book.relativePath
+        let server = remoteFor(bookId) as? ComicServerClient, serverPath = book.relativePath
         pendingProgress[bookId] = immediately ? nil : (token, write)
         progressTasks[bookId] = Task.detached(priority: .utility) { [weak self] in
             if !immediately {
@@ -1516,7 +1570,7 @@ final class AppModel {
         if openBook?.id == bookId {
             bookmarksAfterReading = (bookId, pages)
             if readingBook?.id == bookId { readingBook?.pageBookmarks = pages }
-            try? index?.setPageBookmarks(pages, bookId: bookId)
+            try? indexFor(bookId)?.setPageBookmarks(pages, bookId: ownId(bookId))
         } else {
             updateBook(bookId) { $0.pageBookmarks = pages }
         }
@@ -1646,6 +1700,10 @@ final class AppModel {
     func changeLists(_ change: @escaping @Sendable (inout LibraryLists) -> Void) {
         var updated = lists
         change(&updated)
+        if isAllLibraries {
+            lists = saveListsInAll(before: lists, after: updated)
+            return
+        }
         lists = updated
         guard let store else { return }
         Task.detached(priority: .utility) { _ = try? store.updateLists(change) }
@@ -1876,10 +1934,12 @@ final class AppModel {
                 changes[id] = []
             }
         }
-        let addToList = added.flatMap { tagList.contains($0) ? nil : $0 }
+        // In All Libraries a library's tag list may lack a tag another library has (#158).
+        let addToList = added.flatMap { tagList.contains($0) && !isAllLibraries ? nil : $0 }
         let keep = lost.values.filter { tagList.tags[TagList.key($0)] == nil }
         if addToList != nil || !keep.isEmpty {
-            changeTagList { list in
+            let libraries = isAllLibraries ? Set(changes.keys.compactMap { part(of: $0)?.part.entry.id }) : nil
+            changeTagList(in: libraries) { list in
                 let now = Date()
                 for tag in keep { list.keep(tag, at: now) }
                 if let addToList { list.add(addToList, at: now) }
@@ -1917,9 +1977,17 @@ final class AppModel {
     }
 
     /// Changes the tag list here at once and in the synced `tags.json` in the background.
-    private func changeTagList(_ change: @escaping @Sendable (inout TagList) -> Void) {
+    /// In All Libraries `libraries` picks which libraries' lists change (nil: every library's).
+    private func changeTagList(in libraries: Set<String>? = nil, _ change: @escaping @Sendable (inout TagList) -> Void) {
         change(&tagList)
         updateSummary()
+        if isAllLibraries {
+            let stores = parts.values.filter { libraries?.contains($0.entry.id) ?? true }.map(\.store)
+            Task.detached(priority: .utility) {
+                for store in stores { _ = try? store.updateTagList(change) }
+            }
+            return
+        }
         guard let store else { return }
         Task.detached(priority: .utility) { _ = try? store.updateTagList(change) }
     }
@@ -1951,14 +2019,15 @@ final class AppModel {
             reading.tags = tags
             readingBook = reading
         }
-        let index = index, store = store, now = Date()
+        let indexes = indexGroups(changed), stores = storeGroups(changed), now = Date()
         Task.detached(priority: .utility) {
-            try? index?.save(changed)
-            guard let store else { return }
-            for book in changed {
-                var record = store.read(bookId: book.id) ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
-                record.tags = .init(value: book.tags, updatedAt: now)
-                try? store.write(record)
+            for (index, books) in indexes { try? index.save(books) }
+            for (store, books) in stores {
+                for book in books {
+                    var record = store.read(bookId: book.id) ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
+                    record.tags = .init(value: book.tags, updatedAt: now)
+                    try? store.write(record)
+                }
             }
         }
     }
@@ -1967,10 +2036,11 @@ final class AppModel {
 
     /// Saves an edited cover: the recipe in the record and the rendered JPEG next to it, so other
     /// devices show it without the book. The rendered image is already rotated and cropped.
-    func saveCover(_ book: Book, edit: BookRecord.CoverEdit, rendered: CGImage) async {
-        guard let store else { return }
+    func saveCover(_ shown: Book, edit: BookRecord.CoverEdit, rendered: CGImage) async {
+        guard let store = storeFor(shown.id) else { return }
+        let book = own(shown)
         if edit.isDefault {
-            await resetCover(book)
+            await resetCover(shown)
             return
         }
         do {
@@ -1983,15 +2053,16 @@ final class AppModel {
                 record.cover = edit
                 try store.write(record)
             }.value
-            await refreshCover(book)
+            await refreshCover(shown)
         } catch {
             errorMessage = "Could not save the cover: \(error.localizedDescription)"
         }
     }
 
     /// Goes back to the default cover (the first page).
-    func resetCover(_ book: Book) async {
-        guard let store else { return }
+    func resetCover(_ shown: Book) async {
+        guard let store = storeFor(shown.id) else { return }
+        let book = own(shown)
         do {
             try await Task.detached(priority: .userInitiated) {
                 try store.deleteCover(bookId: book.id, custom: true)
@@ -2001,7 +2072,7 @@ final class AppModel {
                 record.cover = BookRecord.CoverEdit(page: 0)
                 try store.write(record)
             }.value
-            await refreshCover(book)
+            await refreshCover(shown)
         } catch {
             errorMessage = "Could not reset the cover: \(error.localizedDescription)"
         }
@@ -2010,8 +2081,9 @@ final class AppModel {
     /// Throws away every cover this book has (an edit, the shared default cover, this device's
     /// thumbnail) and makes it again from the first page, as for a book just added. The record
     /// gets a fresh default recipe, so other devices see the newer date and rebuild theirs too.
-    func regenerateCover(_ book: Book) async {
-        guard let store else { return }
+    func regenerateCover(_ shown: Book) async {
+        guard let store = storeFor(shown.id) else { return }
+        let book = own(shown)
         do {
             try await Task.detached(priority: .userInitiated) {
                 try store.deleteCover(bookId: book.id, custom: true)
@@ -2020,7 +2092,7 @@ final class AppModel {
                 record.cover = BookRecord.CoverEdit(page: 0)
                 try store.write(record)
             }.value
-            await refreshCover(book)
+            await refreshCover(shown)
         } catch {
             errorMessage = "Could not regenerate the cover: \(error.localizedDescription)"
         }
@@ -2028,12 +2100,12 @@ final class AppModel {
 
     /// Regenerates the covers of several books (see `regenerateCover`).
     func regenerateCovers(_ ids: Set<String>) async {
-        guard let store else { return }
         let targets = books.filter { ids.contains($0.id) && !$0.isMissing }
         guard !targets.isEmpty else { return }
+        let groups = storeGroups(targets)
         await Task.detached(priority: .userInitiated) {
             let now = Date()
-            for book in targets {
+            for (store, book) in groups.flatMap({ group in group.books.map { (group.store, $0) } }) {
                 try? store.deleteCover(bookId: book.id, custom: true)
                 try? store.deleteCover(bookId: book.id, custom: false)
                 var record = store.read(bookId: book.id) ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
@@ -2041,7 +2113,7 @@ final class AppModel {
                 try? store.write(record)
             }
         }.value
-        for book in targets { await covers?.invalidate(bookId: book.id) }
+        for book in targets { await coversFor(book.id)?.invalidate(bookId: ownId(book.id)) }
         // One change each to the thumbnails and revisions, not one per book.
         var thumbs = thumbnails
         var revisions = coverRevision
@@ -2072,17 +2144,18 @@ final class AppModel {
         guard !targets.isEmpty else { return }
         let targetIds = Set(targets.map(\.id))
         // One transaction now, so a rescan that starts next cannot bring the rows back.
-        try? index?.delete(ids: Array(targetIds))
+        for (index, owned) in indexGroups(targets) { try? index.delete(ids: owned.map(\.id)) }
         books.removeAll { targetIds.contains($0.id) }
+        allLibraryBooks.removeAll { targetIds.contains($0.id) }
         var thumbs = thumbnails
         for id in targetIds { thumbs[id] = nil }
         thumbnails = thumbs
-        let store = store, covers = covers
+        let removals = targets.compactMap { book in storeFor(book.id).map { (store: $0, covers: coversFor(book.id), book: own(book)) } }
         Task.detached(priority: .utility) {
             let now = Date()
-            for book in targets {
+            for (store, covers, book) in removals {
                 await covers?.invalidate(bookId: book.id)
-                try? store?.markRemoved(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified), at: now)
+                try? store.markRemoved(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified), at: now)
             }
         }
     }
@@ -2093,7 +2166,8 @@ final class AppModel {
     /// yet, one book at a time in the background. Never downloads anything; books in iCloud get
     /// theirs when a cover is made or they are downloaded. Waits while a book is open.
     func readFileMetadata() {
-        guard metadataTask == nil else { return }
+        // All Libraries leaves this to each library's own scan.
+        guard metadataTask == nil, !isAllLibraries else { return }
         let todo = books.filter { !$0.isMissing && $0.isDownloaded && !$0.metadataRead }
             .compactMap { book in fileURL(for: book).map { (id: book.id, url: $0, format: book.format) } }
         guard !todo.isEmpty else { return }
@@ -2205,11 +2279,11 @@ final class AppModel {
 
     /// The cover saved for a book (edited or default), for the Book Info sheet.
     func sharedCoverURL(for book: Book) -> URL? {
-        store?.existingCoverURL(bookId: book.id)
+        storeFor(book.id)?.existingCoverURL(bookId: ownId(book.id))
     }
 
     private func refreshCover(_ book: Book) async {
-        await covers?.invalidate(bookId: book.id)
+        await coversFor(book.id)?.invalidate(bookId: ownId(book.id))
         thumbnails[book.id] = nil
         readyCovers[book.id] = nil
         coverRevision[book.id, default: 0] += 1
@@ -2217,8 +2291,9 @@ final class AppModel {
     }
 
     /// Reads the record, applies `change`, and writes it back (merged with what is on disk).
-    private func updateRecord(_ book: Book, _ change: @escaping @Sendable (inout BookRecord) -> Void) {
-        guard let store else { return }
+    private func updateRecord(_ shown: Book, _ change: @escaping @Sendable (inout BookRecord) -> Void) {
+        guard let store = storeFor(shown.id) else { return }
+        let book = own(shown)
         Task.detached(priority: .utility) {
             var record = store.read(bookId: book.id) ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
             change(&record)
@@ -2261,20 +2336,25 @@ final class AppModel {
         guard !changed.isEmpty else { return [] }
         books = all
         if save {
-            let index = index, saved = changed
-            Task.detached(priority: .utility) { try? index?.save(saved) }
+            let groups = indexGroups(changed)
+            Task.detached(priority: .utility) {
+                for (index, saved) in groups { try? index.save(saved) }
+            }
         }
         return changed
     }
 
     /// Reads each book's record, applies `change`, and writes it back, all in one background pass.
     private func updateRecords(_ books: [Book], _ change: @escaping @Sendable (inout BookRecord, Book) -> Void) {
-        guard let store, !books.isEmpty else { return }
+        let groups = storeGroups(books)
+        guard !groups.isEmpty else { return }
         Task.detached(priority: .utility) {
-            for book in books {
-                var record = store.read(bookId: book.id) ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
-                change(&record, book)
-                try? store.write(record)
+            for (store, books) in groups {
+                for book in books {
+                    var record = store.read(bookId: book.id) ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
+                    change(&record, book)
+                    try? store.write(record)
+                }
             }
         }
     }
@@ -2284,7 +2364,7 @@ final class AppModel {
         change(&books[i])
         if readingBook?.id == id { change(&readingBook!) }
         let book = books[i]
-        try? index?.save(book)
+        try? indexFor(id)?.save(own(book))
     }
 }
 
@@ -2317,6 +2397,15 @@ extension AppModel {
     /// Signed out of iCloud, or into another account: the data folder moved (to the device, or
     /// to the other account's iCloud), so the library is opened again on the right one.
     private func iCloudAccountChanged() {
+        if phase == .ready, isAllLibraries {
+            closeLibrary()
+            isScanning = true
+            Task {
+                await self.openAllLibraries()
+                self.isScanning = false
+            }
+            return
+        }
         guard phase == .ready, libraryURL != nil, !Self.isDemo, let entry = currentLibrary else { return }
         closeLibrary()
         isScanning = true
@@ -2440,3 +2529,319 @@ extension AppModel {
         if newer { await refreshCover(book) }
     }
 }
+
+// MARK: - All Libraries (#158)
+
+/// One library's parts while All Libraries is open.
+struct LibraryPart {
+    let entry: LibraryEntry
+    let url: URL
+    let store: RecordStore
+    let index: LibraryIndex
+    let covers: CoverService
+    let remote: RemoteFileClient?
+}
+
+extension AppModel {
+    /// Whether All Libraries is open rather than one library.
+    var isAllLibraries: Bool { currentLibraryId == LibraryEntry.allId }
+
+    /// Libraries hidden from All Libraries with the sidebar's Libraries section.
+    var hiddenFromAll: Set<String> {
+        get {
+            _ = hiddenFromAllRevision
+            return Set(UserDefaults.standard.stringArray(forKey: Self.hiddenFromAllKey) ?? [])
+        }
+        set {
+            UserDefaults.standard.set(Array(newValue).sorted(), forKey: Self.hiddenFromAllKey)
+            hiddenFromAllRevision += 1
+            showAllLibraryBooks()
+        }
+    }
+
+    private static let hiddenFromAllKey = "libraries.allHidden"
+
+    /// Shows or hides one library's books in All Libraries.
+    func setShownInAll(_ id: String, _ shown: Bool) {
+        var hidden = hiddenFromAll
+        if shown { hidden.remove(id) } else { hidden.insert(id) }
+        // At least one library stays shown.
+        guard hidden.count < libraries.count else { return }
+        hiddenFromAll = hidden
+    }
+
+    /// The library a book is in, for Book Info in All Libraries.
+    func libraryName(of book: Book) -> String? {
+        part(of: book.id)?.part.entry.name
+    }
+
+    /// Separates a library's id from a book's own id in All Libraries' book ids. Neither
+    /// contains it (library ids are UUIDs, book ids StableIDs).
+    private static let partSeparator = "::"
+
+    fileprivate static func allId(_ libraryId: String, _ bookId: String) -> String {
+        libraryId + partSeparator + bookId
+    }
+
+    /// The library a book of All Libraries is in, and the book's id there. Nil when one
+    /// library is open.
+    fileprivate func part(of id: String) -> (part: LibraryPart, ownId: String)? {
+        guard isAllLibraries, let range = id.range(of: Self.partSeparator),
+              let part = parts[String(id[..<range.lowerBound])] else { return nil }
+        return (part, String(id[range.upperBound...]))
+    }
+
+    /// The book's id in its own library.
+    fileprivate func ownId(_ id: String) -> String { part(of: id)?.ownId ?? id }
+
+    /// The book as its own library knows it (its own id), for its index and record.
+    fileprivate func own(_ book: Book) -> Book {
+        guard let found = part(of: book.id) else { return book }
+        var own = book
+        own.id = found.ownId
+        own.folder = ownFolders[book.id] ?? book.folder
+        return own
+    }
+
+    fileprivate func storeFor(_ id: String) -> RecordStore? { isAllLibraries ? part(of: id)?.part.store : store }
+    fileprivate func indexFor(_ id: String) -> LibraryIndex? { isAllLibraries ? part(of: id)?.part.index : index }
+    fileprivate func coversFor(_ id: String) -> CoverService? { isAllLibraries ? part(of: id)?.part.covers : covers }
+    fileprivate func remoteFor(_ id: String) -> RemoteFileClient? { isAllLibraries ? part(of: id)?.part.remote : remote }
+
+    /// Books grouped by the index they are saved in, each with its own id.
+    fileprivate func indexGroups(_ books: [Book]) -> [(index: LibraryIndex, books: [Book])] {
+        guard isAllLibraries else { return index.map { [($0, books)] } ?? [] }
+        var grouped: [String: [Book]] = [:]
+        for book in books {
+            guard let found = part(of: book.id) else { continue }
+            grouped[found.part.entry.id, default: []].append(own(book))
+        }
+        return grouped.compactMap { id, books in parts[id].map { ($0.index, books) } }
+    }
+
+    /// Books grouped by the store their records are in, each with its own id.
+    fileprivate func storeGroups(_ books: [Book]) -> [(store: RecordStore, books: [Book])] {
+        guard isAllLibraries else { return store.map { [($0, books)] } ?? [] }
+        var grouped: [String: [Book]] = [:]
+        for book in books {
+            guard let found = part(of: book.id) else { continue }
+            grouped[found.part.entry.id, default: []].append(own(book))
+        }
+        return grouped.compactMap { id, books in parts[id].map { ($0.store, books) } }
+    }
+
+    /// A network library's book is downloaded for its cover and deleted again; Komga and
+    /// Kavita have covers of their own.
+    fileprivate static func setFetcher(of covers: CoverService, remote: RemoteFileClient) async {
+        await covers.setFetcher(.init(fetch: { book, url in
+            try await RemoteMirror.download(client: remote, path: book.relativePath, format: book.format, to: url, progress: nil)
+        }, discard: { url in try? RemoteMirror.remove(url) }, cover: (remote as? ComicServerClient).map { server in
+            { book in try await server.cover(path: book.relativePath) }
+        }))
+    }
+
+    /// The folder a library's books are in (or its downloads, for a network library), without
+    /// opening it. Nil when a Files folder can't be found.
+    fileprivate func folderURL(for entry: LibraryEntry) -> URL? {
+        switch entry.source {
+        case .files(let bookmark):
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+            _ = url.startAccessingSecurityScopedResource()
+            return url
+        case .onDevice(let folder):
+            let url = LibraryList.onDeviceRoot.appendingPathComponent(folder, isDirectory: true)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        case .webdav, .smb, .komga, .kavita:
+            return Self.mirrorFolder(for: entry)
+        }
+    }
+
+    /// Opens every library's index, records and covers, and shows their books together. Each
+    /// library shows its books as its last scan left them: opening one on its own rescans it.
+    /// Reading, progress, favorites, ratings and edits go to the book's own library.
+    fileprivate func openAllLibraries() async {
+        currentLibraryId = LibraryEntry.allId
+        LibraryList.currentId = LibraryEntry.allId
+        LibraryScope.suffix = LibraryEntry.allSuffix
+        pinned = Self.loadPinned()
+        libraryName = "All Libraries"
+        let generation = libraryGeneration
+        var opened: [LibraryPart] = []
+        var loaded: [Book] = []
+        var thumbs: [String: URL] = [:]
+        var unavailable: [String] = []
+        var folders: [String: String] = [:]
+        var allTags = TagList()
+        var allLists = LibraryLists()
+        var owners: [String: String] = [:]
+        func abandon() async {
+            for part in opened {
+                await part.covers.setPaused(true)
+                part.remote?.close()
+            }
+        }
+        let dataRoot = await Task.detached { LibraryLocation.appDataRoot().url }.value
+        for entry in libraries {
+            guard let url = folderURL(for: entry) else {
+                unavailable.append(entry.name)
+                continue
+            }
+            let folderName = entry.folderName, sourceKey = entry.sourceKey
+            let pair = try? await Task.detached { () throws -> (RecordStore, LibraryIndex) in
+                let store = try RecordStore.open(dataRoot: dataRoot, folderName: folderName, sourceKey: sourceKey)
+                let index = try LibraryIndex(url: URL.applicationSupportDirectory
+                    .appendingPathComponent("Index", isDirectory: true)
+                    .appendingPathComponent("\(store.info.libraryId).sqlite"))
+                return (store, index)
+            }.value
+            guard let pair else {
+                unavailable.append(entry.name)
+                continue
+            }
+            let (store, index) = pair
+            guard generation == libraryGeneration else { return await abandon() }
+            let remote = entry.source.isNetwork ? client(for: entry) : nil
+            let covers = CoverService(store: store, thumbnailDirectory: URL.cachesDirectory.appendingPathComponent("Thumbnails/\(store.info.libraryId)", isDirectory: true))
+            let libraryId = entry.id
+            await covers.setHandler { [weak self] id, url in
+                Task { @MainActor in
+                    guard self?.libraryGeneration == generation else { return }
+                    self?.noteCoverReady(Self.allId(libraryId, id), url)
+                }
+            }
+            await covers.setAllowsCloudDownloads(coverPolicy.allowsCloudDownloads)
+            if let remote { await Self.setFetcher(of: covers, remote: remote) }
+            opened.append(LibraryPart(entry: entry, url: url, store: store, index: index, covers: covers, remote: remote))
+            let (books, existing, tags, lists) = await Task.detached(priority: .userInitiated) {
+                ((try? index.allBooks()) ?? [], covers.existingThumbnails(), store.readTagList(), store.readLists())
+            }.value
+            guard generation == libraryGeneration else { return await abandon() }
+            // Each library is a top-level folder, named after it.
+            let prefix = Self.folderPrefix(of: entry)
+            for var book in books {
+                book.id = Self.allId(libraryId, book.id)
+                folders[book.id] = book.folder
+                book.folder = book.folder.isEmpty ? prefix : prefix + "/" + book.folder
+                loaded.append(book)
+            }
+            for (id, url) in existing { thumbs[Self.allId(libraryId, id)] = url }
+            allTags = allTags.merged(with: tags)
+            for (id, list) in lists.lists where owners[id] == nil {
+                var shown = list
+                shown.bookIds = list.bookIds?.map { Self.allId(libraryId, $0) }
+                allLists.lists[id] = shown
+                owners[id] = libraryId
+            }
+        }
+        parts = Dictionary(uniqueKeysWithValues: opened.map { ($0.entry.id, $0) })
+        let allCovers = opened.map(\.covers)
+        coverPolicy.onChange = { allowed in
+            for covers in allCovers { Task { await covers.setAllowsCloudDownloads(allowed) } }
+        }
+        thumbnails = thumbs
+        ownFolders = folders
+        listOwners = owners
+        tagList = allTags
+        lists = allLists
+        pinned = mergedPins()
+        allLibraryBooks = loaded
+        let hidden = hiddenFromAll
+        books = loaded.filter { book in !hidden.contains(where: { book.id.hasPrefix($0 + Self.partSeparator) }) }
+        restorePosition()
+        phase = .ready
+        if !unavailable.isEmpty {
+            errorMessage = "Not shown in All Libraries, because it can't be opened right now: \(unavailable.joined(separator: ", "))."
+        }
+    }
+
+    /// Shows the books of the libraries not hidden, keeping changes made to the ones shown.
+    fileprivate func showAllLibraryBooks() {
+        guard isAllLibraries else { return }
+        let shown = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        allLibraryBooks = allLibraryBooks.map { shown[$0.id] ?? $0 }
+        let hidden = hiddenFromAll
+        books = allLibraryBooks.filter { book in !hidden.contains(where: { book.id.hasPrefix($0 + Self.partSeparator) }) }
+    }
+}
+
+// MARK: - All Libraries' tags, lists, pins and folders (#158)
+
+extension AppModel {
+    /// The top-level folder a library's books are under in All Libraries.
+    fileprivate static func folderPrefix(of entry: LibraryEntry) -> String {
+        entry.name.replacingOccurrences(of: "/", with: "-")
+    }
+
+    /// All Libraries' own pins, then each library's, with folders under the library's folder.
+    fileprivate func mergedPins() -> [SidebarItem] {
+        var items = pinned
+        for entry in libraries {
+            let keys = UserDefaults.standard.stringArray(forKey: "pinnedItems" + entry.settingsSuffix) ?? []
+            for item in keys.compactMap(SidebarItem.init(storageKey:)).filter(\.isPinnable) {
+                let shown = Self.inAll(item, of: entry)
+                if !items.contains(shown) { items.append(shown) }
+            }
+        }
+        return items
+    }
+
+    /// A library's sidebar item as All Libraries has it.
+    private static func inAll(_ item: SidebarItem, of entry: LibraryEntry) -> SidebarItem {
+        guard case .folder(let path) = item else { return item }
+        let prefix = folderPrefix(of: entry)
+        return .folder(path.isEmpty ? prefix : prefix + "/" + path)
+    }
+
+    /// Takes an item unpinned in All Libraries off the pins of every library that has it.
+    fileprivate func unpinInLibraries(_ item: SidebarItem) {
+        let defaults = UserDefaults.standard
+        for entry in libraries {
+            let key = "pinnedItems" + entry.settingsSuffix
+            guard let keys = defaults.stringArray(forKey: key) else { continue }
+            let kept = keys.filter { key in
+                guard let pinned = SidebarItem(storageKey: key) else { return true }
+                return Self.inAll(pinned, of: entry) != item
+            }
+            if kept != keys { defaults.set(kept, forKey: key) }
+        }
+    }
+
+    /// Saves the lists that `after` changed to the libraries they belong to, and returns the
+    /// lists to show. A new list goes to the library of its first book, else the first library
+    /// shown. A reading list keeps only books of its own library.
+    fileprivate func saveListsInAll(before: LibraryLists, after: LibraryLists) -> LibraryLists {
+        var shown = after
+        var writes: [String: [LibraryLists.Entry]] = [:]
+        var dropped = false
+        for (id, entry) in after.lists where before.lists[id] != entry {
+            let firstBook = entry.bookIds?.lazy.compactMap { self.part(of: $0)?.part.entry.id }.first
+            let fallback = libraries.first { !hiddenFromAll.contains($0.id) && parts[$0.id] != nil }?.id
+            guard let owner = listOwners[id] ?? firstBook ?? fallback else { continue }
+            listOwners[id] = owner
+            var kept = entry
+            kept.bookIds = entry.bookIds?.filter { part(of: $0)?.part.entry.id == owner }
+            if kept.bookIds?.count != entry.bookIds?.count {
+                dropped = true
+                shown.lists[id] = kept
+            }
+            var own = kept
+            own.bookIds = kept.bookIds?.map { ownId($0) }
+            writes[owner, default: []].append(own)
+        }
+        if dropped {
+            errorMessage = "A reading list belongs to one library, so books from other libraries weren't added to it."
+        }
+        let targets = writes.compactMap { id, entries in parts[id].map { (store: $0.store, entries: entries) } }
+        Task.detached(priority: .utility) {
+            for (store, entries) in targets {
+                _ = try? store.updateLists { lists in
+                    for entry in entries { lists.lists[entry.id] = entry }
+                }
+            }
+        }
+        return shown
+    }
+}
+

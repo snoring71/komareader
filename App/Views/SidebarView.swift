@@ -11,6 +11,11 @@ struct SidebarView: View {
     @State private var renamingList: String?
     @State private var deletingList: String?
     @Environment(\.sidebarToggle) private var sidebarToggle
+    /// Where each Libraries row is on screen, and the scroll view's height, so a row tapped
+    /// in All Libraries stays under the finger while the rows above it change (#158).
+    @State private var libraryRowTops: [String: CGFloat] = [:]
+    @State private var viewportHeight: CGFloat = 0
+    private static let scrollSpace = "sidebar-scroll"
 
     var body: some View {
         // Only precomputed counts are read here, so the sidebar redraws when a count changes,
@@ -19,6 +24,7 @@ struct SidebarView: View {
         let pinned = model.pinned.filter { model.pinStillExists($0) }
         VStack(spacing: 0) {
             header
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     SidebarSection(nil) {
@@ -54,10 +60,17 @@ struct SidebarView: View {
                     readingListsSection
                     smartListsSection
                     tagsSection
+                    if model.isAllLibraries {
+                        // Show or hide each library's books (#158), last in the sidebar.
+                        librariesSection(proxy)
+                    }
                 }
                 .padding(.bottom, 24)
             }
+            .coordinateSpace(.named(Self.scrollSpace))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
             .refreshable { await model.rescan() }
+            }
         }
         .alert("Rename Tag", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Tag", text: $newName)
@@ -81,6 +94,55 @@ struct SidebarView: View {
             Button("Delete Tag", role: .destructive) { if let tag = deleting { model.deleteTag(tag) } }
         } message: {
             Text("The tag is removed from every book. The books are not deleted.")
+        }
+    }
+
+    /// All Libraries' libraries (#158): tap one to show or hide its books.
+    @ViewBuilder private func librariesSection(_ proxy: ScrollViewProxy) -> some View {
+        let hidden = model.hiddenFromAll
+        SidebarSection("Libraries") {
+            ForEach(model.libraries) { entry in
+                let shown = !hidden.contains(entry.id)
+                Button {
+                    // Showing or hiding a library adds or removes pins, lists and tags above
+                    // this section, which pushed the tapped row off screen. Scroll so it stays
+                    // where it was: anchor y = top / (height - row height) puts it back exactly.
+                    let top = libraryRowTops[entry.id]
+                    model.setShownInAll(entry.id, !shown)
+                    guard let top, viewportHeight > 40 else { return }
+                    let anchor = UnitPoint(x: 0.5, y: min(1, max(0, top / (viewportHeight - 40))))
+                    let id = "sidebar-library-row-\(entry.id)"
+                    Task { @MainActor in
+                        // Again once the counts and pins have caught up with the books.
+                        for delay in [0, 150, 400] {
+                            try? await Task.sleep(for: .milliseconds(delay))
+                            proxy.scrollTo(id, anchor: anchor)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: entry.source.systemImage)
+                            .frame(width: 22)
+                        Text(entry.name)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: shown ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(shown ? Color.primary : Color.secondary)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 18)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(shown ? .isSelected : [])
+                .accessibilityIdentifier("sidebar-library-\(entry.name)")
+                .id("sidebar-library-row-\(entry.id)")
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.scrollSpace)).minY } action: { top in
+                    libraryRowTops[entry.id] = top
+                }
+            }
         }
     }
 
@@ -205,13 +267,20 @@ struct SidebarView: View {
                     get: { model.currentLibraryId ?? "" },
                     set: { id in Task { await model.switchLibrary(to: id) } }
                 )) {
+                    // Every library's books together (#158).
+                    if model.libraries.count > 1 {
+                        Label("All Libraries", systemImage: "square.stack.3d.up").tag(LibraryEntry.allId)
+                    }
                     ForEach(model.libraries) { entry in
                         Label(entry.name, systemImage: entry.source.systemImage).tag(entry.id)
                     }
                 }
                 Divider()
                 Button("Manage Libraries…", systemImage: "books.vertical") { model.librariesShown = true }
-                Button("Browse Catalogues…", systemImage: "books.vertical.circle") { model.catalogsShown = true }
+                // Catalogue downloads go into the open library, so not into All Libraries.
+                if !model.isAllLibraries {
+                    Button("Browse Catalogues…", systemImage: "books.vertical.circle") { model.catalogsShown = true }
+                }
             } label: {
                 HStack(spacing: 4) {
                     Text(model.libraries.count > 1 ? model.libraryName : "Library")

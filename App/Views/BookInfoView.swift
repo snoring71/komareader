@@ -183,6 +183,10 @@ struct BookInfoView: View {
             }
 
             Section("Details") {
+                // Which library the book is in, when All Libraries shows several (#158).
+                if let library = model.libraryName(of: book) {
+                    LabeledContent("Library", value: library)
+                }
                 LabeledContent("Format", value: book.format.displayName)
                 LabeledContent("Pages", value: book.pageCount.map(String.init) ?? "–")
                 LabeledContent("Size", value: book.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "–")
@@ -197,7 +201,7 @@ struct BookInfoView: View {
 
             Section {
                 LabeledContent("Location") {
-                    Text("\(model.libraryName)/\(book.relativePath)")
+                    Text("\(model.libraryName(of: book) ?? model.libraryName)/\(book.relativePath)")
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
                 }
@@ -205,11 +209,11 @@ struct BookInfoView: View {
                     LabeledContent("On This iPad") { ProgressView() }
                 } else if book.isDownloaded {
                     LabeledContent("On This iPad", value: "Yes")
-                    if model.canRemoveDownloads {
+                    if model.canRemoveDownload(of: book) {
                         Button("Remove from iPad", systemImage: "icloud.and.arrow.up") { model.removeDownload(book) }
                     }
                 } else {
-                    LabeledContent("On This iPad", value: "No, \(model.elsewhereName) only")
+                    LabeledContent("On This iPad", value: "No, \(model.elsewhereName(of: book)) only")
                     Button("Download", systemImage: "icloud.and.arrow.down") { Task { await model.download(book) } }
                 }
             } header: {

@@ -690,12 +690,14 @@ struct LibraryToolbar: ToolbarContent {
                             .accessibilityIdentifier("library-show-titles")
                     }
                 }
-                Section {
-                    // Adding books (#151, #152).
-                    Button("Import Books…", systemImage: "square.and.arrow.down") { model.importerShown = true }
-                        .accessibilityIdentifier("library-import")
-                    Button("Upload over Wi-Fi…", systemImage: "wifi") { model.wifiUploadShown = true }
-                        .accessibilityIdentifier("library-wifi-upload")
+                if !model.isAllLibraries {
+                    Section {
+                        // Adding books (#151, #152). All Libraries has no one folder to add to (#158).
+                        Button("Import Books…", systemImage: "square.and.arrow.down") { model.importerShown = true }
+                            .accessibilityIdentifier("library-import")
+                        Button("Upload over Wi-Fi…", systemImage: "wifi") { model.wifiUploadShown = true }
+                            .accessibilityIdentifier("library-wifi-upload")
+                    }
                 }
                 Section {
                     Button("Rescan Library", systemImage: "arrow.clockwise") { Task { await model.rescan() } }
@@ -1145,7 +1147,7 @@ enum BookMenu {
         }
         let file: UIMenuElement
         if book.isDownloaded {
-            file = model.canRemoveDownloads ? Item.action("Remove from iPad", "icloud.and.arrow.up") { model.removeDownload(book) } : UIMenu(title: "", children: [])
+            file = model.canRemoveDownload(of: book) ? Item.action("Remove from iPad", "icloud.and.arrow.up") { model.removeDownload(book) } : UIMenu(title: "", children: [])
         } else {
             file = Item.action("Download", "icloud.and.arrow.down") { Task { await model.download(book) } }
         }
