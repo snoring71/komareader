@@ -70,6 +70,9 @@ struct ReaderScreen: View {
                     .zIndex(1)
                 }
                 if state.showChrome {
+                    statusBarScrim
+                        .transition(.opacity)
+                        .zIndex(2)
                     chrome
                         .transition(.opacity)
                         .zIndex(2)
@@ -147,7 +150,8 @@ struct ReaderScreen: View {
         .onAppear { state.darkAppearance = colorScheme == .dark }
         .onChange(of: colorScheme) { _, scheme in state.darkAppearance = scheme == .dark }
         .background { keyCommands }
-        .statusBarHidden(true)
+        // The time and battery show with the controls, and go with them (#170).
+        .statusBarHidden(!state.showChrome)
         .persistentSystemOverlays(state.showChrome ? .automatic : .hidden)
         .onAppear {
             let bookId = state.book.id, count = state.pageCount
@@ -387,6 +391,19 @@ struct ReaderScreen: View {
             .padding(.top, bannerTop)
             Spacer()
         }
+    }
+
+    /// A soft band behind the status bar while it shows (#170), so the time and battery read
+    /// over any page: light behind dark text, dark behind light text.
+    private var statusBarScrim: some View {
+        GeometryReader { geo in
+            let band = Color(uiColor: .systemBackground)
+            LinearGradient(colors: [band.opacity(0.75), band.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: geo.safeAreaInsets.top + 14)
+                .offset(y: -geo.safeAreaInsets.top)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var chrome: some View {

@@ -23,7 +23,8 @@ final class SettingsSync {
         "fileNames": [Key(name: "fileNameRules", isJSONData: true)],
         "libraryAppearance": [Key(name: SettingsKeys.coverShape), Key(name: SettingsKeys.coverShadow),
                               Key(name: SettingsKeys.coverShadowDirection), Key(name: SettingsKeys.roundedCorners)],
-        "reading": [Key(name: CoverIntro.settingKey), Key(name: PageTurnFeedback.soundKey), Key(name: PageTurnFeedback.hapticKey)],
+        "reading": [Key(name: CoverIntro.settingKey), Key(name: PageTurnFeedback.soundKey), Key(name: PageTurnFeedback.hapticKey),
+                    Key(name: PageLoupe.enabledKey), Key(name: PageLoupe.zoomKey)],
     ]
 
     /// Told which groups came in from another device, after they were put into UserDefaults.
