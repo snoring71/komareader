@@ -139,25 +139,26 @@ struct NDLRecord: Equatable {
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
             text = ""
-            guard current != nil else { return }
+            guard var record = current else { return }
             if name == "item" {
-                if let record = current { records.append(record) }
+                records.append(record)
                 current = nil
                 return
             }
             guard !value.isEmpty else { return }
             switch name {
-            case "link": current?.link = current?.link ?? value
-            case "dc:title": current?.title = current?.title ?? value
-            case "dcndl:volume": current?.volume = current?.volume ?? LookupText.volumeNumber(value)
-            case "dcndl:volumeTitle": current?.volumeTitle = current?.volumeTitle ?? value
-            case "dc:creator": current?.creators.append(value)
-            case "dc:publisher": current?.publisher = current?.publisher ?? value
-            case "dcterms:issued": current?.issued = current?.issued ?? value
-            case "dcndl:seriesTitle": current?.seriesTitle = current?.seriesTitle ?? value
-            case "dc:identifier" where isISBN: current?.isbn = current?.isbn ?? LookupText.isbn(value)
+            case "link": record.link = record.link ?? value
+            case "dc:title": record.title = record.title ?? value
+            case "dcndl:volume": record.volume = record.volume ?? LookupText.volumeNumber(value)
+            case "dcndl:volumeTitle": record.volumeTitle = record.volumeTitle ?? value
+            case "dc:creator": record.creators.append(value)
+            case "dc:publisher": record.publisher = record.publisher ?? value
+            case "dcterms:issued": record.issued = record.issued ?? value
+            case "dcndl:seriesTitle": record.seriesTitle = record.seriesTitle ?? value
+            case "dc:identifier" where isISBN: record.isbn = record.isbn ?? LookupText.isbn(value)
             default: break
             }
+            current = record
         }
     }
 }
