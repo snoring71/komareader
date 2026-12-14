@@ -60,6 +60,10 @@ struct SidebarView: View {
                     }
                 }
                 .padding(.bottom, 24)
+                // Rows appear and go without animating. Showing or hiding a library in All
+                // Libraries (#158) adds and removes many rows at once, and the lazy stack slid
+                // its reused labels across the screen to their new places.
+                .transaction { $0.animation = nil }
             }
             .refreshable { await model.rescan() }
         }
