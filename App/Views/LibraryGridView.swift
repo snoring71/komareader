@@ -448,9 +448,9 @@ struct LibraryGridView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             let typed = LibraryFilter.parse(appliedSearch)
             if !filter.isEmpty || !typed.isEmpty {
-                FilterChips(filter: $filter, typed: typed, onSave: model.isAllLibraries ? nil : {
+                FilterChips(filter: $filter, typed: typed) {
                     model.smartEditor = .init(listId: nil, filter: filter.combined(with: typed))
-                })
+                }
                 .background(.bar)
             }
         }
@@ -1116,15 +1116,12 @@ enum BookMenu {
                 Item.action("Delete from Library", "trash", destructive: true, confirmDelete),
             ])
         }
-        // Tags and reading lists belong to one library, so All Libraries leaves them out (#158).
-        let perLibrary: [UIMenuElement] = model.isAllLibraries ? [] : [
-            Item.action("Tags…", "tag") { model.tagEditor = .init(ids: [book.id]) },
-            Item.action("Add to Reading List…", "text.badge.plus") { model.listPicker = .init(ids: [book.id]) },
-        ]
         let top: [UIMenuElement] = [
             info,
             Item.action("Edit Info…", "pencil") { model.dataEditor = .init(ids: [book.id]) },
-        ] + perLibrary + pinMenu(book, model: model)
+            Item.action("Tags…", "tag") { model.tagEditor = .init(ids: [book.id]) },
+            Item.action("Add to Reading List…", "text.badge.plus") { model.listPicker = .init(ids: [book.id]) },
+        ] + pinMenu(book, model: model)
         var marks: [UIMenuElement] = [
             Item.action(book.favorite ? "Remove from Favorites" : "Favorite", book.favorite ? "heart.slash" : "heart") {
                 model.setFavorite(book, !book.favorite)
@@ -1220,8 +1217,7 @@ enum BookMenu {
             items.append(pinAction(.seriesNamed(name), noun: "Series", model: model))
         }
         // Books at the top of the library are in no folder that can be pinned.
-        // All Libraries has no Folders view (#158): folders belong to one library.
-        if !model.isAllLibraries, !book.folder.isEmpty, model.catalog.folders[book.folder] != nil {
+        if !book.folder.isEmpty, model.catalog.folders[book.folder] != nil {
             items.append(pinAction(.folder(book.folder), noun: "Folder", model: model))
         }
         guard !items.isEmpty else { return [] }
@@ -1482,20 +1478,16 @@ struct SelectionToolbar: ToolbarContent {
             // The same order as a book's long-press menu (#91).
             Section {
                 // Keeps the selection when the sheet closes, so another action can follow (#64).
-                if !model.isAllLibraries {
-                    Button("Tags…", systemImage: "tag") { model.tagEditor = .init(ids: ids) }
-                        .accessibilityIdentifier("selection-tags")
-                }
+                Button("Tags…", systemImage: "tag") { model.tagEditor = .init(ids: ids) }
+                    .accessibilityIdentifier("selection-tags")
                 // Fields that differ show as Mixed; only what you change is written (#76).
                 Button("Edit Info…", systemImage: "pencil") { model.dataEditor = .init(ids: ids) }
                     .accessibilityIdentifier("selection-edit-info")
                 // In the order they are on screen (#83).
-                if !model.isAllLibraries {
-                    Button("Add to Reading List…", systemImage: "text.badge.plus") {
-                        model.listPicker = .init(ids: visible.filter(ids.contains))
-                    }
-                    .accessibilityIdentifier("selection-add-to-list")
+                Button("Add to Reading List…", systemImage: "text.badge.plus") {
+                    model.listPicker = .init(ids: visible.filter(ids.contains))
                 }
+                .accessibilityIdentifier("selection-add-to-list")
                 if case .readingList(let listId) = item {
                     Button("Remove from List", systemImage: "minus.circle") {
                         finish {

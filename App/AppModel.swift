@@ -383,6 +383,10 @@ final class AppModel {
     /// Every library's books in All Libraries, including those of libraries hidden from it;
     /// `books` holds the ones shown.
     @ObservationIgnored private var allLibraryBooks: [Book] = []
+    /// All Libraries: which library each reading or smart list is saved in, and each book's
+    /// folder in its own library (All Libraries puts the library's name in front).
+    @ObservationIgnored private var listOwners: [String: String] = [:]
+    @ObservationIgnored private var ownFolders: [String: String] = [:]
     /// Bumped when libraries are shown or hidden in All Libraries, so views redraw.
     private(set) var hiddenFromAllRevision = 0
     @ObservationIgnored private var watcher: FolderWatcher?
@@ -755,6 +759,8 @@ final class AppModel {
         }
         parts = [:]
         allLibraryBooks = []
+        listOwners = [:]
+        ownFolders = [:]
         store = nil
         index = nil
         libraryURL = nil
@@ -953,6 +959,9 @@ final class AppModel {
             if !pinned.contains(item) { pinned.append(item) }
         } else {
             pinned.removeAll { $0 == item }
+            // All Libraries shows each library's pins too, so unpinning there unpins it in the
+            // library it came from (#158).
+            if isAllLibraries { unpinInLibraries(item) }
         }
     }
 
@@ -1691,6 +1700,10 @@ final class AppModel {
     func changeLists(_ change: @escaping @Sendable (inout LibraryLists) -> Void) {
         var updated = lists
         change(&updated)
+        if isAllLibraries {
+            lists = saveListsInAll(before: lists, after: updated)
+            return
+        }
         lists = updated
         guard let store else { return }
         Task.detached(priority: .utility) { _ = try? store.updateLists(change) }
@@ -1921,10 +1934,12 @@ final class AppModel {
                 changes[id] = []
             }
         }
-        let addToList = added.flatMap { tagList.contains($0) ? nil : $0 }
+        // In All Libraries a library's tag list may lack a tag another library has (#158).
+        let addToList = added.flatMap { tagList.contains($0) && !isAllLibraries ? nil : $0 }
         let keep = lost.values.filter { tagList.tags[TagList.key($0)] == nil }
         if addToList != nil || !keep.isEmpty {
-            changeTagList { list in
+            let libraries = isAllLibraries ? Set(changes.keys.compactMap { part(of: $0)?.part.entry.id }) : nil
+            changeTagList(in: libraries) { list in
                 let now = Date()
                 for tag in keep { list.keep(tag, at: now) }
                 if let addToList { list.add(addToList, at: now) }
@@ -1962,9 +1977,17 @@ final class AppModel {
     }
 
     /// Changes the tag list here at once and in the synced `tags.json` in the background.
-    private func changeTagList(_ change: @escaping @Sendable (inout TagList) -> Void) {
+    /// In All Libraries `libraries` picks which libraries' lists change (nil: every library's).
+    private func changeTagList(in libraries: Set<String>? = nil, _ change: @escaping @Sendable (inout TagList) -> Void) {
         change(&tagList)
         updateSummary()
+        if isAllLibraries {
+            let stores = parts.values.filter { libraries?.contains($0.entry.id) ?? true }.map(\.store)
+            Task.detached(priority: .utility) {
+                for store in stores { _ = try? store.updateTagList(change) }
+            }
+            return
+        }
         guard let store else { return }
         Task.detached(priority: .utility) { _ = try? store.updateTagList(change) }
     }
@@ -1996,14 +2019,15 @@ final class AppModel {
             reading.tags = tags
             readingBook = reading
         }
-        let index = index, store = store, now = Date()
+        let indexes = indexGroups(changed), stores = storeGroups(changed), now = Date()
         Task.detached(priority: .utility) {
-            try? index?.save(changed)
-            guard let store else { return }
-            for book in changed {
-                var record = store.read(bookId: book.id) ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
-                record.tags = .init(value: book.tags, updatedAt: now)
-                try? store.write(record)
+            for (index, books) in indexes { try? index.save(books) }
+            for (store, books) in stores {
+                for book in books {
+                    var record = store.read(bookId: book.id) ?? BookRecord(bookId: book.id, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
+                    record.tags = .init(value: book.tags, updatedAt: now)
+                    try? store.write(record)
+                }
             }
         }
     }
@@ -2575,6 +2599,7 @@ extension AppModel {
         guard let found = part(of: book.id) else { return book }
         var own = book
         own.id = found.ownId
+        own.folder = ownFolders[book.id] ?? book.folder
         return own
     }
 
@@ -2589,9 +2614,7 @@ extension AppModel {
         var grouped: [String: [Book]] = [:]
         for book in books {
             guard let found = part(of: book.id) else { continue }
-            var own = book
-            own.id = found.ownId
-            grouped[found.part.entry.id, default: []].append(own)
+            grouped[found.part.entry.id, default: []].append(own(book))
         }
         return grouped.compactMap { id, books in parts[id].map { ($0.index, books) } }
     }
@@ -2602,9 +2625,7 @@ extension AppModel {
         var grouped: [String: [Book]] = [:]
         for book in books {
             guard let found = part(of: book.id) else { continue }
-            var own = book
-            own.id = found.ownId
-            grouped[found.part.entry.id, default: []].append(own)
+            grouped[found.part.entry.id, default: []].append(own(book))
         }
         return grouped.compactMap { id, books in parts[id].map { ($0.store, books) } }
     }
@@ -2651,6 +2672,10 @@ extension AppModel {
         var loaded: [Book] = []
         var thumbs: [String: URL] = [:]
         var unavailable: [String] = []
+        var folders: [String: String] = [:]
+        var allTags = TagList()
+        var allLists = LibraryLists()
+        var owners: [String: String] = [:]
         func abandon() async {
             for part in opened {
                 await part.covers.setPaused(true)
@@ -2689,15 +2714,26 @@ extension AppModel {
             await covers.setAllowsCloudDownloads(coverPolicy.allowsCloudDownloads)
             if let remote { await Self.setFetcher(of: covers, remote: remote) }
             opened.append(LibraryPart(entry: entry, url: url, store: store, index: index, covers: covers, remote: remote))
-            let (books, existing) = await Task.detached(priority: .userInitiated) {
-                ((try? index.allBooks()) ?? [], covers.existingThumbnails())
+            let (books, existing, tags, lists) = await Task.detached(priority: .userInitiated) {
+                ((try? index.allBooks()) ?? [], covers.existingThumbnails(), store.readTagList(), store.readLists())
             }.value
             guard generation == libraryGeneration else { return await abandon() }
+            // Each library is a top-level folder, named after it.
+            let prefix = Self.folderPrefix(of: entry)
             for var book in books {
                 book.id = Self.allId(libraryId, book.id)
+                folders[book.id] = book.folder
+                book.folder = book.folder.isEmpty ? prefix : prefix + "/" + book.folder
                 loaded.append(book)
             }
             for (id, url) in existing { thumbs[Self.allId(libraryId, id)] = url }
+            allTags = allTags.merged(with: tags)
+            for (id, list) in lists.lists where owners[id] == nil {
+                var shown = list
+                shown.bookIds = list.bookIds?.map { Self.allId(libraryId, $0) }
+                allLists.lists[id] = shown
+                owners[id] = libraryId
+            }
         }
         parts = Dictionary(uniqueKeysWithValues: opened.map { ($0.entry.id, $0) })
         let allCovers = opened.map(\.covers)
@@ -2705,6 +2741,11 @@ extension AppModel {
             for covers in allCovers { Task { await covers.setAllowsCloudDownloads(allowed) } }
         }
         thumbnails = thumbs
+        ownFolders = folders
+        listOwners = owners
+        tagList = allTags
+        lists = allLists
+        pinned = mergedPins()
         allLibraryBooks = loaded
         let hidden = hiddenFromAll
         books = loaded.filter { book in !hidden.contains(where: { book.id.hasPrefix($0 + Self.partSeparator) }) }
@@ -2722,6 +2763,85 @@ extension AppModel {
         allLibraryBooks = allLibraryBooks.map { shown[$0.id] ?? $0 }
         let hidden = hiddenFromAll
         books = allLibraryBooks.filter { book in !hidden.contains(where: { book.id.hasPrefix($0 + Self.partSeparator) }) }
+    }
+}
+
+// MARK: - All Libraries' tags, lists, pins and folders (#158)
+
+extension AppModel {
+    /// The top-level folder a library's books are under in All Libraries.
+    fileprivate static func folderPrefix(of entry: LibraryEntry) -> String {
+        entry.name.replacingOccurrences(of: "/", with: "-")
+    }
+
+    /// All Libraries' own pins, then each library's, with folders under the library's folder.
+    fileprivate func mergedPins() -> [SidebarItem] {
+        var items = pinned
+        for entry in libraries {
+            let keys = UserDefaults.standard.stringArray(forKey: "pinnedItems" + entry.settingsSuffix) ?? []
+            for item in keys.compactMap(SidebarItem.init(storageKey:)).filter(\.isPinnable) {
+                let shown = Self.inAll(item, of: entry)
+                if !items.contains(shown) { items.append(shown) }
+            }
+        }
+        return items
+    }
+
+    /// A library's sidebar item as All Libraries has it.
+    private static func inAll(_ item: SidebarItem, of entry: LibraryEntry) -> SidebarItem {
+        guard case .folder(let path) = item else { return item }
+        let prefix = folderPrefix(of: entry)
+        return .folder(path.isEmpty ? prefix : prefix + "/" + path)
+    }
+
+    /// Takes an item unpinned in All Libraries off the pins of every library that has it.
+    fileprivate func unpinInLibraries(_ item: SidebarItem) {
+        let defaults = UserDefaults.standard
+        for entry in libraries {
+            let key = "pinnedItems" + entry.settingsSuffix
+            guard let keys = defaults.stringArray(forKey: key) else { continue }
+            let kept = keys.filter { key in
+                guard let pinned = SidebarItem(storageKey: key) else { return true }
+                return Self.inAll(pinned, of: entry) != item
+            }
+            if kept != keys { defaults.set(kept, forKey: key) }
+        }
+    }
+
+    /// Saves the lists that `after` changed to the libraries they belong to, and returns the
+    /// lists to show. A new list goes to the library of its first book, else the first library
+    /// shown. A reading list keeps only books of its own library.
+    fileprivate func saveListsInAll(before: LibraryLists, after: LibraryLists) -> LibraryLists {
+        var shown = after
+        var writes: [String: [LibraryLists.Entry]] = [:]
+        var dropped = false
+        for (id, entry) in after.lists where before.lists[id] != entry {
+            let firstBook = entry.bookIds?.lazy.compactMap { self.part(of: $0)?.part.entry.id }.first
+            let fallback = libraries.first { !hiddenFromAll.contains($0.id) && parts[$0.id] != nil }?.id
+            guard let owner = listOwners[id] ?? firstBook ?? fallback else { continue }
+            listOwners[id] = owner
+            var kept = entry
+            kept.bookIds = entry.bookIds?.filter { part(of: $0)?.part.entry.id == owner }
+            if kept.bookIds?.count != entry.bookIds?.count {
+                dropped = true
+                shown.lists[id] = kept
+            }
+            var own = kept
+            own.bookIds = kept.bookIds?.map { ownId($0) }
+            writes[owner, default: []].append(own)
+        }
+        if dropped {
+            errorMessage = "A reading list belongs to one library, so books from other libraries weren't added to it."
+        }
+        let targets = writes.compactMap { id, entries in parts[id].map { (store: $0.store, entries: entries) } }
+        Task.detached(priority: .utility) {
+            for (store, entries) in targets {
+                _ = try? store.updateLists { lists in
+                    for entry in entries { lists.lists[entry.id] = entry }
+                }
+            }
+        }
+        return shown
     }
 }
 

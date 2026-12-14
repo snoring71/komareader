@@ -29,9 +29,7 @@ struct SidebarView: View {
                         // Less the "Unknown" group, which is not a name (#78).
                         row(.authors, count: model.catalog.authors.filter { !$0.name.isEmpty }.count)
                         row(.publishers, count: model.catalog.publishers.filter { !$0.name.isEmpty }.count)
-                        if !model.isAllLibraries {
-                            row(.folders, count: max(0, model.catalog.folders.count - 1)) // less the library folder itself
-                        }
+                        row(.folders, count: max(0, model.catalog.folders.count - 1)) // less the library folder itself
                         row(.downloaded, count: counts[.downloaded])
                     }
                     if !pinned.isEmpty {
@@ -54,13 +52,12 @@ struct SidebarView: View {
                         if let missing = counts[.missing] { row(.missing, count: missing) }
                     }
                     if model.isAllLibraries {
-                        // Reading lists, smart lists and tags belong to one library (#158).
+                        // Show or hide each library's books (#158).
                         librariesSection
-                    } else {
-                        readingListsSection
-                        smartListsSection
-                        tagsSection
                     }
+                    readingListsSection
+                    smartListsSection
+                    tagsSection
                 }
                 .padding(.bottom, 24)
             }
