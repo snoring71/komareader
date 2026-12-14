@@ -11,6 +11,11 @@ struct SidebarView: View {
     @State private var renamingList: String?
     @State private var deletingList: String?
     @Environment(\.sidebarToggle) private var sidebarToggle
+    /// Where each Libraries row is on screen, and the scroll view's height, so a row tapped
+    /// in All Libraries stays under the finger while the rows above it change (#158).
+    @State private var libraryRowTops: [String: CGFloat] = [:]
+    @State private var viewportHeight: CGFloat = 0
+    private static let scrollSpace = "sidebar-scroll"
 
     var body: some View {
         // Only precomputed counts are read here, so the sidebar redraws when a count changes,
@@ -19,6 +24,7 @@ struct SidebarView: View {
         let pinned = model.pinned.filter { model.pinStillExists($0) }
         VStack(spacing: 0) {
             header
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     SidebarSection(nil) {
@@ -56,16 +62,15 @@ struct SidebarView: View {
                     tagsSection
                     if model.isAllLibraries {
                         // Show or hide each library's books (#158), last in the sidebar.
-                        librariesSection
+                        librariesSection(proxy)
                     }
                 }
                 .padding(.bottom, 24)
-                // Rows appear and go without animating. Showing or hiding a library in All
-                // Libraries (#158) adds and removes many rows at once, and the lazy stack slid
-                // its reused labels across the screen to their new places.
-                .transaction { $0.animation = nil }
             }
+            .coordinateSpace(.named(Self.scrollSpace))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
             .refreshable { await model.rescan() }
+            }
         }
         .alert("Rename Tag", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Tag", text: $newName)
@@ -93,13 +98,27 @@ struct SidebarView: View {
     }
 
     /// All Libraries' libraries (#158): tap one to show or hide its books.
-    @ViewBuilder private var librariesSection: some View {
+    @ViewBuilder private func librariesSection(_ proxy: ScrollViewProxy) -> some View {
         let hidden = model.hiddenFromAll
         SidebarSection("Libraries") {
             ForEach(model.libraries) { entry in
                 let shown = !hidden.contains(entry.id)
                 Button {
+                    // Showing or hiding a library adds or removes pins, lists and tags above
+                    // this section, which pushed the tapped row off screen. Scroll so it stays
+                    // where it was: anchor y = top / (height - row height) puts it back exactly.
+                    let top = libraryRowTops[entry.id]
                     model.setShownInAll(entry.id, !shown)
+                    guard let top, viewportHeight > 40 else { return }
+                    let anchor = UnitPoint(x: 0.5, y: min(1, max(0, top / (viewportHeight - 40))))
+                    let id = "sidebar-library-row-\(entry.id)"
+                    Task { @MainActor in
+                        // Again once the counts and pins have caught up with the books.
+                        for delay in [0, 150, 400] {
+                            try? await Task.sleep(for: .milliseconds(delay))
+                            proxy.scrollTo(id, anchor: anchor)
+                        }
+                    }
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: entry.source.systemImage)
@@ -119,6 +138,10 @@ struct SidebarView: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(shown ? .isSelected : [])
                 .accessibilityIdentifier("sidebar-library-\(entry.name)")
+                .id("sidebar-library-row-\(entry.id)")
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.scrollSpace)).minY } action: { top in
+                    libraryRowTops[entry.id] = top
+                }
             }
         }
     }
