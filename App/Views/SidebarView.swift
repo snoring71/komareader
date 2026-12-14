@@ -51,13 +51,13 @@ struct SidebarView: View {
                         row(.bookmarked, count: counts[.bookmarked])
                         if let missing = counts[.missing] { row(.missing, count: missing) }
                     }
-                    if model.isAllLibraries {
-                        // Show or hide each library's books (#158).
-                        librariesSection
-                    }
                     readingListsSection
                     smartListsSection
                     tagsSection
+                    if model.isAllLibraries {
+                        // Show or hide each library's books (#158), last in the sidebar.
+                        librariesSection
+                    }
                 }
                 .padding(.bottom, 24)
             }
