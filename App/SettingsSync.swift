@@ -39,7 +39,7 @@ final class SettingsSync {
 
     /// What each group held when it last changed here or arrived, and when.
     private struct GroupState: Codable {
-        var values: [String: LookupJSON]
+        var values: [String: JSONValue]
         var updatedAt: Date
     }
     private static let stateKey = "settingsSync.state"
@@ -149,8 +149,8 @@ final class SettingsSync {
     // MARK: Values
 
     /// A group's settings as they are in UserDefaults now. Settings never set are left out.
-    private func snapshot(_ name: String) -> [String: LookupJSON] {
-        var values: [String: LookupJSON] = [:]
+    private func snapshot(_ name: String) -> [String: JSONValue] {
+        var values: [String: JSONValue] = [:]
         for key in Self.groups[name] ?? [] {
             if let object = defaults.object(forKey: key.name), let value = Self.value(from: object, key: key) {
                 values[key.name] = value
@@ -159,10 +159,10 @@ final class SettingsSync {
         return values
     }
 
-    private static func value(from object: Any, key: Key) -> LookupJSON? {
+    private static func value(from object: Any, key: Key) -> JSONValue? {
         if key.isJSONData {
             guard let data = object as? Data else { return nil }
-            return try? JSONDecoder().decode(LookupJSON.self, from: data)
+            return try? JSONDecoder().decode(JSONValue.self, from: data)
         }
         if let string = object as? String { return .string(string) }
         if let number = object as? NSNumber {
@@ -172,7 +172,7 @@ final class SettingsSync {
         return nil
     }
 
-    private static func object(from value: LookupJSON, key: Key) -> Any? {
+    private static func object(from value: JSONValue, key: Key) -> Any? {
         if key.isJSONData { return try? JSONEncoder().encode(value) }
         switch value {
         case .bool(let bool): return bool

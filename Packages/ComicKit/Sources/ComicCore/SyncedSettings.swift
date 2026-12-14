@@ -12,10 +12,10 @@ import Foundation
 public struct SyncedSettings: Codable, Equatable, Sendable {
     public struct Group: Codable, Equatable, Sendable {
         /// The group's settings by name. A setting left at its built-in value is absent.
-        public var values: [String: LookupJSON]
+        public var values: [String: JSONValue]
         public var updatedAt: Date
 
-        public init(values: [String: LookupJSON], updatedAt: Date) {
+        public init(values: [String: JSONValue], updatedAt: Date) {
             self.values = values
             self.updatedAt = updatedAt
         }
@@ -82,13 +82,13 @@ public struct SyncedSettings: Codable, Equatable, Sendable {
 }
 
 /// Any JSON value, so a settings group can hold whatever its settings are.
-public enum LookupJSON: Codable, Equatable, Sendable {
+public enum JSONValue: Codable, Equatable, Sendable {
     case null
     case bool(Bool)
     case number(Double)
     case string(String)
-    case array([LookupJSON])
-    case object([String: LookupJSON])
+    case array([JSONValue])
+    case object([String: JSONValue])
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -100,10 +100,10 @@ public enum LookupJSON: Codable, Equatable, Sendable {
             self = .number(value)
         } else if let value = try? container.decode(String.self) {
             self = .string(value)
-        } else if let value = try? container.decode([LookupJSON].self) {
+        } else if let value = try? container.decode([JSONValue].self) {
             self = .array(value)
         } else {
-            self = .object(try container.decode([String: LookupJSON].self))
+            self = .object(try container.decode([String: JSONValue].self))
         }
     }
 
