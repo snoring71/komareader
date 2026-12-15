@@ -72,15 +72,18 @@ struct ReaderScreen: View {
                     .transition(coverWaits ? .opacity : .opacity.combined(with: .scale(scale: 1.06)))
                     .zIndex(1)
                 }
-                if state.showChrome {
-                    statusBarScrim
-                        .transition(.opacity)
-                        .zIndex(2)
-                    chrome(top: Self.reservedTop(geo.safeAreaInsets.top, landscape: geo.size.width > geo.size.height),
-                           bottom: max(bottomInsetSeen, geo.safeAreaInsets.bottom))
-                        .transition(.opacity)
-                        .zIndex(2)
-                }
+                // The controls stay in place and only fade (#170): added and removed, their glass
+                // dematerialized and the page bar moved as it went. Hidden, they take no touches
+                // and VoiceOver skips them.
+                statusBarScrim
+                    .opacity(state.showChrome ? 1 : 0)
+                    .zIndex(2)
+                chrome(top: Self.reservedTop(geo.safeAreaInsets.top, landscape: geo.size.width > geo.size.height),
+                       bottom: max(bottomInsetSeen, geo.safeAreaInsets.bottom))
+                    .opacity(state.showChrome ? 1 : 0)
+                    .allowsHitTesting(state.showChrome)
+                    .accessibilityHidden(!state.showChrome)
+                    .zIndex(2)
                 if state.selectingText && !isScrubbing {
                     textBar
                         .transition(.move(edge: .bottom).combined(with: .opacity))
