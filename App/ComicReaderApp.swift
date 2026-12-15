@@ -2,9 +2,16 @@ import SwiftUI
 
 @main
 struct ComicReaderApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var wasInBackground = false
+
+    init() {
+        // First, so the activity log covers everything after it and the last session's end is
+        // looked at before anything else can go wrong.
+        CrashReports.shared.start()
+        _model = State(initialValue: AppModel())
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -13,6 +20,9 @@ struct ComicReaderApp: App {
                 // Black-and-white switches instead of green (#55).
                 .toggleStyle(MonoToggleStyle())
                 .task { await model.start() }
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    CrashReports.shared.phaseChanged(to: "\(phase)")
+                }
                 .onChange(of: scenePhase) { _, phase in
                     model.setSyncActive(phase != .background)
                     if phase == .active {

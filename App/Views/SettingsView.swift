@@ -137,8 +137,11 @@ struct SettingsView: View {
                     Text("Back up and restore your tags, marks, book data, lists and settings, and export or import your settings as a file.")
                 }
 
+                DiagnosticsSection()
+
                 Section("About") {
-                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
+                    // With the build number, which crash reports name (Settings › Diagnostics).
+                    LabeledContent("Version", value: CrashReports.buildDescription)
                 }
             }
             .navigationTitle("Settings")

@@ -68,6 +68,16 @@ jobs:
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             | grep -E "error:|\*\* ARCHIVE" || exit ${PIPESTATUS[0]}
 
+      # The debug symbols, to turn the addresses in crash reports from Settings › Diagnostics
+      # into function names and lines. Named by build number, as the reports are.
+      - name: Keep dSYMs
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dSYMs-build-${{ github.run_number }}
+          path: build/ComicReader.xcarchive/dSYMs
+          retention-days: 90
+
       - name: Upload to TestFlight
         if: steps.secrets.outputs.ready == 'true'
         run: |

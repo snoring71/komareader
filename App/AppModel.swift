@@ -28,13 +28,23 @@ final class AppModel {
     var queuedDownloads: [String] = []
     @ObservationIgnored private var downloadQueueTask: Task<Void, Never>?
     var isScanning = false
-    var errorMessage: String?
+    var errorMessage: String? {
+        didSet { if let errorMessage { ActivityLog.note("error shown: \(errorMessage)") } }
+    }
     /// The search history box is open (#109); the Resume button fades out so it doesn't cover it.
     var searchHistoryShown = false
 
     var openBook: OpenBook? {
         didSet {
             let reading = openBook != nil
+            if let openBook {
+                if openBook.book.id != oldValue?.book.id {
+                    let book = openBook.book
+                    ActivityLog.note("reader open: \(book.relativePath) (\(book.format), \(openBook.source.pageCount) pages, at page \((book.currentPage ?? 0) + 1))")
+                }
+            } else if oldValue != nil {
+                ActivityLog.note("reader closed")
+            }
             guard reading != (oldValue != nil) else { return }
             // Making covers competes with decoding pages for the processor and the disk.
             Task { [covers] in await covers?.setPaused(reading) }
@@ -68,6 +78,7 @@ final class AppModel {
     var selection: SidebarItem? = .all {
         didSet {
             guard selection != oldValue else { return }
+            ActivityLog.note("sidebar: \(selection.map { "\($0)" } ?? "none")")
             // Each sidebar item starts at the top of its own stack.
             if !libraryPath.isEmpty { libraryPath = [] }
             LibraryPosition.save(selection: selection, path: libraryPath)
@@ -788,6 +799,7 @@ final class AppModel {
 
     /// Opens a library from the list: finds its folder, then reads it like any library.
     private func open(_ entry: LibraryEntry) async {
+        ActivityLog.note("open library \(entry.id)")
         currentLibraryId = entry.id
         LibraryList.currentId = entry.id
         LibraryScope.suffix = entry.settingsSuffix
@@ -1027,6 +1039,8 @@ final class AppModel {
     /// Rescans the library folder. `showProgress` shows the spinner (for a rescan the user asked for).
     func rescan(showProgress: Bool = true) async {
         guard let libraryURL, let store, let index else { return }
+        ActivityLog.note("rescan \(libraryName)")
+        defer { ActivityLog.note("rescan done, \(books.count) books") }
         let generation = libraryGeneration
         // A USB drive unplugged, or another app's folder signed out (#149): keep the books as
         // they were rather than marking every one missing.
@@ -1289,6 +1303,7 @@ final class AppModel {
 
     /// `restoring`: reopened after iOS ended the app, so no cover intro and no error messages.
     func open(_ book: Book, restoring: Bool = false) async {
+        ActivityLog.note("opening \(book.relativePath)\(restoring ? " (restoring)" : "")")
         guard let source = await source(for: book, quiet: restoring) else { return }
         var current = books.first { $0.id == book.id } ?? book
         let record = await record(for: book.id)

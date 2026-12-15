@@ -443,7 +443,17 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
     var onTextStatus: ((Int, ReaderState.TextStatus) -> Void)?
     /// Select Text mode: find the text on the pages and let it be selected.
     var selectingText = false {
-        didSet { if selectingText != oldValue, isViewLoaded { updateTextSelection() } }
+        didSet {
+            guard selectingText != oldValue, isViewLoaded else { return }
+            // Not now: this is set from SwiftUI's view update, and switching Live Text off makes a
+            // selected word give up first responder, which asks SwiftUI's hosting view a question
+            // in the middle of that update. SwiftUI found a cycle there and the app hung until iOS
+            // ended it (crash report of 2026-12-12). On the next turn of the run loop it's safe.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isViewLoaded else { return }
+                self.updateTextSelection()
+            }
+        }
     }
     /// Contrast, sharpness and paper. Changing it redraws the pages showing.
     var look = PageLook() {

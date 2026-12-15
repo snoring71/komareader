@@ -20,13 +20,22 @@ final class ReaderState {
     /// Every page in reading order, with images that hold two pages split in two when asked.
     private(set) var displayPages: [DisplayPage] = []
     var spreads: [[DisplayPage]] = []
-    var currentSpread = 0
+    var currentSpread = 0 {
+        didSet {
+            if currentSpread != oldValue {
+                ActivityLog.note("page \(currentDisplayPages.map { "\($0.page + 1)" }.joined(separator: "+")) (screen \(currentSpread + 1) of \(spreads.count))")
+            }
+        }
+    }
     /// The controls start hidden; a tap in the middle shows them, and turning the page hides them.
     var showChrome = false
     /// Select Text mode: Live Text finds the words on the page so they can be selected,
     /// copied, looked up or translated. Off, the page takes no touches besides paging and zoom.
     var selectingText = false {
-        didSet { if !selectingText { textStatus = .idle } }
+        didSet {
+            if selectingText != oldValue { ActivityLog.note("select text \(selectingText ? "on" : "off")") }
+            if !selectingText { textStatus = .idle }
+        }
     }
     /// What Live Text found on the screen showing now.
     var textStatus: TextStatus = .idle
