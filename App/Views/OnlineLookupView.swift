@@ -19,6 +19,11 @@ struct OnlineLookupView: View {
     @State private var errors: [LookupSource: String] = [:]
     @State private var searching: Set<LookupSource> = []
     @State private var loaded = false
+    /// The search for `searched`. Not tied to the view's lifetime, so opening a result and
+    /// coming back does not start it again (#173).
+    @State private var searchTask: Task<Void, Never>?
+    /// Details and volumes already fetched in this lookup, so each is asked for once.
+    @State private var cache = LookupCache()
 
     private var books: [Book] { bookIds.compactMap { model.book(id: $0) } }
     private var sources: [LookupSource] { model.lookupSettings.enabled }
@@ -65,7 +70,7 @@ struct OnlineLookupView: View {
                         ForEach(found.prefix(8)) { result in
                             NavigationLink {
                                 LookupMatchView(result: result, bookIds: bookIds, seriesName: seriesName,
-                                                searchText: searched, onApplied: { dismiss() })
+                                                searchText: searched, cache: cache, onApplied: { dismiss() })
                             } label: {
                                 LookupResultRow(result: result)
                             }
@@ -90,7 +95,7 @@ struct OnlineLookupView: View {
             }
         }
         .onAppear(perform: load)
-        .task(id: searched) { await search(searched) }
+        .onChange(of: searched) { _, text in startSearch(text) }
 
         if inSheet {
             NavigationStack { content }
@@ -117,7 +122,15 @@ struct OnlineLookupView: View {
         } else {
             query = books.first?.info.title ?? books.first?.title ?? ""
         }
+        // Starts the search, through onChange(of: searched).
         searched = query
+    }
+
+    /// Searches every source once for `text`; a source that failed stays failed until the
+    /// text changes or a new lookup starts.
+    private func startSearch(_ text: String) {
+        searchTask?.cancel()
+        searchTask = Task { await search(text) }
     }
 
     private func search(_ text: String) async {
@@ -261,6 +274,7 @@ struct LookupMatchView: View {
     let bookIds: Set<String>
     var seriesName: String?
     let searchText: String
+    let cache: LookupCache
     let onApplied: () -> Void
 
     @State private var detailed: LookupResult?
@@ -385,11 +399,21 @@ struct LookupMatchView: View {
                     .accessibilityIdentifier("lookup-apply")
             }
         }
-        .task { await loadDetails() }
+        .task {
+            // Fetched once per lookup: coming back to this result shows what was found.
+            let loaded = await cache.details(for: result) { await fetchDetails() }
+            detailed = loaded.result
+            volumes = loaded.volumes
+            volumeSource = loaded.volumeSource
+            problem = loaded.problem
+            loading = false
+        }
     }
 
-    private func loadDetails() async {
-        guard detailed == nil else { return }
+    private func fetchDetails() async -> LookupCache.Loaded {
+        var problem: String?
+        var volumes: [LookupResult] = []
+        var volumeSource: LookupSource?
         let style = settings.nameStyle
         let provider = Lookup.provider(for: result.source)
         var full = result
@@ -407,7 +431,6 @@ struct LookupMatchView: View {
             if wantsNames { full.values = LookupMatcher.withNames(from: aniList, on: full.values) }
             full.values = LookupMatcher.withGenres(from: aniList, on: full.values)
         }
-        detailed = full
         if full.scope == .series,
            let source = settings.enabled.first(where: { $0.scope == .volume }),
            let provider = Lookup.provider(for: source) as? VolumeLookupProvider {
@@ -421,7 +444,7 @@ struct LookupMatchView: View {
                 problem = error.localizedDescription
             }
         }
-        loading = false
+        return LookupCache.Loaded(result: full, volumes: volumes, volumeSource: volumeSource, problem: problem)
     }
 
     private func apply() {
@@ -437,5 +460,26 @@ struct LookupMatchView: View {
         }
         model.applyOnlineMatches(online)
         onApplied()
+    }
+}
+
+/// What one lookup has fetched for the results opened in it (#173): each result's details
+/// and volumes are fetched once, even when the result is opened again or left before they
+/// arrive.
+@MainActor final class LookupCache {
+    struct Loaded {
+        var result: LookupResult
+        var volumes: [LookupResult]
+        var volumeSource: LookupSource?
+        var problem: String?
+    }
+
+    private var tasks: [String: Task<Loaded, Never>] = [:]
+
+    func details(for result: LookupResult, fetch: @escaping @MainActor () async -> Loaded) async -> Loaded {
+        if let task = tasks[result.id] { return await task.value }
+        let task = Task { await fetch() }
+        tasks[result.id] = task
+        return await task.value
     }
 }
