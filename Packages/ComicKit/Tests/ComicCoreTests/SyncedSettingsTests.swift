@@ -48,3 +48,29 @@ import Testing
         #expect(!text.contains("2.0"))
     }
 }
+
+/// Restoring a book's record from a backup (#167).
+@Suite struct RestoreTests {
+    @Test func restoreTakesTheBackupAndKeepsNewerProgress() {
+        let then = Date(timeIntervalSince1970: 100), later = Date(timeIntervalSince1970: 200), now = Date(timeIntervalSince1970: 300)
+        var backup = BookRecord(bookId: "b", file: .init(path: "b.cbz", size: 1, modified: nil))
+        backup.tags = .init(value: ["Kept"], updatedAt: then)
+        backup.progress["ipad-1"] = .init(page: 3, pageCount: 20, finished: false, updatedAt: then)
+        var current = backup
+        current.tags = .init(value: ["Changed"], updatedAt: later)
+        current.rating = .init(value: 4, updatedAt: later)
+        current.progress["ipad-1"] = .init(page: 9, pageCount: 20, finished: false, updatedAt: later)
+
+        let restored = current.restoring(backup, at: now)
+        #expect(restored.tags?.value == ["Kept"])
+        #expect(restored.tags?.updatedAt == now)
+        // Not rated in the backup: the rating is taken off, and the removal is new.
+        #expect(restored.rating?.value == nil)
+        #expect(restored.rating?.updatedAt == now)
+        #expect(restored.progress["ipad-1"]?.page == 9)
+        // Wins the merge with the copy from before the restore.
+        #expect(current.merged(with: restored).tags?.value == ["Kept"])
+        // Nothing to change: nothing is written anew.
+        #expect(backup.restoring(backup, at: now) == backup)
+    }
+}
