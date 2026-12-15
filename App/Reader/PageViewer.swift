@@ -798,8 +798,6 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
             } else {
                 textTasks[slot]?.cancel()
                 textTasks[slot] = nil
-                // Let go of any selected words before Live Text is switched off under them.
-                if interaction.hasActiveTextSelection { interaction.resetSelection() }
                 interaction.selectableItemsHighlighted = false
                 interaction.preferredInteractionTypes = []
                 if slotStatus[slot] == .searching || slotStatus[slot] == .failed {
