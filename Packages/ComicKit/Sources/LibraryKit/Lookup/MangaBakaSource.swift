@@ -93,11 +93,14 @@ public struct MangaBakaSource: LookupProvider {
         values.pencillers = item["artists"].strings.isEmpty ? nil : item["artists"].strings
         values.summary = LookupText.plain(item["description"].string)
         values.publisher = publisher(item["publishers"], japanese: isJapanese && style != .english)
-        var genres = item["genres"].strings
-        if genres.isEmpty {
-            genres = item["tags_v2"].array.filter { $0["is_genre"].bool == true }.compactMap { $0["name"].string }
-        }
-        values.genres = genres.isEmpty ? nil : genres.map(Self.genreName)
+        // Genres are the tags marked `is_genre` (`tags_v2` comes with `schema=full` only); the
+        // older `genres` list is read too while the API still sends it.
+        let tagged = item["tags_v2"].array.filter { $0["is_genre"].bool == true }.compactMap { $0["name"].string }
+        let genres = (item["genres"].strings + tagged).map(Self.genreName)
+            .reduce(into: [String]()) { list, name in
+                if !list.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { list.append(name) }
+            }
+        values.genres = genres.isEmpty ? nil : genres
         if let finalVolume = item["final_volume"].string, let count = Int(LookupText.volumeNumber(finalVolume) ?? ""), count > 0 {
             values.count = count
         }

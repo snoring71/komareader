@@ -110,6 +110,13 @@ public enum LookupMatcher {
         return result
     }
 
+    /// AniList's genres for a match that has none.
+    public static func withGenres(from aniList: LookupResult, on values: BookData) -> BookData {
+        var result = values
+        if result.genres?.isEmpty ?? true, let genres = aniList.values.genres, !genres.isEmpty { result.genres = genres }
+        return result
+    }
+
     /// The best of a search's results for a title, by how close its titles are.
     public static func rank(_ results: [LookupResult], for text: String) -> [LookupResult] {
         func score(_ result: LookupResult) -> Double {

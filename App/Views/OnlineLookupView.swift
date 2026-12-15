@@ -398,10 +398,14 @@ struct LookupMatchView: View {
         } catch {
             problem = error.localizedDescription
         }
-        // MangaBaka and MangaUpdates give names in romaji; AniList has them in Japanese.
-        if style == .japanese, full.source != .aniList, let id = full.links[.aniList],
+        // MangaBaka and MangaUpdates give names in romaji; AniList has them in Japanese. AniList
+        // also fills in genres when the match has none.
+        let wantsNames = style == .japanese
+        let wantsGenres = full.values.genres?.isEmpty ?? true
+        if wantsNames || wantsGenres, full.source != .aniList, let id = full.links[.aniList],
            let aniList = try? await AniListSource(http: .shared).series(id: id, style: style) {
-            full.values = LookupMatcher.withNames(from: aniList, on: full.values)
+            if wantsNames { full.values = LookupMatcher.withNames(from: aniList, on: full.values) }
+            full.values = LookupMatcher.withGenres(from: aniList, on: full.values)
         }
         detailed = full
         if full.scope == .series,

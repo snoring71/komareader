@@ -29,7 +29,7 @@ public actor LookupHTTP {
         switch host {
         case "api.mangabaka.org": return 2.1
         case "graphql.anilist.co": return 2.1
-        case "ndlsearch.ndl.go.jp": return 1.0
+        case "ndlsearch.ndl.go.jp": return 3.0
         case "api.mangaupdates.com": return 1.0
         default: return 0.5
         }

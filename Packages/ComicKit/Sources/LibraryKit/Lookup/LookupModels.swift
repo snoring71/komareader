@@ -223,9 +223,12 @@ public enum LookupError: LocalizedError, Equatable {
     case badResponse(String)
     case rateLimited(String)
     case offline
+    /// The National Diet Library is searched in Japanese only.
+    case japaneseOnly
 
     public var errorDescription: String? {
         switch self {
+        case .japaneseOnly: return "Searches Japanese titles and ISBNs only. Type the title in Japanese to search here."
         case .badResponse(let source): return "\(source) sent an answer the app could not read."
         case .rateLimited(let source): return "\(source) asked the app to slow down. Try again in a minute."
         case .offline: return "You are offline."

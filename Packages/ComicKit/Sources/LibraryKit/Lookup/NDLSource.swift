@@ -19,6 +19,9 @@ public struct NDLSource: VolumeLookupProvider {
         if let isbn = LookupText.isbn(query.isbn) {
             items = [URLQueryItem(name: "isbn", value: isbn)]
         } else {
+            // The catalogue has Japanese titles only: a romaji or English search finds nothing
+            // and only spends the NDL's patience.
+            guard LookupText.hasJapanese(query.text) else { throw LookupError.japaneseOnly }
             items = [URLQueryItem(name: "title", value: query.text)]
             if let author = query.author { items.append(URLQueryItem(name: "creator", value: author)) }
         }
@@ -34,7 +37,7 @@ public struct NDLSource: VolumeLookupProvider {
     public func volumes(of series: String, author: String?, style: NameStyle) async throws -> [LookupResult] {
         var items = [URLQueryItem(name: "title", value: series)]
         if let author { items.append(URLQueryItem(name: "creator", value: author)) }
-        let records = try await fetch(items, count: 200)
+        let records = try await fetch(items, count: 100)
         return Self.bestEdition(records, series: series)
     }
 

@@ -43,7 +43,10 @@ import Testing
             { "language": "en", "title": "Frieren: Beyond Journey's End", "is_primary": false } ],
           "authors": ["Yamada Kanehito"], "artists": ["Abe Tsukasa"],
           "publishers": [ { "name": "Shogakukan", "type": "Original" }, { "name": "VIZ Media", "type": "English" } ],
-          "genres": ["fantasy", "slice_of_life"], "final_volume": null, "description": "An elf mage.",
+          "genres": ["fantasy", "slice_of_life"],
+          "tags_v2": [ { "id": 1, "name": "Adventure", "is_genre": true }, { "id": 2, "name": "Fantasy", "is_genre": true },
+                       { "id": 3, "name": "Elves", "is_genre": false } ],
+          "final_volume": null, "description": "An elf mage.",
           "published": { "start_date": "2020-04-28" },
           "cover": { "raw": { "url": "https://cdn.mangabaka.org/raw.jpg" } },
           "source": { "anilist": { "id": 118586 }, "manga_updates": { "id": "3qzxncc" } } } ],
@@ -54,7 +57,7 @@ import Testing
         let japanese = try #require(MangaBakaSource.result(items[0], style: .japanese))
         #expect(japanese.title == "葬送のフリーレン")
         #expect(japanese.values.publisher == "Shogakukan")
-        #expect(japanese.values.genres == ["Fantasy", "Slice of Life"])
+        #expect(japanese.values.genres == ["Fantasy", "Slice of Life", "Adventure"])
         #expect(japanese.values.year == 2020)
         #expect(japanese.links[LookupSource.aniList] == "118586")
         #expect(japanese.links[LookupSource.mangaUpdates] == "3qzxncc")
