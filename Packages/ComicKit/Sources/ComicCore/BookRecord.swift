@@ -179,7 +179,7 @@ public struct BookRecord: Codable, Equatable, Sendable {
     /// Removing a match writes the group with no `source` and no `values`, so the removal
     /// syncs and wins over an older match.
     public struct Online: Codable, Equatable, Hashable, Sendable {
-        /// The source's key, such as `mangabaka`, `anilist`, `mangaupdates`, `ndl` or `googlebooks`.
+        /// The source's key, such as `mangabaka`, `anilist`, `mangaupdates` or `googlebooks`.
         public var source: String?
         /// The series or volume's id at the source.
         public var id: String?

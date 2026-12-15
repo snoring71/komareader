@@ -24,12 +24,11 @@ public actor LookupHTTP {
     }
 
     /// The least time between two requests to one host. MangaBaka allows 30 searches a
-    /// minute; NDL asks for no bursts; AniList allows 90 a minute (30 while degraded).
+    /// minute; AniList allows 90 a minute (30 while degraded).
     static func spacing(for host: String) -> TimeInterval {
         switch host {
         case "api.mangabaka.org": return 2.1
         case "graphql.anilist.co": return 2.1
-        case "ndlsearch.ndl.go.jp": return 3.0
         case "api.mangaupdates.com": return 1.0
         default: return 0.5
         }

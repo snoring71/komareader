@@ -437,7 +437,7 @@ struct LookupMatchView: View {
             volumeSource = source
             // Volume catalogues are searched by the title as published.
             let titles = [full.title] + full.otherTitles
-            let title = (style == .japanese || source == .ndl ? titles.first(where: LookupText.hasJapanese) : nil) ?? full.title
+            let title = (style == .japanese ? titles.first(where: LookupText.hasJapanese) : nil) ?? full.title
             do {
                 volumes = try await provider.volumes(of: title, author: nil, style: style)
             } catch {

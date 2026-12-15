@@ -37,7 +37,7 @@ struct LookupSettingsView: View {
                     EditButton().font(.footnote).textCase(nil)
                 }
             } footer: {
-                Text("Results are shown in this order. Series sources (MangaBaka, AniList, MangaUpdates) fill in what a whole series shares; the first volume source turned on (National Diet Library or Google Books) adds each volume's own title, date and ISBN. Sources marked 日本語 keep Japanese titles and names.")
+                Text("Results are shown in this order. Series sources (MangaBaka, AniList, MangaUpdates) fill in what a whole series shares; Google Books, when turned on, adds each volume's own title, date and ISBN. Sources marked 日本語 keep Japanese titles and names.")
             }
 
             Section {

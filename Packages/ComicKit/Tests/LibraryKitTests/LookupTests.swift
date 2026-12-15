@@ -90,49 +90,6 @@ import Testing
         #expect(try #require(MangaUpdatesSource.result(record, style: .english, hitTitle: nil)).values.publisher == "Tokyopop")
     }
 
-    static let ndlAnswer = """
-    <?xml version="1.0" encoding="UTF-8"?>
-    <rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/"
-         xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.0">
-    <channel><title>ARIA</title>
-    <item><title>ARIA 7</title><link>https://ndlsearch.ndl.go.jp/books/R100000002-I000007</link>
-      <dc:title>ARIA</dc:title><dcndl:titleTranscription>アリア</dcndl:titleTranscription><dcndl:volume>7</dcndl:volume>
-      <dc:creator>天野こずえ 著</dc:creator><dc:publisher>マッグガーデン</dc:publisher>
-      <dcterms:issued xsi:type="dcterms:W3CDTF">2005.1</dcterms:issued>
-      <dc:identifier xsi:type="dcndl:ISBN">9784861271106</dc:identifier><dcndl:seriesTitle>Blade comics</dcndl:seriesTitle></item>
-    <item><title>ARIA 1</title><link>https://ndlsearch.ndl.go.jp/books/R100000002-I000001</link>
-      <dc:title>ARIA</dc:title><dcndl:volume>第1巻</dcndl:volume>
-      <dc:creator>天野, こずえ, 1974-</dc:creator><dc:publisher>マッグガーデン</dc:publisher>
-      <dcterms:issued>2002.3</dcterms:issued><dc:identifier xsi:type="dcndl:ISBN">4-901926-01-X</dc:identifier>
-      <dcndl:seriesTitle>Blade comics</dcndl:seriesTitle></item>
-    <item><title>ARIA 1 完全版</title><link>https://ndlsearch.ndl.go.jp/books/R100000002-I999001</link>
-      <dc:title>ARIA</dc:title><dcndl:volume>1</dcndl:volume><dc:creator>天野こずえ 著</dc:creator>
-      <dc:publisher>マッグガーデン</dc:publisher><dcterms:issued>2013.10</dcterms:issued>
-      <dcndl:seriesTitle>Blade comics. The masterpiece</dcndl:seriesTitle></item>
-    <item><title>ARIAのすべて</title><link>https://ndlsearch.ndl.go.jp/books/R100000002-I555</link>
-      <dc:title>ARIAのすべて</dc:title><dc:publisher>マッグガーデン</dc:publisher></item>
-    </channel></rss>
-    """
-
-    @Test func ndlRecordsAreReadAndGroupedByEdition() throws {
-        let records = NDLRecord.parse(Data(Self.ndlAnswer.utf8))
-        #expect(records.count == 4)
-        let seven = try #require(records[0].result)
-        #expect(seven.values.series == "ARIA")
-        #expect(seven.number == "7")
-        #expect(seven.values.writers == ["天野こずえ"])
-        #expect(seven.values.isbn == "9784861271106")
-        #expect(seven.values.year == 2005 && seven.values.month == 1)
-        #expect(records[1].volume == "1")
-        #expect(records[1].isbn == "490192601X")
-        #expect(try #require(records[1].result).values.writers == ["天野こずえ"])
-
-        // The Blade comics edition has volumes 1 and 7; the masterpiece edition only 1.
-        let volumes = NDLSource.bestEdition(records, series: "ARIA")
-        #expect(volumes.map(\.number) == ["1", "7"])
-        #expect(volumes[0].values.isbn == "490192601X")
-    }
-
     @Test func googleBooksSplitsTheVolumeNumber() throws {
         let item = json("""
         { "id": "abc", "volumeInfo": { "title": "ARIA 7", "authors": ["天野こずえ"], "publisher": "マッグガーデン",
@@ -173,7 +130,16 @@ import Testing
         seriesValues.count = 12
         let series = LookupResult(source: .aniList, sourceId: "30395", url: "https://anilist.co/manga/30395",
                                   scope: .series, title: "ARIA", values: seriesValues)
-        let volumes = NDLSource.bestEdition(NDLRecord.parse(Data(Self.ndlAnswer.utf8)), series: "ARIA")
+        func volume(_ number: String, year: Int, isbn: String) -> LookupResult {
+            var values = BookData()
+            values.series = "ARIA"
+            values.number = number
+            values.year = year
+            values.isbn = isbn
+            values.publisher = "マッグガーデン"
+            return LookupResult(source: .googleBooks, sourceId: "v\(number)", url: nil, scope: .volume, title: "ARIA \(number)", values: values)
+        }
+        let volumes = [volume("1", year: 2002, isbn: "490192601X"), volume("7", year: 2005, isbn: "9784861271106")]
         let books = [LookupMatcher.BookRef(id: "a", number: "01"), LookupMatcher.BookRef(id: "b", number: "7"),
                      LookupMatcher.BookRef(id: "c", number: "3")]
         let matches = LookupMatcher.matches(books: books, series: series, volumes: volumes, seriesName: "ARIA")
@@ -191,15 +157,15 @@ import Testing
         let volumeOnly = LookupMatcher.matches(books: books, series: nil, volumes: volumes, seriesName: "ARIA (Blade)")
         #expect(volumeOnly.count == 2)
         #expect(volumeOnly["b"]?.values.series == "ARIA (Blade)")
-        #expect(volumeOnly["b"]?.source == .ndl)
+        #expect(volumeOnly["b"]?.source == .googleBooks)
     }
 
     @Test func settingsKeepEverySourceOnce() throws {
-        let data = Data(#"{"sources":[{"source":"ndl","isOn":true},{"source":"future","isOn":true},{"source":"ndl","isOn":false}],"nameStyle":"romaji"}"#.utf8)
+        let data = Data(#"{"sources":[{"source":"googlebooks","isOn":true},{"source":"ndl","isOn":true},{"source":"googlebooks","isOn":false}],"nameStyle":"romaji"}"#.utf8)
         let settings = try JSONDecoder().decode(LookupSettings.self, from: data)
-        #expect(settings.sources.first == LookupSettings.Entry(.ndl, isOn: true))
+        #expect(settings.sources.first == LookupSettings.Entry(.googleBooks, isOn: true))
         #expect(settings.sources.count == LookupSource.allCases.count)
-        #expect(settings.enabled == [.ndl])
+        #expect(settings.enabled == [.googleBooks])
         #expect(settings.nameStyle == .romaji)
         #expect(settings.writeComicInfo == false)
     }
@@ -216,7 +182,7 @@ import Testing
         var online = BookData()
         online.publisher = "マッグガーデン"
         online.writers = ["天野こずえ"]
-        book.online = BookRecord.Online(source: "ndl", id: "x", url: nil, values: online)
+        book.online = BookRecord.Online(source: "googlebooks", id: "x", url: nil, values: online)
         var user = BookData()
         user.writers = ["Kozue Amano"]
         book.userData = user

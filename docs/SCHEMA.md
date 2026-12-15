@@ -143,7 +143,7 @@ device does not bring it back.
 - `flags` holds the user's Favorite and Bookmarked marks.
 - `online` holds a match to an online source (`{ "source": "mangabaka", "id": "1234", "url":
   "https://mangabaka.org/1234", "values": { "series": "ARIA", "writers": ["天野こずえ"] },
-  "updatedAt": "..." }`). `source` is `mangabaka`, `anilist`, `mangaupdates`, `ndl` or
+  "updatedAt": "..." }`). `source` is `mangabaka`, `anilist`, `mangaupdates` or
   `googlebooks` (apps keep sources they do not know); `id` is the series' or volume's id there;
   `values` has the same fields as `metadata` plus `tags` and `rightToLeft`. A book shows the
   user's `metadata` first, then `online.values`, then the file's ComicInfo.xml, then its file

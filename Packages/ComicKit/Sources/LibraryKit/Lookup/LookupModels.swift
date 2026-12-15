@@ -7,7 +7,6 @@ public enum LookupSource: String, CaseIterable, Codable, Sendable, Identifiable 
     case mangaBaka = "mangabaka"
     case aniList = "anilist"
     case mangaUpdates = "mangaupdates"
-    case ndl
     case googleBooks = "googlebooks"
 
     public var id: String { rawValue }
@@ -20,7 +19,6 @@ public enum LookupSource: String, CaseIterable, Codable, Sendable, Identifiable 
         case .mangaBaka: return "MangaBaka"
         case .aniList: return "AniList"
         case .mangaUpdates: return "MangaUpdates"
-        case .ndl: return "National Diet Library"
         case .googleBooks: return "Google Books"
         }
     }
@@ -28,7 +26,7 @@ public enum LookupSource: String, CaseIterable, Codable, Sendable, Identifiable 
     public var scope: Scope {
         switch self {
         case .mangaBaka, .aniList, .mangaUpdates: return .series
-        case .ndl, .googleBooks: return .volume
+        case .googleBooks: return .volume
         }
     }
 
@@ -38,7 +36,6 @@ public enum LookupSource: String, CaseIterable, Codable, Sendable, Identifiable 
         case .mangaBaka: return "Manga series, with titles in Japanese, romaji and English."
         case .aniList: return "Manga series, with Japanese titles and creator names."
         case .mangaUpdates: return "Manga series, with original publishers and genres."
-        case .ndl: return "Every book published in Japan, volume by volume, in Japanese."
         case .googleBooks: return "Single volumes in any language, found by title or ISBN."
         }
     }
@@ -46,7 +43,7 @@ public enum LookupSource: String, CaseIterable, Codable, Sendable, Identifiable 
     /// True for sources whose data is in Japanese, or that keep the Japanese titles and names.
     public var hasJapanese: Bool {
         switch self {
-        case .mangaBaka, .aniList, .ndl: return true
+        case .mangaBaka, .aniList: return true
         case .mangaUpdates, .googleBooks: return false
         }
     }
@@ -57,7 +54,6 @@ public enum LookupSource: String, CaseIterable, Codable, Sendable, Identifiable 
         case .mangaBaka: return "Data from MangaBaka (mangabaka.org) and the sources it credits, for personal, non-commercial use."
         case .aniList: return "Data from AniList (anilist.co)."
         case .mangaUpdates: return "Data from MangaUpdates (mangaupdates.com)."
-        case .ndl: return "Data from the National Diet Library Search API (国立国会図書館サーチ)."
         case .googleBooks: return "Data from Google Books."
         }
     }
@@ -67,7 +63,6 @@ public enum LookupSource: String, CaseIterable, Codable, Sendable, Identifiable 
         case .mangaBaka: return URL(string: "https://mangabaka.org")!
         case .aniList: return URL(string: "https://anilist.co")!
         case .mangaUpdates: return URL(string: "https://www.mangaupdates.com")!
-        case .ndl: return URL(string: "https://ndlsearch.ndl.go.jp")!
         case .googleBooks: return URL(string: "https://books.google.com")!
         }
     }
@@ -140,7 +135,6 @@ public struct LookupSettings: Codable, Equatable, Sendable {
         sources: [
             Entry(.mangaBaka, isOn: true),
             Entry(.aniList, isOn: true),
-            Entry(.ndl, isOn: true),
             Entry(.mangaUpdates, isOn: true),
             Entry(.googleBooks, isOn: false),
         ],
@@ -223,12 +217,9 @@ public enum LookupError: LocalizedError, Equatable {
     case badResponse(String)
     case rateLimited(String)
     case offline
-    /// The National Diet Library is searched in Japanese only.
-    case japaneseOnly
 
     public var errorDescription: String? {
         switch self {
-        case .japaneseOnly: return "Searches Japanese titles and ISBNs only. Type the title in Japanese to search here."
         case .badResponse(let source): return "\(source) sent an answer the app could not read."
         case .rateLimited(let source): return "\(source) asked the app to slow down. Try again in a minute."
         case .offline: return "You are offline."
@@ -260,7 +251,6 @@ public enum Lookup {
         case .mangaBaka: return MangaBakaSource(http: http)
         case .aniList: return AniListSource(http: http)
         case .mangaUpdates: return MangaUpdatesSource(http: http)
-        case .ndl: return NDLSource(http: http)
         case .googleBooks: return GoogleBooksSource(http: http)
         }
     }
