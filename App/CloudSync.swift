@@ -72,7 +72,7 @@ final class CloudSync {
     /// Why sync is off when the app has no iCloud folder.
     static func reasonOff() -> String {
         if Bundle.main.object(forInfoDictionaryKey: "NSUbiquitousContainers") == nil {
-            return "This build has no iCloud (made with FREE_ACCOUNT=1). Your data stays on this iPad."
+            return "This build has no iCloud (made with FREE_ACCOUNT=1). Your data stays on this \(DeviceKind.name)."
         }
         if FileManager.default.ubiquityIdentityToken == nil {
             return "Sign in to iCloud and turn on iCloud Drive in the Settings app to sync."

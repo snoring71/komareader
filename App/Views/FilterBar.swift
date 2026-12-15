@@ -136,7 +136,7 @@ struct FilterPanel: View {
                     }
                 }
                 Section {
-                    Picker("On This iPad", selection: Binding(
+                    Picker("On This \(DeviceKind.name)", selection: Binding(
                         get: { filter.rule(for: .downloaded).map { $0.op == .isTrue ? 1 : 2 } ?? 0 },
                         set: { value in
                             if value == 0 { filter.remove(.downloaded) } else { filter.set(.downloaded, value == 1 ? .isTrue : .isFalse) }

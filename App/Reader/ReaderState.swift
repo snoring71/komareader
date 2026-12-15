@@ -83,12 +83,21 @@ final class ReaderState {
     /// Bookmarked pages (image indexes), sorted.
     private(set) var bookmarks: [Int]
 
-    init(book: Book, source: BookSource, options: ReaderOptions, defaults: ReaderDefaults, bookmarks: [Int]? = nil) {
+    /// Pages hidden, joined or shown on their own (#165).
+    private(set) var pageTable: BookRecord.PageTable
+    /// The page table sheet is showing.
+    var pageTableShown = false
+    /// Called with the page table whenever it changes, to save it.
+    @ObservationIgnored var onPageTableChange: ((BookRecord.PageTable) -> Void)?
+
+    init(book: Book, source: BookSource, options: ReaderOptions, defaults: ReaderDefaults, bookmarks: [Int]? = nil,
+         pageTable: BookRecord.PageTable? = nil) {
         self.book = book
         self.source = source
         self.pageCount = source.pageCount
         self.options = options
         self.defaults = defaults
+        self.pageTable = pageTable ?? BookRecord.PageTable(updatedAt: .distantPast)
         self.bookmarks = Array(Set(bookmarks ?? book.pageBookmarks)).filter { $0 >= 0 && $0 < source.pageCount }.sorted()
         self.textAnalyzer = PageTextAnalyzer()
         rebuild(keeping: Self.startPage(for: book, pageCount: source.pageCount))
@@ -118,6 +127,11 @@ final class ReaderState {
         } else {
             setBookmarks(bookmarks.filter { !here.contains($0) })
         }
+    }
+
+    /// Bookmarks `page`, or removes its bookmark (the page overview).
+    func toggleBookmark(page: Int) {
+        setBookmarks(bookmarks.contains(page) ? bookmarks.filter { $0 != page } : bookmarks + [page])
     }
 
     func removeBookmark(_ page: Int) {
@@ -359,17 +373,64 @@ final class ReaderState {
 
     private func rebuild(keeping page: Int, preferring shown: DisplayPage? = nil) {
         let wide = widePages, split = splitDoublePages
+        let table = layoutTable
         // The first image is left whole: when it is wide it is usually a wraparound cover.
         displayPages = SpreadLayout.displayPages(pageCount: pageCount, rightToLeft: rightToLeft) { split && $0 > 0 && wide.contains($0) }
-        spreads = SpreadLayout.spreads(displayPages, twoPage: usesTwoPages) { wide.contains($0) }
-        sides = SpreadLayout.pageSides(pageCount: pageCount, rightToLeft: rightToLeft) { wide.contains($0) }
-        pairs = SpreadLayout.spreads(pageCount: pageCount, twoPage: true) { wide.contains($0) }
+            .filter { !table.hidden.contains($0.page) }
+        spreads = SpreadLayout.spreads(displayPages, twoPage: usesTwoPages, isWide: { wide.contains($0) },
+                                       joined: table.joined, alone: table.alone)
+        sides = SpreadLayout.pageSides(pageCount: pageCount, rightToLeft: rightToLeft, isWide: { wide.contains($0) },
+                                       hidden: table.hidden, joined: table.joined, alone: table.alone)
+        pairs = twoPageLayout(table)
         if let shown, let index = spreads.firstIndex(where: { $0.contains(shown) }) {
             currentSpread = index
         } else {
             currentSpread = SpreadLayout.spreadIndex(containing: page, in: spreads)
         }
     }
+
+    // MARK: Page table (#165)
+
+    /// The page table as the layout uses it: hidden pages (never all of them), joined pages,
+    /// and lone pages, with Shift Pairs by One as the first page after the cover standing alone.
+    private var layoutTable: (hidden: Set<Int>, joined: Set<Int>, alone: Set<Int>) {
+        var hidden = Set(pageTable.hidden.filter { $0 < pageCount })
+        if hidden.count >= pageCount { hidden = [] }
+        var alone = Set(pageTable.alone)
+        if pageTable.shift, let second = (0..<pageCount).filter({ !hidden.contains($0) }).dropFirst().first {
+            alone.insert(second)
+        }
+        return (hidden, Set(pageTable.joined), alone)
+    }
+
+    /// The shown images grouped as the two-page layout shows them (whatever the layout now).
+    private func twoPageLayout(_ table: (hidden: Set<Int>, joined: Set<Int>, alone: Set<Int>)) -> [[Int]] {
+        let wide = widePages
+        let shown = (0..<pageCount).filter { !table.hidden.contains($0) }.map { DisplayPage(page: $0) }
+        return SpreadLayout.spreads(shown, twoPage: true, isWide: { wide.contains($0) }, joined: table.joined, alone: table.alone)
+            .map { $0.map(\.page) }
+    }
+
+    /// The two-page screens, for the page table's descriptions.
+    var twoPageScreens: [[Int]] { pairs }
+
+    /// Whether image `page` is wide (holds two pages), once page sizes are known.
+    func isWide(_ page: Int) -> Bool { widePages.contains(page) }
+
+    /// Changes the page table, saves it and lays the book out again.
+    func changePageTable(_ edit: (inout BookRecord.PageTable) -> Void) {
+        var updated = pageTable
+        edit(&updated)
+        guard updated.hidden != pageTable.hidden || updated.joined != pageTable.joined
+                || updated.alone != pageTable.alone || updated.shift != pageTable.shift else { return }
+        updated.updatedAt = Date()
+        pageTable = updated
+        onPageTableChange?(updated)
+        relayout()
+    }
+
+    /// Whether the last screen is showing (the last page may be hidden).
+    var isOnLastScreen: Bool { !spreads.isEmpty && currentSpread >= spreads.count - 1 }
 
     /// Reads page sizes in the background so wide pages can stand alone in two-page mode
     /// (or be split in two).
@@ -480,7 +541,7 @@ final class ReaderState {
 
     private func pageDidChange() {
         PageTurnFeedback.shared.pageTurned()
-        let finished = currentPages.contains(pageCount - 1)
+        let finished = isOnLastScreen
         onPageChange?(currentPage, finished)
         prefetch()
     }
@@ -495,6 +556,35 @@ final class ReaderState {
         let thumb = UIImage(cgImage: image)
         thumbnails.setObject(thumb, forKey: NSNumber(value: page))
         return thumb
+    }
+
+    /// The page's file name in the book (an archive entry or a file in a folder), if it has one.
+    func pageName(_ page: Int) -> String? {
+        if let archive = source as? ArchiveBookSource, archive.pagePaths.indices.contains(page) {
+            return (archive.pagePaths[page] as NSString).lastPathComponent
+        }
+        if let folder = source as? FolderBookSource, folder.pageURLs.indices.contains(page) {
+            return folder.pageURLs[page].lastPathComponent
+        }
+        return nil
+    }
+
+    @ObservationIgnored private let overviewImages: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 150 * 1024 * 1024
+        return cache
+    }()
+
+    /// A page for the page overview at about `pixels` on its longest side, kept for a while.
+    func overviewImage(for page: Int, pixels: CGFloat) async -> UIImage? {
+        let size = (pixels / 120).rounded(.up) * 120
+        let key = "\(page)|\(Int(size))" as NSString
+        if let cached = overviewImages.object(forKey: key) { return cached }
+        if let full = cache.image(for: page, minSize: size) { return full }
+        guard let image = try? await source.image(at: page, maxPixelSize: size) else { return nil }
+        let picture = UIImage(cgImage: image).preparingForDisplay() ?? UIImage(cgImage: image)
+        overviewImages.setObject(picture, forKey: key, cost: Int(size * size * 3))
+        return picture
     }
 
     /// Decodes two screens ahead and one behind at screen size.

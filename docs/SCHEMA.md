@@ -114,7 +114,8 @@ device does not bring it back.
     "apple-7a2c91d0": { "page": 14, "pageCount": 24, "finished": false, "updatedAt": "..." }
   },
   "progressReset": { "updatedAt": "..." },
-  "pageBookmarks": { "pages": [3, 17], "updatedAt": "..." }
+  "pageBookmarks": { "pages": [3, 17], "updatedAt": "..." },
+  "pageTable": { "hidden": [30], "joined": [12], "alone": [], "shift": false, "updatedAt": "..." }
 }
 ```
 
@@ -158,6 +159,11 @@ device does not bring it back.
   no duplicates). In a two-page spread a bookmark goes on the first page in reading order. The
   list is one group: the copy with the newest `updatedAt` wins. It is separate from
   `flags.bookmarked`, which marks the whole book.
+- `pageTable` changes how the book's pages are laid out in the reader (zero-based image
+  indexes, sorted, no duplicates): `hidden` pages are skipped; a page in `joined` shares one
+  screen with the next shown page, as a spread, in any layout; in two-page layout a page in
+  `alone` stands on its own, so the pairs after it move on by one; `shift: true` makes the
+  first page after the cover stand on its own. The table is one group: the newest wins.
 - `readerSettings` holds the reading direction as version 0.1 wrote it: `direction` is `ltr` or
   `rtl`; `layout` is `auto`, `single` or `double`. Once a record has `readerOptions`, use that
   instead, but keep `readerSettings.direction` up to date for older versions.
@@ -218,7 +224,7 @@ record whose `bookId` is the worked-out id, else the lowest `bookId`, merge the 
 Two devices may change the same record at the same time. When two copies differ
 (for example an iCloud conflict copy), merge them like this:
 
-1. For `metadata`, `tags`, `cover`, `flags`, `readerSettings`, `readerOptions`, `removed`, `progressReset` and `pageBookmarks`, keep whichever copy has the later `updatedAt`.
+1. For `metadata`, `tags`, `cover`, `flags`, `readerSettings`, `readerOptions`, `removed`, `progressReset`, `pageBookmarks`, `rating` and `pageTable`, keep whichever copy has the later `updatedAt`.
 2. For `progress`, keep every device key; for a key in both copies, keep the later `updatedAt`. Then drop entries no newer than `progressReset`.
 3. Write files atomically (write a temporary file, then rename over the original).
 

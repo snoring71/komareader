@@ -35,12 +35,21 @@ struct ReaderScreen: View {
     @State private var copiedText = false
     /// The title and menu bar's height (one row of buttons or two), for the prompts below them.
     @State private var chromeTopHeight: CGFloat = 114
+    /// The largest bottom safe area seen (the home indicator's room), kept so the page bar
+    /// stays put when the indicator hides and shows with the controls (#170).
+    @State private var bottomInsetSeen: CGFloat = ReaderScreen.windowBottomInset()
+    /// The controls are in the view (from just before they fade in until they have faded out).
+    @State private var chromeMounted = false
+    /// The controls are faded in.
+    @State private var chromeVisible = false
     /// The menu bar item whose panel is open, if any.
     @State private var openPanel: String?
 
     init(book: Book, source: BookSource, options: ReaderOptions, defaults: ReaderDefaults,
-         handOff: AppModel.HandOff? = nil, intro: CoverIntro? = nil, bookmarks: [Int]? = nil) {
-        _state = State(initialValue: ReaderState(book: book, source: source, options: options, defaults: defaults, bookmarks: bookmarks))
+         handOff: AppModel.HandOff? = nil, intro: CoverIntro? = nil, bookmarks: [Int]? = nil,
+         pageTable: BookRecord.PageTable? = nil) {
+        _state = State(initialValue: ReaderState(book: book, source: source, options: options, defaults: defaults,
+                                                 bookmarks: bookmarks, pageTable: pageTable))
         _handOff = State(initialValue: handOff)
         _cover = State(initialValue: intro)
         _showingCover = State(initialValue: intro != nil && CoverIntro.isEnabled)
@@ -51,7 +60,7 @@ struct ReaderScreen: View {
     private var liveBook: Book { model.books.first { $0.id == state.book.id } ?? state.book }
 
     var body: some View {
-        GeometryReader { _ in
+        GeometryReader { geo in
             ZStack {
                 Color(uiColor: state.background.uiColor ?? .black).ignoresSafeArea()
                 PageViewer(state: state)
@@ -69,9 +78,18 @@ struct ReaderScreen: View {
                     .transition(coverWaits ? .opacity : .opacity.combined(with: .scale(scale: 1.06)))
                     .zIndex(1)
                 }
-                if state.showChrome {
-                    chrome
-                        .transition(.opacity)
+                // The controls only fade (#170): taken away while showing, their glass
+                // dematerialized and the page bar moved as it went. They go once faded out.
+                if chromeMounted {
+                    statusBarScrim
+                        .opacity(chromeVisible ? 1 : 0)
+                        .transition(.identity)
+                        .zIndex(2)
+                    chrome(top: Self.reservedTop(geo.safeAreaInsets.top, landscape: geo.size.width > geo.size.height),
+                           bottom: max(bottomInsetSeen, geo.safeAreaInsets.bottom))
+                        .opacity(chromeVisible ? 1 : 0)
+                        .allowsHitTesting(state.showChrome)
+                        .transition(.identity)
                         .zIndex(2)
                 }
                 if state.selectingText && !isScrubbing {
@@ -103,6 +121,9 @@ struct ReaderScreen: View {
             GeometryReader { geo in
                 Color.clear
                     .onAppear { state.setLandscape(geo.size.width > geo.size.height) }
+                    .onChange(of: geo.safeAreaInsets.bottom) { _, inset in
+                        if inset > bottomInsetSeen { bottomInsetSeen = inset }
+                    }
                     // Only while the app is in front: iOS resizes a backgrounded app to the
                     // other orientation for its App Switcher snapshots, which flipped the layout.
                     .onChange(of: geo.size) { _, size in
@@ -135,6 +156,10 @@ struct ReaderScreen: View {
                 .toggleStyle(MonoToggleStyle())
                 .environment(model)
         }
+        .fullScreenCover(isPresented: $state.pageTableShown) {
+            PageOverview(state: state)
+                .environment(model)
+        }
         .sheet(isPresented: $showCrop) {
             PageCropView(state: state)
                 .environment(model)
@@ -147,7 +172,8 @@ struct ReaderScreen: View {
         .onAppear { state.darkAppearance = colorScheme == .dark }
         .onChange(of: colorScheme) { _, scheme in state.darkAppearance = scheme == .dark }
         .background { keyCommands }
-        .statusBarHidden(true)
+        // The time and battery show with the controls, and go with them (#170).
+        .statusBarHidden(!state.showChrome)
         .persistentSystemOverlays(state.showChrome ? .automatic : .hidden)
         .onAppear {
             let bookId = state.book.id, count = state.pageCount
@@ -191,12 +217,15 @@ struct ReaderScreen: View {
             state.onBookmarksChange = { [weak appModel] pages in
                 appModel?.savePageBookmarks(bookId: bookId, pages: pages)
             }
+            state.onPageTableChange = { [weak appModel] table in
+                appModel?.savePageTable(bookId: bookId, table: table)
+            }
             state.onPageChange = { [weak appModel] page, finished in
                 appModel?.saveProgress(bookId: bookId, page: page, pageCount: count, finished: finished)
                 // Turning the page answers the hand-off question too.
                 if handOffPrompt.wrappedValue != nil { handOffPrompt.wrappedValue = nil }
                 // A Read book, turned to any page but the last: ask whether to read it again.
-                if wasFinished, !restartWasAsked.wrappedValue, !readerState.currentPages.contains(count - 1) {
+                if wasFinished, !restartWasAsked.wrappedValue, !readerState.isOnLastScreen {
                     restartWasAsked.wrappedValue = true
                     restartPrompt.wrappedValue = true
                 }
@@ -213,7 +242,7 @@ struct ReaderScreen: View {
             // the cover shows: opening a book to its cover and closing it doesn't count as
             // reading (see onDisappear).
             if !showingCover {
-                model.saveProgress(bookId: bookId, page: state.currentPage, pageCount: count, finished: state.currentPages.contains(count - 1) && count > 1)
+                model.saveProgress(bookId: bookId, page: state.currentPage, pageCount: count, finished: state.isOnLastScreen && state.spreads.count > 1)
             }
             state.prefetch()
         }
@@ -224,7 +253,7 @@ struct ReaderScreen: View {
             // keeps the page it was left on.
             if !showingCover {
                 model.saveProgress(bookId: state.book.id, page: state.currentPage, pageCount: state.pageCount,
-                                   finished: state.currentPages.contains(state.pageCount - 1) && state.pageCount > 1,
+                                   finished: state.isOnLastScreen && state.spreads.count > 1,
                                    immediately: true)
             }
         }
@@ -234,6 +263,7 @@ struct ReaderScreen: View {
         // A panel goes with the controls, and doesn't come back with them.
         .onChange(of: state.showChrome) { _, shown in
             if !shown { openPanel = nil }
+            fadeChrome(shown)
         }
         .onChange(of: state.closeRequested) { _, requested in
             if requested { closeBySwipe() }
@@ -267,6 +297,26 @@ struct ReaderScreen: View {
         }
     }
 
+    /// Fades the controls in or out where they stand (#170): put in place unseen, then faded
+    /// in; faded out, then taken away without an animation.
+    private func fadeChrome(_ shown: Bool) {
+        if shown {
+            chromeMounted = true
+            DispatchQueue.main.async {
+                withAnimation(.easeInOut(duration: 0.25)) { chromeVisible = true }
+            }
+        } else {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                chromeVisible = false
+            } completion: {
+                guard !state.showChrome else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { chromeMounted = false }
+            }
+        }
+    }
+
     private func endIntro() {
         guard showingCover else { return }
         withAnimation(.easeOut(duration: 0.55)) { showingCover = false }
@@ -288,7 +338,7 @@ struct ReaderScreen: View {
                 .keyboardShortcut(.space, modifiers: .shift)
             // Closes an open panel first; with nothing open, the book.
             Button("Close Book") {
-                if openPanel != nil { openPanel = nil } else if !closing, !showInfo, !showCrop { dismiss() }
+                if openPanel != nil { openPanel = nil } else if !closing, !showInfo, !showCrop, !state.pageTableShown { dismiss() }
             }
             .keyboardShortcut(.escape, modifiers: [])
         }
@@ -301,7 +351,7 @@ struct ReaderScreen: View {
     /// cover, forward opens the book, as a tap does.
     private func keyTurn(left: Bool) {
         // Not behind Book Info or the crop sheet, which keep the keys' responder chain.
-        guard !state.comparing, !closing, !showInfo, !showCrop else { return }
+        guard !state.comparing, !closing, !showInfo, !showCrop, !state.pageTableShown else { return }
         if showingCover {
             if left == state.rightToLeft { endIntro() }
             return
@@ -389,7 +439,38 @@ struct ReaderScreen: View {
         }
     }
 
-    private var chrome: some View {
+    /// A soft band behind the status bar while it shows (#170), so the time and battery read
+    /// over any page: light behind dark text, dark behind light text.
+    private var statusBarScrim: some View {
+        GeometryReader { geo in
+            let band = Color(uiColor: .systemBackground)
+            LinearGradient(colors: [band.opacity(0.75), band.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: geo.safeAreaInsets.top + 14)
+                .offset(y: -geo.safeAreaInsets.top)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// Room above the controls for the status bar, the same whether it shows or not (#170).
+    /// The status bar comes and goes with the controls, and the safe area with it: the
+    /// controls laid out in the safe area jumped down and up as they faded. A notch or
+    /// Dynamic Island keeps its inset either way; elsewhere the status bar's height is kept.
+    static func reservedTop(_ inset: CGFloat, landscape: Bool) -> CGFloat {
+        if DeviceKind.isMac || inset >= 40 { return inset }
+        // An iPhone hides the status bar in landscape anyway.
+        if DeviceKind.isPhone { return landscape ? inset : max(inset, 20) }
+        return max(inset, 24)
+    }
+
+    /// The window's bottom safe area as the reader opens (the library's, with the home
+    /// indicator showing).
+    static func windowBottomInset() -> CGFloat {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        return (windows.first { $0.isKeyWindow } ?? windows.first)?.safeAreaInsets.bottom ?? 0
+    }
+
+    private func chrome(top: CGFloat, bottom: CGFloat) -> some View {
         GlassEffectContainer(spacing: 16) {
             VStack {
                 // Apart enough that the glass of the title and the bar don't run together.
@@ -410,6 +491,11 @@ struct ReaderScreen: View {
             .animation(.easeOut(duration: 0.15), value: isScrubbing)
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
+            .padding(.top, top)
+            .padding(.bottom, bottom)
+            // Laid out from the edges of the screen, so the status bar and the home indicator
+            // coming and going with the controls can't move them.
+            .ignoresSafeArea(.container, edges: [.top, .bottom])
         }
     }
 

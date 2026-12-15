@@ -10,6 +10,11 @@ struct SettingsView: View {
     @AppStorage(CoverIntro.settingKey) private var showCoverIntro = true
     @AppStorage(PageTurnFeedback.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnFeedback.hapticKey) private var pageTurnHaptic = false
+    @AppStorage(PageLoupe.enabledKey) private var magnifier = true
+    @AppStorage(PageLoupe.zoomKey) private var magnifierZoom = 2.5
+
+    @AppStorage(AppModel.nextVolumesKey) private var nextVolumes = 1
+    @AppStorage(AppModel.removeFinishedKey) private var removeFinished = false
 
     var body: some View {
         @Bindable var policy = model.coverPolicy
@@ -72,10 +77,20 @@ struct SettingsView: View {
                     if PageTurnFeedback.supportsHaptics {
                         Toggle("Page Turn Haptics", isOn: $pageTurnHaptic)
                     }
+                    // Touch and hold a page for a loupe (#166).
+                    Toggle("Magnifier", isOn: $magnifier)
+                        .accessibilityIdentifier("settings-magnifier")
+                    if magnifier {
+                        Picker("Magnifier Zoom", selection: $magnifierZoom) {
+                            ForEach(PageLoupe.zoomChoices, id: \.self) { zoom in
+                                Text(zoom.formatted(.number.precision(.fractionLength(0...1))) + "×").tag(zoom)
+                            }
+                        }
+                    }
                 } header: {
                     Text("Reading")
                 } footer: {
-                    Text("Book Defaults are how books open until you change a setting while reading one. Show Cover First shows the cover when a book opens: for a moment if you've read it before, or until you turn to the first page. Page Turn Sound follows the silent switch and volume.")
+                    Text("Book Defaults are how books open until you change a setting while reading one. Show Cover First shows the cover when a book opens: for a moment if you've read it before, or until you turn to the first page. Page Turn Sound follows the silent switch and volume. With Magnifier on, touch and hold a page to see it larger under your finger.")
                 }
 
                 syncSection
@@ -92,6 +107,34 @@ struct SettingsView: View {
                     // How series, numbers and authors are read from file names (#77).
                     NavigationLink("File Names") { FileNamesView() }
                         .accessibilityIdentifier("settings-file-names")
+                }
+
+                // Next volumes (#168).
+                Section {
+                    Picker("Keep Next Volumes Ready", selection: $nextVolumes) {
+                        Text("Off").tag(0)
+                        Text("Next Volume").tag(1)
+                        Text("Next 2 Volumes").tag(2)
+                    }
+                    .accessibilityIdentifier("settings-next-volumes")
+                    Toggle("Remove Finished Volumes", isOn: $removeFinished)
+                        .accessibilityIdentifier("settings-remove-finished")
+                } header: {
+                    Text("Downloads")
+                } footer: {
+                    Text("While you read a book from iCloud Drive or a server, the next volumes of its series download in the background. Remove Finished Volumes takes Read volumes of that series off this \(DeviceKind.name) as soon as you close a finished one or open the next; they stay in iCloud or on the server.")
+                }
+
+                // Backups (#167) and the settings file (#169).
+                Section {
+                    NavigationLink {
+                        BackupView()
+                    } label: {
+                        LabeledContent("Backups", value: model.backups.working ?? "")
+                    }
+                    .accessibilityIdentifier("settings-backups")
+                } footer: {
+                    Text("Back up and restore your tags, marks, book data, lists and settings, and export or import your settings as a file.")
                 }
 
                 DiagnosticsSection()

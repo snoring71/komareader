@@ -206,20 +206,20 @@ struct BookInfoView: View {
                         .textSelection(.enabled)
                 }
                 if model.downloading.contains(book.id) {
-                    LabeledContent("On This iPad") { ProgressView() }
+                    LabeledContent("On This \(DeviceKind.name)") { ProgressView() }
                 } else if book.isDownloaded {
-                    LabeledContent("On This iPad", value: "Yes")
+                    LabeledContent("On This \(DeviceKind.name)", value: "Yes")
                     if model.canRemoveDownload(of: book) {
-                        Button("Remove from iPad", systemImage: "icloud.and.arrow.up") { model.removeDownload(book) }
+                        Button("Remove from \(DeviceKind.name)", systemImage: "icloud.and.arrow.up") { model.removeDownload(book) }
                     }
                 } else {
-                    LabeledContent("On This iPad", value: "No, \(model.elsewhereName(of: book)) only")
+                    LabeledContent("On This \(DeviceKind.name)", value: "No, \(model.elsewhereName(of: book)) only")
                     Button("Download", systemImage: "icloud.and.arrow.down") { Task { await model.download(book) } }
                 }
             } header: {
                 Text("File")
             } footer: {
-                Text("Removing a book from this iPad keeps it in iCloud Drive.")
+                Text("Removing a book from this \(DeviceKind.name) keeps it in iCloud Drive.")
             }
         }
     }

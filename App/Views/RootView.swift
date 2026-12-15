@@ -85,7 +85,7 @@ struct RootView: View {
             set: { if $0 == nil { model.openBook = nil } }
         )) { presented in
             let open = presented.open
-            ReaderScreen(book: open.book, source: open.source, options: open.options, defaults: model.readerDefaults, handOff: open.handOff, intro: open.intro, bookmarks: open.bookmarks)
+            ReaderScreen(book: open.book, source: open.source, options: open.options, defaults: model.readerDefaults, handOff: open.handOff, intro: open.intro, bookmarks: open.bookmarks, pageTable: open.pageTable)
                 .toggleStyle(MonoToggleStyle())
                 // Handed in again: a Mac running the iPad app (#145) presented the reader
                 // without the app's environment and crashed.
@@ -177,7 +177,7 @@ struct WelcomeView: View {
         ContentUnavailableView {
             Label("Choose Your Comics Folder", systemImage: "books.vertical")
         } description: {
-            Text("Pick the folder that holds your comics, such as iCloud Drive › Comics. Books stay where they are; nothing in the folder is changed. No folder yet? Keep books on this \(DeviceKind.isPhone ? "iPhone" : "iPad") and add them from Files.")
+            Text("Pick the folder that holds your comics, such as iCloud Drive › Comics. Books stay where they are; nothing in the folder is changed. No folder yet? Keep books on this \(DeviceKind.name) and add them from Files.")
         } actions: {
             Button { showPicker = true } label: {
                 // Inverse text on the black or white accent glass (#55).
@@ -188,7 +188,7 @@ struct WelcomeView: View {
             Button("Use the Comic Reader Folder") { Task { await model.useAppFolder() } }
                 .buttonStyle(.glass)
             // A library inside the app, for people with no cloud folder (#150).
-            Button("Keep Books on This \(DeviceKind.isPhone ? "iPhone" : "iPad")") { Task { await model.addDeviceLibrary(named: "Comics") } }
+            Button("Keep Books on This \(DeviceKind.name)") { Task { await model.addDeviceLibrary(named: "Comics") } }
                 .buttonStyle(.glass)
                 .accessibilityIdentifier("welcome-device-library")
             // Libraries already added, for when the open one could not be reached (#149).

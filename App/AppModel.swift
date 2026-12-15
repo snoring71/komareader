@@ -315,6 +315,8 @@ final class AppModel {
         var intro: CoverIntro?
         /// Bookmarked pages, from the synced record (newer than the library's copy).
         var bookmarks: [Int]?
+        /// The book's page table (#165).
+        var pageTable: BookRecord.PageTable?
         var id: String { book.id }
     }
 
@@ -408,6 +410,8 @@ final class AppModel {
     let cloudSync = CloudSync()
     /// Shares Book Defaults, file-name rules and appearance between devices (#140).
     @ObservationIgnored let settingsSync = SettingsSync()
+    /// Backups of the app's data (#167).
+    let backups = AppBackup()
     /// Records, covers and lists that arrived from other devices, applied together (#138).
     @ObservationIgnored private var pendingSync = CloudSync.Changes()
     @ObservationIgnored private var pendingSyncTask: Task<Void, Never>?
@@ -895,6 +899,8 @@ final class AppModel {
             } else {
                 cloudSync.start(libraryId: store.info.libraryId, isCloud: isCloud)
                 settingsSync.attach(dataRoot: dataRoot, isCloud: isCloud)
+                let sync = settingsSync
+                backups.backUpIfDue(settings: { try? sync.exportData() }, device: DeviceKind.name)
             }
             await rescan()
         } catch {
@@ -1238,7 +1244,7 @@ final class AppModel {
             }.value
             updateBooks(removed) { $0.isDownloaded = false }
             if removed.count < targets.count {
-                errorMessage = "Some books could not be removed from this iPad."
+                errorMessage = "Some books could not be removed from this \(DeviceKind.name)."
             }
         }
     }
@@ -1249,7 +1255,7 @@ final class AppModel {
             if remoteFor(book.id) != nil { try RemoteMirror.remove(url) } else { try CloudFiles.evict(url) }
             updateBook(book.id) { $0.isDownloaded = false }
         } catch {
-            errorMessage = "Could not remove \(book.title) from this iPad: \(error.localizedDescription)"
+            errorMessage = "Could not remove \(book.title) from this \(DeviceKind.name): \(error.localizedDescription)"
         }
     }
 
@@ -1340,7 +1346,8 @@ final class AppModel {
         // Something else may have opened in the meantime.
         if restoring, openBook != nil { return }
         openBook = OpenBook(book: current, source: source, handOff: handOff, options: options, intro: intro,
-                            bookmarks: record?.pageBookmarks?.pages)
+                            bookmarks: record?.pageBookmarks?.pages, pageTable: record?.pageTable)
+        keepVolumesReady(around: current)
     }
 
     /// Average cover colours, so a book opened again gets its background at once.
@@ -1592,6 +1599,13 @@ final class AppModel {
         guard let book = books.first(where: { $0.id == bookId }) else { return }
         let now = Date()
         updateRecord(book) { record in record.pageBookmarks = .init(pages: pages, updatedAt: now) }
+    }
+
+    /// Saves a book's page table (#165) to its record. Only the reader shows it, so the
+    /// library's rows don't change.
+    func savePageTable(bookId: String, table: BookRecord.PageTable) {
+        guard let book = books.first(where: { $0.id == bookId }) ?? readingBook.flatMap({ $0.id == bookId ? $0 : nil }) else { return }
+        updateRecord(book) { record in record.pageTable = table }
     }
 
     func setFavorite(_ book: Book, _ favorite: Bool) {
@@ -2334,6 +2348,9 @@ final class AppModel {
             $0.finished = reading.finished
             $0.lastReadAt = reading.lastReadAt
         }
+        // Read to the end and closed: finished volumes can go (#168). Not when the next book
+        // is opening in its place (it does this itself), since openBook is set again then.
+        if reading.finished, openBook == nil { readerClosedForVolumes(reading) }
     }
 
     /// Changes several books with one assignment to `books` (each assignment redraws the
@@ -2412,6 +2429,11 @@ extension AppModel {
     /// Signed out of iCloud, or into another account: the data folder moved (to the device, or
     /// to the other account's iCloud), so the library is opened again on the right one.
     private func iCloudAccountChanged() {
+        reopenLibrary()
+    }
+
+    /// Opens the library (or All Libraries) again from its data folder, as after a restore.
+    func reopenLibrary() {
         if phase == .ready, isAllLibraries {
             closeLibrary()
             isScanning = true
@@ -2860,3 +2882,77 @@ extension AppModel {
     }
 }
 
+
+// MARK: - Backups (#167) and next volumes (#168)
+
+extension AppModel {
+    /// Backs up now, from Settings › Backups.
+    func backUpNow() async {
+        await backups.backUp(settings: try? settingsSync.exportData(), device: DeviceKind.name)
+    }
+
+    /// Restores a backup: first a backup of how things are now (so the restore can be undone),
+    /// then the backup's data and settings, then the library opens again to show them.
+    func restoreBackup(from folder: URL) async -> Bool {
+        flushProgress()
+        guard await backups.backUp(settings: try? settingsSync.exportData(), device: DeviceKind.name) else { return false }
+        guard await backups.restoreData(from: folder) != nil else { return false }
+        if let settings = await Task.detached(priority: .userInitiated, operation: { DataBackup.settings(in: folder) }).value {
+            _ = try? settingsSync.importData(settings)
+        }
+        reopenLibrary()
+        return true
+    }
+
+    /// Settings › Downloads: how many of the next volumes to keep downloaded (0 is off).
+    static let nextVolumesKey = "downloads.nextVolumes"
+    /// Settings › Downloads: take finished volumes of the series off the device.
+    static let removeFinishedKey = "downloads.removeFinished"
+
+    /// While a book is read (#168): downloads the next volumes of its series that are only in
+    /// iCloud or on the server, and, if asked, takes finished volumes of the series off the
+    /// device (they stay in iCloud or on the server). Libraries kept on the device have nothing
+    /// to download or remove.
+    func keepVolumesReady(around book: Book) {
+        let defaults = UserDefaults.standard
+        let count = defaults.object(forKey: Self.nextVolumesKey) as? Int ?? 1
+        let removeFinished = defaults.bool(forKey: Self.removeFinishedKey)
+        guard count > 0 || removeFinished, canRemoveDownload(of: book) else { return }
+        guard let series = seriesVolumes(of: book), let at = series.firstIndex(where: { $0.id == book.id }) else { return }
+        if count > 0 {
+            let next = series[(at + 1)...].filter { !$0.isMissing }.prefix(count)
+            let wanted = Set(next.filter { !$0.isDownloaded }.map(\.id))
+            if !wanted.isEmpty { download(wanted) }
+        }
+        if removeFinished { removeFinishedVolumes(in: series, keeping: book.id) }
+    }
+
+    /// The volumes of `book`'s series in order, as they are now. The catalog's series groups
+    /// are only rebuilt when the library's shape changes, so their copies of each book can
+    /// have an old Read mark or download state: each is looked up again.
+    private func seriesVolumes(of book: Book) -> [Book]? {
+        let key = book.series.lowercased()
+        guard !key.isEmpty, let group = catalog.series.first(where: { $0.name.lowercased() == key }) else { return nil }
+        return group.books.map { self.book(id: $0.id) ?? $0 }
+    }
+
+    /// When the reader closes on a Read book (#168): with Remove Finished Volumes on, the
+    /// series' Read volumes come off the device straight away, this one included.
+    func readerClosedForVolumes(_ book: Book) {
+        guard UserDefaults.standard.bool(forKey: Self.removeFinishedKey), canRemoveDownload(of: book),
+              let fresh = self.book(id: book.id), fresh.finished, let series = seriesVolumes(of: fresh) else { return }
+        removeFinishedVolumes(in: series, keeping: nil)
+    }
+
+    /// Takes the Read volumes in `series` off the device, except `keeping` and the open book.
+    private func removeFinishedVolumes(in series: [Book], keeping: String?) {
+        let done = series.filter { other in
+            guard other.id != keeping, other.id != openBook?.id, other.finished, other.isDownloaded, !other.isMissing,
+                  canRemoveDownload(of: other) else { return false }
+            // Only copies that can be fetched again: from iCloud, or from the server.
+            if remoteFor(other.id) != nil { return true }
+            return fileURL(for: other).map(CloudFiles.isInCloud) == true
+        }
+        if !done.isEmpty { removeDownloads(Set(done.map(\.id))) }
+    }
+}
