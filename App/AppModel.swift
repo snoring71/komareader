@@ -2324,6 +2324,9 @@ final class AppModel {
             $0.finished = reading.finished
             $0.lastReadAt = reading.lastReadAt
         }
+        // Read to the end and closed: finished volumes can go (#168). Not when the next book
+        // is opening in its place (it does this itself), since openBook is set again then.
+        if reading.finished, openBook == nil { readerClosedForVolumes(reading) }
     }
 
     /// Changes several books with one assignment to `books` (each assignment redraws the
@@ -2891,22 +2894,41 @@ extension AppModel {
         let count = defaults.object(forKey: Self.nextVolumesKey) as? Int ?? 1
         let removeFinished = defaults.bool(forKey: Self.removeFinishedKey)
         guard count > 0 || removeFinished, canRemoveDownload(of: book) else { return }
-        let key = book.series.lowercased()
-        guard !key.isEmpty, let group = catalog.series.first(where: { $0.name.lowercased() == key }),
-              let at = group.books.firstIndex(where: { $0.id == book.id }) else { return }
+        guard let series = seriesVolumes(of: book), let at = series.firstIndex(where: { $0.id == book.id }) else { return }
         if count > 0 {
-            let next = group.books[(at + 1)...].filter { !$0.isMissing }.prefix(count)
+            let next = series[(at + 1)...].filter { !$0.isMissing }.prefix(count)
             let wanted = Set(next.filter { !$0.isDownloaded }.map(\.id))
             if !wanted.isEmpty { download(wanted) }
         }
-        if removeFinished {
-            let done = group.books.filter { other in
-                guard other.id != book.id, other.finished, other.isDownloaded, !other.isMissing, canRemoveDownload(of: other) else { return false }
-                // Only copies that can be fetched again: from iCloud, or from the server.
-                if remoteFor(other.id) != nil { return true }
-                return fileURL(for: other).map(CloudFiles.isInCloud) == true
-            }
-            if !done.isEmpty { removeDownloads(Set(done.map(\.id))) }
+        if removeFinished { removeFinishedVolumes(in: series, keeping: book.id) }
+    }
+
+    /// The volumes of `book`'s series in order, as they are now. The catalog's series groups
+    /// are only rebuilt when the library's shape changes, so their copies of each book can
+    /// have an old Read mark or download state: each is looked up again.
+    private func seriesVolumes(of book: Book) -> [Book]? {
+        let key = book.series.lowercased()
+        guard !key.isEmpty, let group = catalog.series.first(where: { $0.name.lowercased() == key }) else { return nil }
+        return group.books.map { self.book(id: $0.id) ?? $0 }
+    }
+
+    /// When the reader closes on a Read book (#168): with Remove Finished Volumes on, the
+    /// series' Read volumes come off the device straight away, this one included.
+    func readerClosedForVolumes(_ book: Book) {
+        guard UserDefaults.standard.bool(forKey: Self.removeFinishedKey), canRemoveDownload(of: book),
+              let fresh = self.book(id: book.id), fresh.finished, let series = seriesVolumes(of: fresh) else { return }
+        removeFinishedVolumes(in: series, keeping: nil)
+    }
+
+    /// Takes the Read volumes in `series` off the device, except `keeping` and the open book.
+    private func removeFinishedVolumes(in series: [Book], keeping: String?) {
+        let done = series.filter { other in
+            guard other.id != keeping, other.id != openBook?.id, other.finished, other.isDownloaded, !other.isMissing,
+                  canRemoveDownload(of: other) else { return false }
+            // Only copies that can be fetched again: from iCloud, or from the server.
+            if remoteFor(other.id) != nil { return true }
+            return fileURL(for: other).map(CloudFiles.isInCloud) == true
         }
+        if !done.isEmpty { removeDownloads(Set(done.map(\.id))) }
     }
 }

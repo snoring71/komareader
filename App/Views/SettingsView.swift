@@ -110,7 +110,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Downloads")
                 } footer: {
-                    Text("While you read a book from iCloud Drive or a server, the next volumes of its series download in the background. Remove Finished Volumes takes Read volumes of that series off this \(DeviceKind.name) when you open the next one; they stay in iCloud or on the server.")
+                    Text("While you read a book from iCloud Drive or a server, the next volumes of its series download in the background. Remove Finished Volumes takes Read volumes of that series off this \(DeviceKind.name) as soon as you close a finished one or open the next; they stay in iCloud or on the server.")
                 }
 
                 // Backups (#167) and the settings file (#169).

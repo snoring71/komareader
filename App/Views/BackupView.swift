@@ -36,7 +36,7 @@ struct BackupView: View {
                     Text(error).font(.footnote).foregroundStyle(.orange)
                 }
             } footer: {
-                Text("A backup holds each library's tags, Read and Favorite marks, ratings, book data, edited covers, reader settings, page tables, lists and reading progress, plus your settings. It doesn't hold the comics themselves. Backups are kept in \(folderName). The latest \(AppBackup.keepAutomatic) weekly backups are kept.")
+                Text("A backup holds each library's tags, Read and Favorite marks, ratings, book data, edited covers, reader settings, page tables, lists and reading progress, plus your settings. It doesn't hold the comics themselves, and books you've never opened or changed have no data to save, so the count can be lower than the library's. Backups are kept in \(folderName). The latest \(AppBackup.keepAutomatic) weekly backups are kept.")
             }
 
             Section("Backups") {
@@ -127,7 +127,7 @@ struct BackupView: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text(manifest.createdAt.formatted(date: .abbreviated, time: .shortened))
                 .foregroundStyle(.primary)
-            Text("\(manifest.device) · \(manifest.bookCount) books\(manifest.automatic ? " · Weekly" : "")")
+            Text("\(manifest.device) · \(manifest.bookCount.formatted()) books with saved data\(manifest.automatic ? " · Weekly" : "")")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
