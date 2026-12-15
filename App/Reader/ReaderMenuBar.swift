@@ -43,6 +43,7 @@ extension ReaderBarItem {
             favorite(book, model),
             bookmark(state),
             bookmarks(state),
+            overview(state),
             pageLayout(state),
             fit(state),
             crop(state, onCrop: onCrop),
@@ -91,6 +92,15 @@ extension ReaderBarItem {
                              label: count == 0 ? "Bookmarks, none" : "Bookmarks, \(count)",
                              icon: AnyView(Image(systemName: "list.bullet")),
                              behavior: .panel { close in AnyView(BookmarksPanel(state: state, close: close)) })
+    }
+
+    /// Every page at once, as spreads (#165): go to a page, hide, join or shift pages.
+    @MainActor
+    static func overview(_ state: ReaderState) -> ReaderBarItem {
+        ReaderBarItem(id: "overview", group: .book, label: "Page Overview",
+                      icon: AnyView(Image(systemName: "square.grid.2x2")),
+                      behavior: .action { state.pageTableShown = true },
+                      isOn: !state.pageTable.isEmpty)
     }
 
     @MainActor

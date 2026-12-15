@@ -39,8 +39,10 @@ struct ReaderScreen: View {
     @State private var openPanel: String?
 
     init(book: Book, source: BookSource, options: ReaderOptions, defaults: ReaderDefaults,
-         handOff: AppModel.HandOff? = nil, intro: CoverIntro? = nil, bookmarks: [Int]? = nil) {
-        _state = State(initialValue: ReaderState(book: book, source: source, options: options, defaults: defaults, bookmarks: bookmarks))
+         handOff: AppModel.HandOff? = nil, intro: CoverIntro? = nil, bookmarks: [Int]? = nil,
+         pageTable: BookRecord.PageTable? = nil) {
+        _state = State(initialValue: ReaderState(book: book, source: source, options: options, defaults: defaults,
+                                                 bookmarks: bookmarks, pageTable: pageTable))
         _handOff = State(initialValue: handOff)
         _cover = State(initialValue: intro)
         _showingCover = State(initialValue: intro != nil && CoverIntro.isEnabled)
@@ -135,6 +137,10 @@ struct ReaderScreen: View {
                 .toggleStyle(MonoToggleStyle())
                 .environment(model)
         }
+        .fullScreenCover(isPresented: $state.pageTableShown) {
+            PageOverview(state: state)
+                .environment(model)
+        }
         .sheet(isPresented: $showCrop) {
             PageCropView(state: state)
                 .environment(model)
@@ -191,12 +197,15 @@ struct ReaderScreen: View {
             state.onBookmarksChange = { [weak appModel] pages in
                 appModel?.savePageBookmarks(bookId: bookId, pages: pages)
             }
+            state.onPageTableChange = { [weak appModel] table in
+                appModel?.savePageTable(bookId: bookId, table: table)
+            }
             state.onPageChange = { [weak appModel] page, finished in
                 appModel?.saveProgress(bookId: bookId, page: page, pageCount: count, finished: finished)
                 // Turning the page answers the hand-off question too.
                 if handOffPrompt.wrappedValue != nil { handOffPrompt.wrappedValue = nil }
                 // A Read book, turned to any page but the last: ask whether to read it again.
-                if wasFinished, !restartWasAsked.wrappedValue, !readerState.currentPages.contains(count - 1) {
+                if wasFinished, !restartWasAsked.wrappedValue, !readerState.isOnLastScreen {
                     restartWasAsked.wrappedValue = true
                     restartPrompt.wrappedValue = true
                 }
@@ -213,7 +222,7 @@ struct ReaderScreen: View {
             // the cover shows: opening a book to its cover and closing it doesn't count as
             // reading (see onDisappear).
             if !showingCover {
-                model.saveProgress(bookId: bookId, page: state.currentPage, pageCount: count, finished: state.currentPages.contains(count - 1) && count > 1)
+                model.saveProgress(bookId: bookId, page: state.currentPage, pageCount: count, finished: state.isOnLastScreen && state.spreads.count > 1)
             }
             state.prefetch()
         }
@@ -224,7 +233,7 @@ struct ReaderScreen: View {
             // keeps the page it was left on.
             if !showingCover {
                 model.saveProgress(bookId: state.book.id, page: state.currentPage, pageCount: state.pageCount,
-                                   finished: state.currentPages.contains(state.pageCount - 1) && state.pageCount > 1,
+                                   finished: state.isOnLastScreen && state.spreads.count > 1,
                                    immediately: true)
             }
         }
@@ -288,7 +297,7 @@ struct ReaderScreen: View {
                 .keyboardShortcut(.space, modifiers: .shift)
             // Closes an open panel first; with nothing open, the book.
             Button("Close Book") {
-                if openPanel != nil { openPanel = nil } else if !closing, !showInfo, !showCrop { dismiss() }
+                if openPanel != nil { openPanel = nil } else if !closing, !showInfo, !showCrop, !state.pageTableShown { dismiss() }
             }
             .keyboardShortcut(.escape, modifiers: [])
         }
@@ -301,7 +310,7 @@ struct ReaderScreen: View {
     /// cover, forward opens the book, as a tap does.
     private func keyTurn(left: Bool) {
         // Not behind Book Info or the crop sheet, which keep the keys' responder chain.
-        guard !state.comparing, !closing, !showInfo, !showCrop else { return }
+        guard !state.comparing, !closing, !showInfo, !showCrop, !state.pageTableShown else { return }
         if showingCover {
             if left == state.rightToLeft { endIntro() }
             return

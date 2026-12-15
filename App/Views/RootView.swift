@@ -85,7 +85,7 @@ struct RootView: View {
             set: { if $0 == nil { model.openBook = nil } }
         )) { presented in
             let open = presented.open
-            ReaderScreen(book: open.book, source: open.source, options: open.options, defaults: model.readerDefaults, handOff: open.handOff, intro: open.intro, bookmarks: open.bookmarks)
+            ReaderScreen(book: open.book, source: open.source, options: open.options, defaults: model.readerDefaults, handOff: open.handOff, intro: open.intro, bookmarks: open.bookmarks, pageTable: open.pageTable)
                 .toggleStyle(MonoToggleStyle())
                 // Handed in again: a Mac running the iPad app (#145) presented the reader
                 // without the app's environment and crashed.
