@@ -120,6 +120,11 @@ final class ReaderState {
         }
     }
 
+    /// Bookmarks `page`, or removes its bookmark (the page overview).
+    func toggleBookmark(page: Int) {
+        setBookmarks(bookmarks.contains(page) ? bookmarks.filter { $0 != page } : bookmarks + [page])
+    }
+
     func removeBookmark(_ page: Int) {
         setBookmarks(bookmarks.filter { $0 != page })
     }
@@ -542,6 +547,35 @@ final class ReaderState {
         let thumb = UIImage(cgImage: image)
         thumbnails.setObject(thumb, forKey: NSNumber(value: page))
         return thumb
+    }
+
+    /// The page's file name in the book (an archive entry or a file in a folder), if it has one.
+    func pageName(_ page: Int) -> String? {
+        if let archive = source as? ArchiveBookSource, archive.pagePaths.indices.contains(page) {
+            return (archive.pagePaths[page] as NSString).lastPathComponent
+        }
+        if let folder = source as? FolderBookSource, folder.pageURLs.indices.contains(page) {
+            return folder.pageURLs[page].lastPathComponent
+        }
+        return nil
+    }
+
+    @ObservationIgnored private let overviewImages: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 150 * 1024 * 1024
+        return cache
+    }()
+
+    /// A page for the page overview at about `pixels` on its longest side, kept for a while.
+    func overviewImage(for page: Int, pixels: CGFloat) async -> UIImage? {
+        let size = (pixels / 120).rounded(.up) * 120
+        let key = "\(page)|\(Int(size))" as NSString
+        if let cached = overviewImages.object(forKey: key) { return cached }
+        if let full = cache.image(for: page, minSize: size) { return full }
+        guard let image = try? await source.image(at: page, maxPixelSize: size) else { return nil }
+        let picture = UIImage(cgImage: image).preparingForDisplay() ?? UIImage(cgImage: image)
+        overviewImages.setObject(picture, forKey: key, cost: Int(size * size * 3))
+        return picture
     }
 
     /// Decodes two screens ahead and one behind at screen size.

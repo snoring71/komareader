@@ -137,8 +137,9 @@ struct ReaderScreen: View {
                 .toggleStyle(MonoToggleStyle())
                 .environment(model)
         }
-        .sheet(isPresented: $state.pageTableShown) {
-            PageTableView(state: state)
+        .fullScreenCover(isPresented: $state.pageTableShown) {
+            PageOverview(state: state)
+                .environment(model)
         }
         .sheet(isPresented: $showCrop) {
             PageCropView(state: state)

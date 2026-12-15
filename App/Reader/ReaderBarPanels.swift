@@ -88,14 +88,6 @@ struct PageLayoutPanel: View {
             ))
             .font(.subheadline.weight(.medium))
             .accessibilityIdentifier("settings-shift-pairs")
-            Button {
-                state.pageTableShown = true
-            } label: {
-                Label("Page Table…", systemImage: "list.number")
-                    .font(.subheadline.weight(.medium))
-            }
-            .buttonStyle(.glass)
-            .accessibilityIdentifier("reader-page-table")
             Toggle("Page Edges", isOn: setting(state, \.pageEdges) { $0.pageEdges = $1 })
                 .font(.subheadline.weight(.medium))
                 .accessibilityIdentifier("settings-page-edges")
