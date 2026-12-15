@@ -11,6 +11,9 @@ struct SettingsView: View {
     @AppStorage(PageTurnFeedback.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnFeedback.hapticKey) private var pageTurnHaptic = false
 
+    @AppStorage(AppModel.nextVolumesKey) private var nextVolumes = 1
+    @AppStorage(AppModel.removeFinishedKey) private var removeFinished = false
+
     var body: some View {
         @Bindable var policy = model.coverPolicy
         NavigationStack {
@@ -92,6 +95,34 @@ struct SettingsView: View {
                     // How series, numbers and authors are read from file names (#77).
                     NavigationLink("File Names") { FileNamesView() }
                         .accessibilityIdentifier("settings-file-names")
+                }
+
+                // Next volumes (#168).
+                Section {
+                    Picker("Keep Next Volumes Ready", selection: $nextVolumes) {
+                        Text("Off").tag(0)
+                        Text("Next Volume").tag(1)
+                        Text("Next 2 Volumes").tag(2)
+                    }
+                    .accessibilityIdentifier("settings-next-volumes")
+                    Toggle("Remove Finished Volumes", isOn: $removeFinished)
+                        .accessibilityIdentifier("settings-remove-finished")
+                } header: {
+                    Text("Downloads")
+                } footer: {
+                    Text("While you read a book from iCloud Drive or a server, the next volumes of its series download in the background. Remove Finished Volumes takes Read volumes of that series off this \(DeviceKind.name) as soon as you close a finished one or open the next; they stay in iCloud or on the server.")
+                }
+
+                // Backups (#167) and the settings file (#169).
+                Section {
+                    NavigationLink {
+                        BackupView()
+                    } label: {
+                        LabeledContent("Backups", value: model.backups.working ?? "")
+                    }
+                    .accessibilityIdentifier("settings-backups")
+                } footer: {
+                    Text("Back up and restore your tags, marks, book data, lists and settings, and export or import your settings as a file.")
                 }
 
                 Section("About") {

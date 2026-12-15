@@ -394,3 +394,49 @@ public enum RecordCoding {
         return f
     }()
 }
+
+// MARK: - Restore (#167)
+
+public extension BookRecord {
+    /// This record with `backup`'s data put back: each group that differs from the backup takes
+    /// the backup's value (or none, where the backup had none) dated `date`, so the restore wins
+    /// the merge on every device. Reading progress is merged rather than rolled back: a
+    /// position reached after the backup is kept. `file` stays as it is now.
+    func restoring(_ backup: BookRecord, at date: Date = Date()) -> BookRecord {
+        var result = self
+        func restore<T: Equatable>(_ path: WritableKeyPath<BookRecord, T?>, _ updatedAt: WritableKeyPath<T, Date>, empty: T?) {
+            func undated(_ value: T?) -> T? {
+                guard var value else { return nil }
+                value[keyPath: updatedAt] = .distantPast
+                return value
+            }
+            let wanted = backup[keyPath: path]
+            guard undated(wanted) != undated(result[keyPath: path]) else { return }
+            // Nothing in the backup and nothing to undo now: leave the group out.
+            guard var value = wanted ?? (result[keyPath: path] == nil ? nil : empty) else { return }
+            value[keyPath: updatedAt] = date
+            result[keyPath: path] = value
+        }
+        restore(\.metadata, \.updatedAt, empty: Metadata(updatedAt: date))
+        restore(\.tags, \.updatedAt, empty: Tags(value: [], updatedAt: date))
+        restore(\.cover, \.updatedAt, empty: CoverEdit(page: 0, updatedAt: date))
+        restore(\.flags, \.updatedAt, empty: Flags(updatedAt: date))
+        restore(\.readerOptions, \.updatedAt, empty: ReaderOptions(updatedAt: date))
+        restore(\.readerSettings, \.updatedAt, empty: nil)
+        restore(\.pageBookmarks, \.updatedAt, empty: PageBookmarks(pages: [], updatedAt: date))
+        restore(\.rating, \.updatedAt, empty: Rating(value: nil, updatedAt: date))
+        // Progress: every device's newest position, from either copy.
+        for (device, theirs) in backup.progress {
+            if let mine = result.progress[device], mine.updatedAt >= theirs.updatedAt { continue }
+            result.progress[device] = theirs
+        }
+        // Deleted since the backup: the restore brings the book back.
+        if result.removed != nil, backup.removed == nil {
+            var flags = result.flags ?? Flags()
+            flags.updatedAt = date
+            result.flags = flags
+        }
+        result.schema = max(schema, backup.schema)
+        return result
+    }
+}
