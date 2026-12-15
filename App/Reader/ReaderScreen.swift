@@ -51,7 +51,7 @@ struct ReaderScreen: View {
     private var liveBook: Book { model.books.first { $0.id == state.book.id } ?? state.book }
 
     var body: some View {
-        GeometryReader { _ in
+        GeometryReader { geo in
             ZStack {
                 Color(uiColor: state.background.uiColor ?? .black).ignoresSafeArea()
                 PageViewer(state: state)
@@ -73,7 +73,7 @@ struct ReaderScreen: View {
                     statusBarScrim
                         .transition(.opacity)
                         .zIndex(2)
-                    chrome
+                    chrome(top: Self.reservedTop(geo.safeAreaInsets.top, landscape: geo.size.width > geo.size.height))
                         .transition(.opacity)
                         .zIndex(2)
                 }
@@ -406,7 +406,18 @@ struct ReaderScreen: View {
         .accessibilityHidden(true)
     }
 
-    private var chrome: some View {
+    /// Room above the controls for the status bar, the same whether it shows or not (#170).
+    /// The status bar comes and goes with the controls, and the safe area with it: the
+    /// controls laid out in the safe area jumped down and up as they faded. A notch or
+    /// Dynamic Island keeps its inset either way; elsewhere the status bar's height is kept.
+    static func reservedTop(_ inset: CGFloat, landscape: Bool) -> CGFloat {
+        if DeviceKind.isMac || inset >= 40 { return inset }
+        // An iPhone hides the status bar in landscape anyway.
+        if DeviceKind.isPhone { return landscape ? inset : max(inset, 20) }
+        return max(inset, 24)
+    }
+
+    private func chrome(top: CGFloat) -> some View {
         GlassEffectContainer(spacing: 16) {
             VStack {
                 // Apart enough that the glass of the title and the bar don't run together.
@@ -427,6 +438,9 @@ struct ReaderScreen: View {
             .animation(.easeOut(duration: 0.15), value: isScrubbing)
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
+            .padding(.top, top)
+            // Laid out from the top of the screen, so the status bar coming and going can't move it.
+            .ignoresSafeArea(.container, edges: .top)
         }
     }
 
