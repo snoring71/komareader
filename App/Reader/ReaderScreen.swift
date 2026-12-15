@@ -35,6 +35,9 @@ struct ReaderScreen: View {
     @State private var copiedText = false
     /// The title and menu bar's height (one row of buttons or two), for the prompts below them.
     @State private var chromeTopHeight: CGFloat = 114
+    /// The largest bottom safe area seen (the home indicator's room), kept so the page bar
+    /// stays put when the indicator hides and shows with the controls (#170).
+    @State private var bottomInsetSeen: CGFloat = ReaderScreen.windowBottomInset()
     /// The menu bar item whose panel is open, if any.
     @State private var openPanel: String?
 
@@ -73,7 +76,8 @@ struct ReaderScreen: View {
                     statusBarScrim
                         .transition(.opacity)
                         .zIndex(2)
-                    chrome(top: Self.reservedTop(geo.safeAreaInsets.top, landscape: geo.size.width > geo.size.height))
+                    chrome(top: Self.reservedTop(geo.safeAreaInsets.top, landscape: geo.size.width > geo.size.height),
+                           bottom: max(bottomInsetSeen, geo.safeAreaInsets.bottom))
                         .transition(.opacity)
                         .zIndex(2)
                 }
@@ -106,6 +110,9 @@ struct ReaderScreen: View {
             GeometryReader { geo in
                 Color.clear
                     .onAppear { state.setLandscape(geo.size.width > geo.size.height) }
+                    .onChange(of: geo.safeAreaInsets.bottom) { _, inset in
+                        if inset > bottomInsetSeen { bottomInsetSeen = inset }
+                    }
                     // Only while the app is in front: iOS resizes a backgrounded app to the
                     // other orientation for its App Switcher snapshots, which flipped the layout.
                     .onChange(of: geo.size) { _, size in
@@ -417,7 +424,14 @@ struct ReaderScreen: View {
         return max(inset, 24)
     }
 
-    private func chrome(top: CGFloat) -> some View {
+    /// The window's bottom safe area as the reader opens (the library's, with the home
+    /// indicator showing).
+    static func windowBottomInset() -> CGFloat {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        return (windows.first { $0.isKeyWindow } ?? windows.first)?.safeAreaInsets.bottom ?? 0
+    }
+
+    private func chrome(top: CGFloat, bottom: CGFloat) -> some View {
         GlassEffectContainer(spacing: 16) {
             VStack {
                 // Apart enough that the glass of the title and the bar don't run together.
@@ -439,8 +453,10 @@ struct ReaderScreen: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             .padding(.top, top)
-            // Laid out from the top of the screen, so the status bar coming and going can't move it.
-            .ignoresSafeArea(.container, edges: .top)
+            .padding(.bottom, bottom)
+            // Laid out from the edges of the screen, so the status bar and the home indicator
+            // coming and going with the controls can't move them.
+            .ignoresSafeArea(.container, edges: [.top, .bottom])
         }
     }
 
