@@ -94,8 +94,11 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-file-names")
                 }
 
+                DiagnosticsSection()
+
                 Section("About") {
-                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
+                    // With the build number, which crash reports name (Settings › Diagnostics).
+                    LabeledContent("Version", value: CrashReports.buildDescription)
                 }
             }
             .navigationTitle("Settings")
