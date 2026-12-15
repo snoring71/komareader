@@ -17,7 +17,7 @@ public enum BookSourceFactory {
     /// - Parameter cacheDirectory: where archive pages are unpacked (one folder per book).
     public static func open(url: URL, format: BookFormat, cacheDirectory: URL) async throws -> BookSource {
         ActivityLog.note("open file \(url.lastPathComponent) as \(format)")
-        try await Task.detached(priority: .userInitiated) { () throws -> BookSource in
+        return try await Task.detached(priority: .userInitiated) { () throws -> BookSource in
             switch format {
             case .pdf:
                 return try PDFBookSource(url: url)
