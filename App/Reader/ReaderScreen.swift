@@ -38,6 +38,10 @@ struct ReaderScreen: View {
     /// The largest bottom safe area seen (the home indicator's room), kept so the page bar
     /// stays put when the indicator hides and shows with the controls (#170).
     @State private var bottomInsetSeen: CGFloat = ReaderScreen.windowBottomInset()
+    /// The controls are in the view (from just before they fade in until they have faded out).
+    @State private var chromeMounted = false
+    /// The controls are faded in.
+    @State private var chromeVisible = false
     /// The menu bar item whose panel is open, if any.
     @State private var openPanel: String?
 
@@ -72,18 +76,20 @@ struct ReaderScreen: View {
                     .transition(coverWaits ? .opacity : .opacity.combined(with: .scale(scale: 1.06)))
                     .zIndex(1)
                 }
-                // The controls stay in place and only fade (#170): added and removed, their glass
-                // dematerialized and the page bar moved as it went. Hidden, they take no touches
-                // and VoiceOver skips them.
-                statusBarScrim
-                    .opacity(state.showChrome ? 1 : 0)
-                    .zIndex(2)
-                chrome(top: Self.reservedTop(geo.safeAreaInsets.top, landscape: geo.size.width > geo.size.height),
-                       bottom: max(bottomInsetSeen, geo.safeAreaInsets.bottom))
-                    .opacity(state.showChrome ? 1 : 0)
-                    .allowsHitTesting(state.showChrome)
-                    .accessibilityHidden(!state.showChrome)
-                    .zIndex(2)
+                // The controls only fade (#170): taken away while showing, their glass
+                // dematerialized and the page bar moved as it went. They go once faded out.
+                if chromeMounted {
+                    statusBarScrim
+                        .opacity(chromeVisible ? 1 : 0)
+                        .transition(.identity)
+                        .zIndex(2)
+                    chrome(top: Self.reservedTop(geo.safeAreaInsets.top, landscape: geo.size.width > geo.size.height),
+                           bottom: max(bottomInsetSeen, geo.safeAreaInsets.bottom))
+                        .opacity(chromeVisible ? 1 : 0)
+                        .allowsHitTesting(state.showChrome)
+                        .transition(.identity)
+                        .zIndex(2)
+                }
                 if state.selectingText && !isScrubbing {
                     textBar
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -248,6 +254,7 @@ struct ReaderScreen: View {
         // A panel goes with the controls, and doesn't come back with them.
         .onChange(of: state.showChrome) { _, shown in
             if !shown { openPanel = nil }
+            fadeChrome(shown)
         }
         .onChange(of: state.closeRequested) { _, requested in
             if requested { closeBySwipe() }
@@ -278,6 +285,26 @@ struct ReaderScreen: View {
             try? await Task.sleep(for: .milliseconds(40))
             if Task.isCancelled { return }
             if let image = await state.thumbnail(for: page), !Task.isCancelled { scrubThumbnail = image }
+        }
+    }
+
+    /// Fades the controls in or out where they stand (#170): put in place unseen, then faded
+    /// in; faded out, then taken away without an animation.
+    private func fadeChrome(_ shown: Bool) {
+        if shown {
+            chromeMounted = true
+            DispatchQueue.main.async {
+                withAnimation(.easeInOut(duration: 0.25)) { chromeVisible = true }
+            }
+        } else {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                chromeVisible = false
+            } completion: {
+                guard !state.showChrome else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { chromeMounted = false }
+            }
         }
     }
 
