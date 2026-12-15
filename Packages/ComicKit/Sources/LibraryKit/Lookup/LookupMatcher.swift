@@ -110,6 +110,35 @@ public enum LookupMatcher {
         return result
     }
 
+    /// New volumes of series that are already matched (#174): a book that was never matched
+    /// gets the series' match when the other books of its series (as its file and file name
+    /// name it) all share one match. Only what a whole series shares is copied. A book whose
+    /// match was removed is left alone.
+    public static func inheritedMatches(_ books: [Book], rules: FileNameRules, at date: Date = Date()) -> [String: BookRecord.Online] {
+        var groups: [String: [Book]] = [:]
+        for book in books where !book.isMissing {
+            let key = LookupText.key(book.fileInfo(rules: rules).series ?? book.title)
+            guard !key.isEmpty else { continue }
+            groups[key, default: []].append(book)
+        }
+        var result: [String: BookRecord.Online] = [:]
+        for group in groups.values {
+            let new = group.filter { $0.online == nil }
+            let matched = group.compactMap { book in book.online.flatMap { $0.isMatched ? $0 : nil } }
+            guard !new.isEmpty, !matched.isEmpty else { continue }
+            // Books matched to different series, or a series with removed matches: leave it.
+            guard Set(matched.map { "\($0.source ?? "")|\($0.id ?? "")" }).count == 1,
+                  matched.count == group.count - new.count,
+                  let latest = matched.max(by: { $0.updatedAt < $1.updatedAt }) else { continue }
+            let shared = seriesValues(latest.values ?? BookData())
+            guard !shared.isEmpty else { continue }
+            for book in new {
+                result[book.id] = BookRecord.Online(source: latest.source, id: latest.id, url: latest.url, values: shared, updatedAt: date)
+            }
+        }
+        return result
+    }
+
     /// AniList's genres for a match that has none.
     public static func withGenres(from aniList: LookupResult, on values: BookData) -> BookData {
         var result = values

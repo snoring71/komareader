@@ -50,6 +50,13 @@ struct LookupSettingsView: View {
             }
 
             Section {
+                Toggle("Match New Volumes", isOn: $model.lookupSettings.matchNewVolumes)
+                    .accessibilityIdentifier("lookup-match-new-volumes")
+            } footer: {
+                Text("When you add a book to a series whose books are all matched to one series online, it gets the same series data. Its own title, date and ISBN are left for you to look up.")
+            }
+
+            Section {
                 Toggle("Save Data into Comic Files", isOn: $model.lookupSettings.writeComicInfo)
                     .accessibilityIdentifier("lookup-write-comicinfo")
             } footer: {

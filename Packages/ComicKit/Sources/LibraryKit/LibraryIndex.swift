@@ -79,6 +79,11 @@ public struct Book: Codable, FetchableRecord, PersistableRecord, Identifiable, H
         (online?.values ?? BookData()).overlaid(on: (fileData ?? BookData()).overlaid(on: FileNameReader.read(title, folder: folder, rules: rules)))
     }
 
+    /// What the file and its name say, without the online match or the user's edits.
+    public func fileInfo(rules: FileNameRules) -> BookData {
+        (fileData ?? BookData()).overlaid(on: FileNameReader.read(title, folder: folder, rules: rules))
+    }
+
     /// Takes the values `refreshInfo` works out from another copy of the same book.
     public mutating func copyInfo(from other: Book) {
         info = other.info

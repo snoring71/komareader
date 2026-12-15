@@ -198,4 +198,39 @@ import Testing
         book.refreshInfo(rules: .standard)
         #expect(book.info.publisher == "File Publisher")
     }
+
+    @Test func newVolumesInheritTheSeriesMatch() {
+        func book(_ id: String, _ title: String, online: BookRecord.Online? = nil) -> Book {
+            var book = Book(id: id, relativePath: title + ".cbz", title: title, folder: "", format: .zip,
+                            size: nil, modified: nil, isDownloaded: true, isMissing: false, addedAt: Date(),
+                            pageCount: nil, currentPage: nil, finished: false, lastReadAt: nil, direction: nil,
+                            favorite: false, bookmarked: false, series: "", number: nil)
+            book.online = online
+            book.refreshInfo(rules: .standard)
+            return book
+        }
+        var values = BookData()
+        values.series = "アリア"
+        values.writers = ["天野こずえ"]
+        values.isbn = "123"
+        values.year = 2002
+        let match = BookRecord.Online(source: "mangabaka", id: "42", url: "https://mangabaka.org/42", values: values)
+        let books = [
+            book("1", "ARIA 第01巻", online: match),
+            book("2", "ARIA 第02巻", online: match),
+            book("3", "ARIA 第03巻"),
+            book("4", "Saga 001"),
+            book("5", "Yotsuba 01", online: match),
+            book("6", "Yotsuba 02", online: .removed()),
+            book("7", "Yotsuba 03"),
+        ]
+        let found = LookupMatcher.inheritedMatches(books, rules: .standard)
+        #expect(Set(found.keys) == ["3"])
+        #expect(found["3"]?.id == "42")
+        #expect(found["3"]?.values?.series == "アリア")
+        #expect(found["3"]?.values?.writers == ["天野こずえ"])
+        // The volume's own data is not copied.
+        #expect(found["3"]?.values?.isbn == nil)
+        #expect(found["3"]?.values?.year == nil)
+    }
 }

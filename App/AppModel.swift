@@ -1105,6 +1105,7 @@ final class AppModel {
                 updateSummary()
             }
             if updated != books { books = updated }
+            matchNewVolumes()
             for id in staleCovers { await covers?.invalidate(bookId: id) }
             if !found.isEmpty || !staleCovers.isEmpty {
                 // One assignment, made after the awaits above so covers finished meanwhile are kept.
@@ -2228,6 +2229,8 @@ final class AppModel {
             book.metadataRead = true
             book.refreshInfo(rules: rules)
         }
+        // A file's own data can put a book in a matched series.
+        matchNewVolumes()
     }
 
     // MARK: Book data
@@ -2265,6 +2268,24 @@ final class AppModel {
             record.online = book.online
         }
         if lookupSettings.writeComicInfo { writeComicInfo(changed) }
+    }
+
+    /// Gives books new to a matched series the series' match (Settings › Online Lookup ›
+    /// Match New Volumes, #174), worked out off the main thread.
+    func matchNewVolumes() {
+        guard lookupSettings.matchNewVolumes,
+              books.contains(where: { $0.online?.isMatched == true }),
+              books.contains(where: { $0.online == nil && !$0.isMissing }) else { return }
+        let current = books, rules = fileNameRules, generation = libraryGeneration
+        Task { [weak self] in
+            let found = await Task.detached(priority: .utility) {
+                LookupMatcher.inheritedMatches(current, rules: rules)
+            }.value
+            guard let self, !found.isEmpty, generation == self.libraryGeneration else { return }
+            // Only books still unmatched: one may have been matched meanwhile.
+            let still = found.filter { id, _ in self.book(id: id).map { $0.online == nil } ?? false }
+            if !still.isEmpty { self.applyOnlineMatches(still) }
+        }
     }
 
     /// Takes the online match off books; they show the file's data again.

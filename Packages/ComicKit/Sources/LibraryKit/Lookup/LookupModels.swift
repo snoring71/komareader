@@ -94,6 +94,8 @@ public struct LookupSettings: Codable, Equatable, Sendable {
     /// Write the book's data as ComicInfo.xml inside CBZ files after a lookup (#175). Off by
     /// default, because the app otherwise never changes comic files.
     public var writeComicInfo: Bool
+    /// A new book in a series that is already matched gets the series' match (#174).
+    public var matchNewVolumes: Bool
 
     public struct Entry: Codable, Equatable, Hashable, Sendable, Identifiable {
         public var source: LookupSource
@@ -105,7 +107,7 @@ public struct LookupSettings: Codable, Equatable, Sendable {
         }
     }
 
-    public init(sources: [Entry], nameStyle: NameStyle, writeComicInfo: Bool) {
+    public init(sources: [Entry], nameStyle: NameStyle, writeComicInfo: Bool, matchNewVolumes: Bool = true) {
         // Every source exactly once, so sources added later show up (switched off).
         var seen: Set<LookupSource> = []
         var list = sources.filter { seen.insert($0.source).inserted }
@@ -113,6 +115,7 @@ public struct LookupSettings: Codable, Equatable, Sendable {
         self.sources = list
         self.nameStyle = nameStyle
         self.writeComicInfo = writeComicInfo
+        self.matchNewVolumes = matchNewVolumes
     }
 
     public init(from decoder: Decoder) throws {
@@ -121,7 +124,8 @@ public struct LookupSettings: Codable, Equatable, Sendable {
         self.init(
             sources: entries,
             nameStyle: (try? c.decode(NameStyle.self, forKey: .nameStyle)) ?? .japanese,
-            writeComicInfo: (try? c.decode(Bool.self, forKey: .writeComicInfo)) ?? false
+            writeComicInfo: (try? c.decode(Bool.self, forKey: .writeComicInfo)) ?? false,
+            matchNewVolumes: (try? c.decode(Bool.self, forKey: .matchNewVolumes)) ?? true
         )
     }
 
