@@ -30,7 +30,8 @@ final class SettingsSync {
                           Key(name: SettingsKeys.coverInfoFormat), Key(name: SettingsKeys.coverInfoLocation),
                           Key(name: SettingsKeys.coverInfoRating), Key(name: TitleGrid.books.key),
                           Key(name: TitleGrid.series.key), Key(name: TitleGrid.folders.key)],
-        "reading": [Key(name: CoverIntro.settingKey), Key(name: PageTurnFeedback.soundKey), Key(name: PageTurnFeedback.hapticKey)],
+        "reading": [Key(name: CoverIntro.settingKey), Key(name: PageTurnFeedback.soundKey), Key(name: PageTurnFeedback.hapticKey),
+                    Key(name: PageLoupe.enabledKey), Key(name: PageLoupe.zoomKey)],
     ]
 
     /// Told which groups came in from another device, after they were put into UserDefaults.

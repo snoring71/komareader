@@ -1230,7 +1230,7 @@ final class AppModel {
             }.value
             updateBooks(removed) { $0.isDownloaded = false }
             if removed.count < targets.count {
-                errorMessage = "Some books could not be removed from this iPad."
+                errorMessage = "Some books could not be removed from this \(DeviceKind.name)."
             }
         }
     }
@@ -1241,7 +1241,7 @@ final class AppModel {
             if remoteFor(book.id) != nil { try RemoteMirror.remove(url) } else { try CloudFiles.evict(url) }
             updateBook(book.id) { $0.isDownloaded = false }
         } catch {
-            errorMessage = "Could not remove \(book.title) from this iPad: \(error.localizedDescription)"
+            errorMessage = "Could not remove \(book.title) from this \(DeviceKind.name): \(error.localizedDescription)"
         }
     }
 

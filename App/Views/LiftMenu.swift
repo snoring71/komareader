@@ -435,7 +435,7 @@ enum LiftMenuItems {
             file.append(action("Download All", "icloud.and.arrow.down", identifier: "group-download") { model.download(ids) })
         }
         if books.contains(where: \.isDownloaded) {
-            file.append(action("Remove All from iPad", "icloud.and.arrow.up") { model.removeDownloads(ids) })
+            file.append(action("Remove All from \(DeviceKind.name)", "icloud.and.arrow.up") { model.removeDownloads(ids) })
         }
         var top: [UIMenuElement] = [pin]
         if case .seriesNamed(let name) = item {

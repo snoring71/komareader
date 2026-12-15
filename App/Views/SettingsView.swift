@@ -10,6 +10,8 @@ struct SettingsView: View {
     @AppStorage(CoverIntro.settingKey) private var showCoverIntro = true
     @AppStorage(PageTurnFeedback.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnFeedback.hapticKey) private var pageTurnHaptic = false
+    @AppStorage(PageLoupe.enabledKey) private var magnifier = true
+    @AppStorage(PageLoupe.zoomKey) private var magnifierZoom = 2.5
 
     @AppStorage(AppModel.nextVolumesKey) private var nextVolumes = 1
     @AppStorage(AppModel.removeFinishedKey) private var removeFinished = false
@@ -75,10 +77,20 @@ struct SettingsView: View {
                     if PageTurnFeedback.supportsHaptics {
                         Toggle("Page Turn Haptics", isOn: $pageTurnHaptic)
                     }
+                    // Touch and hold a page for a loupe (#166).
+                    Toggle("Magnifier", isOn: $magnifier)
+                        .accessibilityIdentifier("settings-magnifier")
+                    if magnifier {
+                        Picker("Magnifier Zoom", selection: $magnifierZoom) {
+                            ForEach(PageLoupe.zoomChoices, id: \.self) { zoom in
+                                Text(zoom.formatted(.number.precision(.fractionLength(0...1))) + "×").tag(zoom)
+                            }
+                        }
+                    }
                 } header: {
                     Text("Reading")
                 } footer: {
-                    Text("Book Defaults are how books open until you change a setting while reading one. Show Cover First shows the cover when a book opens: for a moment if you've read it before, or until you turn to the first page. Page Turn Sound follows the silent switch and volume.")
+                    Text("Book Defaults are how books open until you change a setting while reading one. Show Cover First shows the cover when a book opens: for a moment if you've read it before, or until you turn to the first page. Page Turn Sound follows the silent switch and volume. With Magnifier on, touch and hold a page to see it larger under your finger.")
                 }
 
                 syncSection
