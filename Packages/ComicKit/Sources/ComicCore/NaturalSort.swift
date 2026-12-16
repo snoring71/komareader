@@ -97,10 +97,35 @@ public extension Sequence where Element == String {
     func naturallySorted() -> [String] { naturallySorted(by: { $0 }) }
 }
 
+/// Sort keys kept by their text, for names that are sorted again and again: the library's
+/// titles, series and folders are sorted whenever the library changes, and most of them are
+/// the same as last time. Safe to use from any thread.
+public final class NaturalSortKeys: @unchecked Sendable {
+    private var keys: [String: NaturalSortKey] = [:]
+    private let lock = NSLock()
+
+    public init() {}
+
+    /// The key for `string`, made the first time it is asked for.
+    public func callAsFunction(_ string: String) -> NaturalSortKey {
+        if let key = lock.withLock({ keys[string] }) { return key }
+        let key = NaturalSortKey(string)
+        lock.withLock { keys[string] = key }
+        return key
+    }
+}
+
 public extension Sequence {
     /// Sorts by a name in natural order, working out each element's sort key only once.
     func naturallySorted(by name: (Element) -> String) -> [Element] {
         map { (NaturalSortKey(name($0)), $0) }
+            .sorted { $0.0 < $1.0 }
+            .map(\.1)
+    }
+
+    /// The same, with keys from (and kept in) `keys`.
+    func naturallySorted(by name: (Element) -> String, keys: NaturalSortKeys) -> [Element] {
+        map { (keys(name($0)), $0) }
             .sorted { $0.0 < $1.0 }
             .map(\.1)
     }

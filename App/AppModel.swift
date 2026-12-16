@@ -197,40 +197,58 @@ final class AppModel {
     private func booksDidChange(from old: [Book]) {
         booksVersion &+= 1
         updateSummary()
+        // Read once: each read of an observed property is tracked, which adds up in the loops
+        // and sorts below.
+        let books = self.books
+        // What changed: the catalog is rebuilt only for a change to what it is made of, and
+        // search keys are looked for only when some text could be new. A favorite, a rating or
+        // reading progress changes neither, and both passes cost something in a big library.
+        var structural = old.count != books.count
+        var textChanged = structural
+        if !structural {
+            for (a, b) in zip(old, books) {
+                if a.id != b.id || a.title != b.title || a.series != b.series || a.number != b.number || a.isMissing != b.isMissing
+                    || a.relativePath != b.relativePath || a.author != b.author || a.publisher != b.publisher {
+                    structural = true
+                    textChanged = true
+                    break
+                }
+                if !textChanged, a.tags != b.tags { textChanged = true }
+            }
+        }
         defer {
-            updateSearchKeys()
+            if textChanged { updateSearchKeys() }
             updateUpNext()
             updateSmartCountsSoon()
         }
-        let structural = old.count != books.count || zip(old, books).contains { a, b in
-            a.id != b.id || a.title != b.title || a.series != b.series || a.number != b.number || a.isMissing != b.isMissing
-                || a.relativePath != b.relativePath || a.author != b.author || a.publisher != b.publisher
-        }
         guard structural else { return }
         var catalog = Catalog()
-        struct Keyed {
-            let title: NaturalSortKey
-            let path: NaturalSortKey
-            let book: Book
+        // Title keys made once per book, and the books' indices sorted rather than the books.
+        // Two books with the same title (rare) go by path.
+        let titleKeys = books.map { sortKeys($0.title) }
+        let byTitle = books.indices.sorted { a, b in
+            if titleKeys[a] == titleKeys[b] { return books[a].relativePath.naturalLess(than: books[b].relativePath) }
+            return titleKeys[a] < titleKeys[b]
         }
-        let keyed: [Keyed] = books.map { book in
-            Keyed(title: NaturalSortKey(book.title), path: NaturalSortKey(book.relativePath), book: book)
-        }
-        let byTitle: [Book] = keyed.sorted { (a: Keyed, b: Keyed) -> Bool in
-            if a.title == b.title { return a.path < b.path }
-            return a.title < b.title
-        }.map { (item: Keyed) -> Book in item.book }
-        for (rank, book) in byTitle.enumerated() {
+        catalog.titleRank.reserveCapacity(books.count)
+        catalog.indexKey.reserveCapacity(books.count)
+        for (rank, i) in byTitle.enumerated() {
+            let book = books[i]
             catalog.titleRank[book.id] = rank
             catalog.indexKey[book.id] = IndexKey.of(book.title)
         }
-        catalog.series = SeriesGroup.groups(from: books)
-        catalog.authors = SeriesGroup.groups(from: books) { $0.authors }
-        catalog.publishers = SeriesGroup.groups(from: books) { $0.publisher.map { [$0] } ?? [] }
-        catalog.folders = FolderInfo.tree(from: books, titleRank: catalog.titleRank)
+        catalog.series = SeriesGroup.groups(from: books, keys: sortKeys)
+        catalog.authors = SeriesGroup.groups(from: books, keys: sortKeys) { $0.authors }
+        catalog.publishers = SeriesGroup.groups(from: books, keys: sortKeys) { $0.publisher.map { [$0] } ?? [] }
+        catalog.folders = FolderInfo.tree(from: books, titleRank: catalog.titleRank, keys: sortKeys)
         for (i, book) in books.enumerated() { catalog.position[book.id] = i }
         self.catalog = catalog
     }
+
+    /// Natural-order sort keys for titles, series, volume numbers and folder names, kept
+    /// across library changes: the catalog is rebuilt on every structural change (a new book,
+    /// file metadata read in the background), and making the keys was most of that work.
+    @ObservationIgnored private let sortKeys = NaturalSortKeys()
 
     /// Search keys (#106) for every title, folder, series and tag, made off the main thread
     /// because reading Japanese text with the dictionary takes a moment per string. Kept by
@@ -1035,11 +1053,29 @@ final class AppModel {
                     let real = String(name.dropFirst().dropLast(".icloud".count))
                     path = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(real)
                 }
-                let known = books.contains { !$0.isMissing && ($0.relativePath == path || path.hasPrefix($0.relativePath + "/")) }
+                let known = isKnownBookPath(path)
                 if known, FileManager.default.fileExists(atPath: url.path) || CloudFiles.isInCloud(url) { return }
             }
         }
         rescanSoon(delay: .seconds(2))
+    }
+
+    /// The paths of the books that are not missing, for `isKnownBookPath`, kept until the
+    /// books change: iCloud reports each file again and again as it downloads.
+    @ObservationIgnored private var knownPaths: (version: Int, paths: Set<String>)?
+
+    /// Whether `path` is a book's file, or inside a book that is a folder of images.
+    private func isKnownBookPath(_ path: String) -> Bool {
+        if knownPaths?.version != booksVersion {
+            knownPaths = (booksVersion, Set(books.lazy.filter { !$0.isMissing }.map(\.relativePath)))
+        }
+        guard let paths = knownPaths?.paths else { return false }
+        var candidate = Substring(path)
+        while true {
+            if paths.contains(String(candidate)) { return true }
+            guard let slash = candidate.lastIndex(of: "/") else { return false }
+            candidate = candidate[..<slash]
+        }
     }
 
     func rescanSoon(delay: Duration = .milliseconds(600)) {
@@ -1232,7 +1268,7 @@ final class AppModel {
         downloadQueueTask = Task { [weak self] in
             while let self, !self.queuedDownloads.isEmpty {
                 let next = self.queuedDownloads.removeFirst()
-                if let book = self.books.first(where: { $0.id == next }), !book.isDownloaded {
+                if let book = self.book(id: next), !book.isDownloaded {
                     await self.download(book)
                 }
             }
@@ -1314,7 +1350,7 @@ final class AppModel {
     /// comes from the saved progress, as on any open. A book that is gone, missing or only in
     /// iCloud is skipped quietly, leaving the library.
     func restoreReader(bookId: String) async {
-        guard !Self.isDemo, openBook == nil, let book = book(id: bookId), !book.isMissing, book.isDownloaded else { return }
+        guard !Self.isDemo, openBook == nil, let book = self.book(id: bookId), !book.isMissing, book.isDownloaded else { return }
         await open(book, restoring: true)
     }
 
@@ -1322,7 +1358,7 @@ final class AppModel {
     func open(_ book: Book, restoring: Bool = false) async {
         ActivityLog.note("opening \(book.relativePath)\(restoring ? " (restoring)" : "")")
         guard let source = await source(for: book, quiet: restoring) else { return }
-        var current = books.first { $0.id == book.id } ?? book
+        var current = self.book(id: book.id) ?? book
         let record = await record(for: book.id)
         // The newest position wins on open, even if it arrived from another device since the last scan.
         if let latest = record?.latestProgress?.progress, latest.updatedAt > (current.lastReadAt ?? .distantPast) {
@@ -1332,7 +1368,7 @@ final class AppModel {
                 $0.finished = latest.finished
                 $0.lastReadAt = latest.updatedAt
             }
-            current = books.first { $0.id == book.id } ?? current
+            current = self.book(id: book.id) ?? current
         } else if let record, record.wasReset(after: current.lastReadAt), current.lastReadAt != nil || current.finished {
             // Reset on another device since the last scan: a first open again.
             updateBook(book.id) {
@@ -1340,7 +1376,7 @@ final class AppModel {
                 $0.finished = false
                 $0.lastReadAt = nil
             }
-            current = books.first { $0.id == book.id } ?? current
+            current = self.book(id: book.id) ?? current
         }
         // Where the reader will start, to compare with other devices.
         let start = ReaderState.startPage(for: current, pageCount: source.pageCount)
@@ -1491,7 +1527,7 @@ final class AppModel {
     /// after a short pause so fast page flipping does not hammer iCloud. A finished book stays
     /// finished when its pages are turned back, unless `keepFinished` is false.
     func saveProgress(bookId: String, page: Int, pageCount: Int, finished: Bool? = nil, immediately: Bool = false, keepFinished: Bool = true) {
-        let wasFinished = keepFinished && ((readingBook?.id == bookId ? readingBook : nil) ?? books.first { $0.id == bookId })?.finished == true
+        let wasFinished = keepFinished && ((readingBook?.id == bookId ? readingBook : nil) ?? self.book(id: bookId))?.finished == true
         let isFinished = (finished ?? (page >= pageCount - 1)) || wasFinished
         let now = Date()
         let change: (inout Book) -> Void = {
@@ -1501,7 +1537,7 @@ final class AppModel {
             $0.lastReadAt = now
         }
         let whileReading = !immediately && openBook?.id == bookId
-        if whileReading, var reading = readingBook ?? books.first(where: { $0.id == bookId }) {
+        if whileReading, var reading = readingBook ?? self.book(id: bookId) {
             change(&reading)
             if let pending = bookmarksAfterReading, pending.id == bookId { reading.pageBookmarks = pending.pages }
             readingBook = reading
@@ -1509,7 +1545,7 @@ final class AppModel {
             if readingBook?.id == bookId { readingBook = nil }
             updateBook(bookId, change)
         }
-        guard let store = storeFor(bookId), let found = (whileReading ? readingBook : nil) ?? books.first(where: { $0.id == bookId }) else { return }
+        guard let store = storeFor(bookId), let found = (whileReading ? readingBook : nil) ?? self.book(id: bookId) else { return }
         // In All Libraries the book's own library knows it by its own id.
         let book = own(found), ownBookId = book.id
         let deviceId = deviceId
@@ -1592,7 +1628,7 @@ final class AppModel {
         } else {
             updateBook(bookId) { $0.direction = newDirection }
         }
-        guard let book = books.first(where: { $0.id == bookId }) else { return }
+        guard let book = self.book(id: bookId) else { return }
         // Older versions only read `readerSettings`, so keep its direction current too.
         let direction = options.direction ?? readerDefaults.direction
         updateRecord(book) { record in
@@ -1613,7 +1649,7 @@ final class AppModel {
         } else {
             updateBook(bookId) { $0.pageBookmarks = pages }
         }
-        guard let book = books.first(where: { $0.id == bookId }) else { return }
+        guard let book = self.book(id: bookId) else { return }
         let now = Date()
         updateRecord(book) { record in record.pageBookmarks = .init(pages: pages, updatedAt: now) }
     }
@@ -1621,7 +1657,7 @@ final class AppModel {
     /// Saves a book's page table (#165) to its record. Only the reader shows it, so the
     /// library's rows don't change.
     func savePageTable(bookId: String, table: BookRecord.PageTable) {
-        guard let book = books.first(where: { $0.id == bookId }) ?? readingBook.flatMap({ $0.id == bookId ? $0 : nil }) else { return }
+        guard let book = self.book(id: bookId) ?? readingBook.flatMap({ $0.id == bookId ? $0 : nil }) else { return }
         updateRecord(book) { record in record.pageTable = table }
     }
 
@@ -1758,7 +1794,7 @@ final class AppModel {
     /// The book after `bookId` where it was opened from: the next one in that grid or reading
     /// list, whatever series it is in, else the next volume of its own series (#83).
     func nextBook(after bookId: String) -> NextBook? {
-        guard let current = book(id: bookId) else { return nil }
+        guard let current = self.book(id: bookId) else { return nil }
         if let context = readingContext, let at = context.ids.firstIndex(of: bookId) {
             guard let next = context.ids[(at + 1)...].lazy.compactMap({ self.book(id: $0) })
                 .first(where: { !$0.isMissing && $0.id != bookId }) else { return nil }
@@ -1964,18 +2000,18 @@ final class AppModel {
                 ?? tagList.names.first { same($0, tag) } ?? tag
             added = name
             for id in ids {
-                guard let book = book(id: id), !book.tags.contains(where: { same($0, name) }) else { continue }
+                guard let book = self.book(id: id), !book.tags.contains(where: { same($0, name) }) else { continue }
                 changes[id] = Self.cleaned(book.tags + [name])
             }
         case .remove(let tag):
             for id in ids {
-                guard let book = book(id: id), let old = book.tags.first(where: { same($0, tag) }) else { continue }
+                guard let book = self.book(id: id), let old = book.tags.first(where: { same($0, tag) }) else { continue }
                 lost[old.lowercased()] = old
                 changes[id] = book.tags.filter { !same($0, tag) }
             }
         case .clear:
             for id in ids {
-                guard let book = book(id: id), !book.tags.isEmpty else { continue }
+                guard let book = self.book(id: id), !book.tags.isEmpty else { continue }
                 for tag in book.tags { lost[tag.lowercased()] = tag }
                 changes[id] = []
             }
@@ -2446,26 +2482,28 @@ final class AppModel {
     }
 
     /// Puts the position reached in the reader into `books`, once, when the reader closes.
+    /// All in one change to `books`: each change redraws the library and works out its counts
+    /// again, and this runs as the reader closes.
     private func applyReadingProgress() {
-        if let pending = directionAfterReading {
-            directionAfterReading = nil
-            updateBook(pending.id) { $0.direction = pending.direction }
-        }
-        if let pending = bookmarksAfterReading {
-            bookmarksAfterReading = nil
-            updateBook(pending.id) { $0.pageBookmarks = pending.pages }
-        }
-        guard let reading = readingBook else { return }
+        let direction = directionAfterReading, bookmarks = bookmarksAfterReading, reading = readingBook
+        directionAfterReading = nil
+        bookmarksAfterReading = nil
         readingBook = nil
-        updateBook(reading.id) {
-            $0.currentPage = reading.currentPage
-            $0.pageCount = reading.pageCount
-            $0.finished = reading.finished
-            $0.lastReadAt = reading.lastReadAt
+        let ids = Set([direction?.id, bookmarks?.id, reading?.id].compactMap { $0 })
+        guard !ids.isEmpty else { return }
+        updateBooks(ids) { book in
+            if let direction, direction.id == book.id { book.direction = direction.direction }
+            if let bookmarks, bookmarks.id == book.id { book.pageBookmarks = bookmarks.pages }
+            if let reading, reading.id == book.id {
+                book.currentPage = reading.currentPage
+                book.pageCount = reading.pageCount
+                book.finished = reading.finished
+                book.lastReadAt = reading.lastReadAt
+            }
         }
         // Read to the end and closed: finished volumes can go (#168). Not when the next book
         // is opening in its place (it does this itself), since openBook is set again then.
-        if reading.finished, openBook == nil { readerClosedForVolumes(reading) }
+        if let reading, reading.finished, openBook == nil { readerClosedForVolumes(reading) }
     }
 
     /// Changes several books with one assignment to `books` (each assignment redraws the
@@ -2507,12 +2545,19 @@ final class AppModel {
     }
 
     private func updateBook(_ id: String, _ change: (inout Book) -> Void) {
-        guard let i = books.firstIndex(where: { $0.id == id }) else { return }
+        guard let i = catalog.position[id].flatMap({ $0 < books.count && books[$0].id == id ? $0 : nil })
+                ?? books.firstIndex(where: { $0.id == id }) else { return }
         change(&books[i])
         if readingBook?.id == id { change(&readingBook!) }
-        let book = books[i]
-        try? indexFor(id)?.save(own(book))
+        // Saved off the main thread (a database write can wait on the disk), in order.
+        guard let index = indexFor(id) else { return }
+        let saved = own(books[i])
+        Self.indexWrites.async { try? index.save(saved) }
     }
+
+    /// Single-book index saves from `updateBook`, one after another so a later change to a
+    /// book is never overwritten by an earlier one.
+    private static let indexWrites = DispatchQueue(label: "IndexWrites", qos: .utility)
 }
 
 // MARK: - Sync (#137, #138, #139, #140)
@@ -2622,7 +2667,7 @@ extension AppModel {
             offerLiveHandOff(records)
         }
 
-        for id in changes.coverIds { await syncedCoverChanged(id) }
+        if !changes.coverIds.isEmpty { await syncedCoversChanged(changes.coverIds) }
     }
 
     /// Puts other devices' progress, flags, tags, ratings and edits into the library. The open
@@ -2659,26 +2704,39 @@ extension AppModel {
                                   handOff: HandOff(deviceName: DeviceIdentity.displayName(for: other.device), page: other.progress.page))
     }
 
-    /// A cover made or edited on another device arrived: show it if this device's thumbnail is
-    /// older (or there is none yet).
-    private func syncedCoverChanged(_ id: String) async {
-        guard let store, let book = books.first(where: { $0.id == id }), !book.isMissing else { return }
-        guard let thumb = thumbnails[id] else {
-            // A cover that failed before (its download timed out, say) gets another go.
-            await covers?.invalidate(bookId: id)
-            requestCover(for: book, urgent: false)
-            return
+    /// Covers made or edited on another device arrived: show each one whose thumbnail here is
+    /// older (or that has none yet). The records are read in one background pass: a first
+    /// sync brings thousands of covers.
+    private func syncedCoversChanged(_ ids: Set<String>) async {
+        guard let store else { return }
+        var withThumbnail: [(id: String, thumb: URL)] = []
+        for id in ids {
+            guard let book = self.book(id: id), !book.isMissing else { continue }
+            guard let thumb = thumbnails[id] else {
+                // A cover that failed before (its download timed out, say) gets another go.
+                await covers?.invalidate(bookId: id)
+                requestCover(for: book, urgent: false)
+                continue
+            }
+            withThumbnail.append((id, thumb))
         }
+        guard !withThumbnail.isEmpty else { return }
+        let items = withThumbnail
         // Only a cover edited (or reset) since this device made its thumbnail needs a new one,
         // the same test a rescan makes. The file's own date is no guide: copying covers into
         // iCloud, or another device's copy of the same first page arriving, gives it a new date,
         // and that made every thumbnail in the library get made again.
-        let newer = await Task.detached(priority: .utility) { () -> Bool in
-            guard let edited = store.read(bookId: id)?.cover?.updatedAt,
-                  let thumbDate = (try? thumb.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
-            return edited > thumbDate
+        let newer = await Task.detached(priority: .utility) { () -> [String] in
+            items.compactMap { item in
+                guard let edited = store.read(bookId: item.id)?.cover?.updatedAt,
+                      let thumbDate = (try? item.thumb.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                      edited > thumbDate else { return nil }
+                return item.id
+            }
         }.value
-        if newer { await refreshCover(book) }
+        for id in newer {
+            if let book = self.book(id: id) { await refreshCover(book) }
+        }
     }
 }
 

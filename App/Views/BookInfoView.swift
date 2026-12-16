@@ -19,7 +19,7 @@ struct BookInfoView: View {
     @State private var hasOwnOptions = false
     @State private var confirmResetOptions = false
 
-    private var book: Book? { model.books.first { $0.id == bookId } }
+    private var book: Book? { model.book(id: bookId) }
 
     var body: some View {
         NavigationStack {

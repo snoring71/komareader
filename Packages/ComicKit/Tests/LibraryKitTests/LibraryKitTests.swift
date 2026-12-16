@@ -426,3 +426,52 @@ import Testing
         #expect(!LibraryFilter(text: "zzz").matches(aria, matchesText: { _ in false }))
     }
 }
+
+/// Series, author and publisher order (`BookOrderKeys`): the same order as comparing the
+/// strings directly, which it replaced, and how much faster it is on a big library.
+@Suite struct BookOrderTests {
+    static func books(count: Int) -> [Book] {
+        let series = ["ARIA", "進撃の巨人", "よつばと！", "One Piece", "Saga", "The Walking Dead", "monster", "Monster"]
+        return (0..<count).map { i in
+            let name = series[i % series.count]
+            let number = i % 7 == 0 ? nil : "\(i / series.count % 40 + 1)"
+            let title = "\(name) \(number.map { "v\($0)" } ?? "Extra \(i)")"
+            return Book(id: "b\(i)", relativePath: "\(name)/\(title).cbz", title: title, folder: name, format: .zip, size: nil, modified: nil,
+                        isDownloaded: true, isMissing: false, addedAt: Date(), pageCount: nil, currentPage: nil,
+                        finished: false, lastReadAt: nil, direction: nil, favorite: false, bookmarked: false,
+                        series: name, number: number)
+        }
+    }
+
+    /// The comparisons as they were, making keys for each comparison.
+    static func oldReadingOrder(_ a: Book, _ b: Book) -> Bool {
+        if let x = a.number, let y = b.number, x != y { return x.naturalLess(than: y) }
+        return a.title.naturalLess(than: b.title)
+    }
+
+    static func oldBySeries(_ a: Book, _ b: Book) -> Bool {
+        if a.series.caseInsensitiveCompare(b.series) != .orderedSame { return a.series.naturalLess(than: b.series) }
+        return oldReadingOrder(a, b)
+    }
+
+    @Test func sameOrderAsBefore() {
+        let books = Self.books(count: 600).shuffled()
+        #expect(books.sortedInReadingOrder().map(\.id) == books.sorted(by: Self.oldReadingOrder).map(\.id))
+        #expect(books.sortedBySeries().map(\.id) == books.sorted(by: Self.oldBySeries).map(\.id))
+        let keys = NaturalSortKeys()
+        #expect(books.sortedBySeries(keys: keys).map(\.id) == books.sorted(by: Self.oldBySeries).map(\.id))
+        #expect(books.sortedBySeries(keys: keys).map(\.id) == books.sorted(by: Self.oldBySeries).map(\.id))
+    }
+
+    /// Like the Authors view's "Unknown" group in a library whose books mostly have no author.
+    @Test func timeSortingABigLibrary() {
+        let books = Self.books(count: 4_600).shuffled()
+        let clock = ContinuousClock()
+        let old = clock.measure { _ = books.sorted(by: Self.oldBySeries) }
+        let new = clock.measure { _ = books.sortedBySeries() }
+        let keys = NaturalSortKeys()
+        _ = books.sortedBySeries(keys: keys)
+        let cached = clock.measure { _ = books.sortedBySeries(keys: keys) }
+        print("PERF sort 4,600 books by series: before \(old), now \(new), with kept keys \(cached)")
+    }
+}
