@@ -57,6 +57,9 @@ public sealed class ReaderWindow : Window
         window.AppWindow.MoveInZOrderAtTop();
     }
 
+    bool isActive, clickActivated;
+    DateTime activatedAt;
+
     ReaderWindow(Library library, LibraryBook book)
     {
         this.library = library;
@@ -103,18 +106,18 @@ public sealed class ReaderWindow : Window
             Step(delta < 0 ? 1 : -1);
             e.Handled = true;
         };
+        // A click that brings the window to the front only activates it; it doesn't turn the page.
+        // Windows activates the window just before the press arrives.
+        root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
+            clickActivated = !isActive || DateTime.UtcNow - activatedAt < TimeSpan.FromMilliseconds(300)), handledEventsToo: true);
         root.Tapped += (_, e) =>
         {
+            if (clickActivated) { clickActivated = false; return; }
             if (e.OriginalSource is DependencyObject d && IsInPageBar(d)) return;
             var x = e.GetPosition(root).X;
             var leftHalf = x < root.ActualWidth / 2;
             Step(leftHalf == rightToLeft ? 1 : -1);
             root.Focus(FocusState.Programmatic);
-        };
-        root.DoubleTapped += (_, e) =>
-        {
-            if (e.OriginalSource is DependencyObject d && IsInPageBar(d)) return;
-            ToggleFullScreen();
         };
         root.PointerMoved += (_, _) => ShowBar();
         root.SizeChanged += (_, _) => Relayout();
@@ -126,7 +129,13 @@ public sealed class ReaderWindow : Window
             Open.Remove(book.BookId);
             source?.Dispose();
         };
-        Activated += (_, _) => root.Focus(FocusState.Programmatic);
+        Activated += (_, e) =>
+        {
+            isActive = e.WindowActivationState != WindowActivationState.Deactivated;
+            if (!isActive) return;
+            activatedAt = DateTime.UtcNow;
+            root.Focus(FocusState.Programmatic);
+        };
         _ = LoadAsync();
     }
 
