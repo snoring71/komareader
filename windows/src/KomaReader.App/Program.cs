@@ -18,9 +18,18 @@ public static class Program
     }
 }
 
-public sealed class App : Application
+/// <summary>
+/// The app object. Written without App.xaml, so it hands out the WinUI controls' XAML type
+/// information itself; without it, loading the controls' styles fails.
+/// </summary>
+public sealed class App : Application, Microsoft.UI.Xaml.Markup.IXamlMetadataProvider
 {
     LibraryWindow? window;
+    readonly Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider controlsMetadata = new();
+
+    public Microsoft.UI.Xaml.Markup.IXamlType GetXamlType(Type type) => controlsMetadata.GetXamlType(type);
+    public Microsoft.UI.Xaml.Markup.IXamlType GetXamlType(string fullName) => controlsMetadata.GetXamlType(fullName);
+    public Microsoft.UI.Xaml.Markup.XmlnsDefinition[] GetXmlnsDefinitions() => controlsMetadata.GetXmlnsDefinitions();
 
     public App()
     {
