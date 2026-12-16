@@ -187,9 +187,12 @@ struct FolderInfo: Hashable, Identifiable {
         }
         for key in Array(folders.keys) where folders[key]!.children.count > 1 {
             // By the folder's own name (the last part of its path), as it sorts.
-            let name = { (path: String) in sortName(path.split(separator: "/").last.map(String.init) ?? path) }
-            folders[key]!.children = keys.map { folders[key]!.children.naturallySorted(by: name, keys: $0) }
-                ?? folders[key]!.children.naturallySorted(by: name)
+            let children = folders[key]!.children
+            if let keys {
+                folders[key]!.children = children.naturallySorted(by: { sortName($0.split(separator: "/").last.map(String.init) ?? $0) }, keys: keys)
+            } else {
+                folders[key]!.children = children.naturallySorted(by: { sortName($0.split(separator: "/").last.map(String.init) ?? $0) })
+            }
         }
         return folders
     }
