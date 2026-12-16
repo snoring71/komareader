@@ -89,6 +89,10 @@ public struct MangaBakaSource: LookupProvider {
 
         var values = BookData()
         values.series = name
+        // The romaji title is the series' reading, for sorting a kanji title.
+        if SortReading.hasKanji(name), let romanized = first(romaji) {
+            values.seriesReading = SortReading.kana(fromRomaji: romanized)
+        }
         values.writers = item["authors"].strings.isEmpty ? nil : item["authors"].strings
         values.pencillers = item["artists"].strings.isEmpty ? nil : item["artists"].strings
         values.summary = LookupText.plain(item["description"].string)

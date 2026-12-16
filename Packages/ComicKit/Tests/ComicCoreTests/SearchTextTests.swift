@@ -105,5 +105,12 @@ import Testing
         let sorted = titles.naturallySorted(by: SortReading.of)
         #expect(sorted == ["つばさ", "東京喰種 1", "なるほど"])
     }
-}
 
+    @Test func readingsFromCatalogueRomaji() {
+        #expect(SortReading.kana(fromRomaji: "Kimetsu no Yaiba") == "きめつのやいば")
+        #expect(SortReading.kana(fromRomaji: "Tōkyō") == "とうきょう")
+        #expect(SortReading.kana(fromWesternOrderName: "Koyoharu Gotouge") == "ごとうげこよはる")
+        #expect(SortReading.kana(fromRomaji: "") == nil)
+        #expect(SortReading.kana(fromRomaji: "鬼滅") == nil, "not romaji")
+    }
+}

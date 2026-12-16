@@ -28,6 +28,9 @@ import Testing
         #expect(japanese.values.rightToLeft == true)
         #expect(japanese.values.summary == "Akari arrives in Neo-Venezia.\n\nSpoiler")
         #expect(japanese.otherTitles.contains("アリア"))
+        // The writer's romaji name, family name first, is the author reading for a kanji name.
+        #expect(japanese.values.authorReading == "あまのこずえ")
+        #expect(japanese.values.seriesReading == nil, "ARIA has no kanji to read")
 
         let romaji = try #require(AniListSource.result(media, style: .romaji))
         #expect(romaji.values.writers == ["Kozue Amano"])
@@ -60,6 +63,9 @@ import Testing
         #expect(japanese.values.genres == ["Fantasy", "Slice of Life", "Adventure"])
         #expect(japanese.values.year == 2020)
         #expect(japanese.links[LookupSource.aniList] == "118586")
+        // The romaji title gives the kanji title's reading, where it converts.
+        let reading = japanese.values.seriesReading
+        #expect(reading == nil || reading!.hasPrefix("そうそうの"), "\(reading ?? "nil")")
         #expect(japanese.links[LookupSource.mangaUpdates] == "3qzxncc")
         #expect(japanese.coverURL?.absoluteString == "https://cdn.mangabaka.org/raw.jpg")
         #expect(try #require(MangaBakaSource.result(items[0], style: .romaji)).title == "Sousou no Frieren")

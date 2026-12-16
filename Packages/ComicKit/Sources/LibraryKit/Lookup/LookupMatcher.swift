@@ -44,6 +44,7 @@ public enum LookupMatcher {
         shared.month = nil
         shared.day = nil
         shared.isbn = nil
+        shared.titleReading = nil
         return shared
     }
 
@@ -107,6 +108,8 @@ public enum LookupMatcher {
         var result = values
         if let writers = aniList.values.writers, !writers.isEmpty { result.writers = writers }
         if let pencillers = aniList.values.pencillers, !pencillers.isEmpty { result.pencillers = pencillers }
+        if let reading = aniList.values.authorReading { result.authorReading = reading }
+        if result.seriesReading == nil { result.seriesReading = aniList.values.seriesReading }
         return result
     }
 

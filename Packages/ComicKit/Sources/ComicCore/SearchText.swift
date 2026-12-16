@@ -272,6 +272,32 @@ public enum SortReading {
         }
     }
 
+    /// A reading in hiragana from romaji, as catalogues give a Japanese title or name ("Kimetsu
+    /// no Yaiba" is きめつのやいば), with spaces and punctuation left out. Nil when the romaji
+    /// has letters no kana stands for (an English word, say), so the dictionary's reading is
+    /// used instead.
+    public static func kana(fromRomaji romaji: String) -> String? {
+        let lower = romaji.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lower.isEmpty, lower.unicodeScalars.contains(where: { $0.isASCII && $0.properties.isAlphabetic }),
+              let kana = SearchKey.hiragana(fromRomaji: lower) else { return nil }
+        var scalars = String.UnicodeScalarView()
+        for scalar in kana.unicodeScalars {
+            if scalar.properties.isWhitespace { continue }
+            if scalar.isASCII, !(scalar.properties.isAlphabetic || scalar.properties.numericType != nil) { continue }
+            scalars.append(scalar)
+        }
+        let result = String(scalars)
+        return result.isEmpty ? nil : result
+    }
+
+    /// A Japanese person's name, given in romaji the Western way round ("Koyoharu Gotouge"),
+    /// read family name first (ごとうげこよはる), as the native name is written.
+    public static func kana(fromWesternOrderName name: String) -> String? {
+        let parts = name.split(whereSeparator: { $0.isWhitespace })
+        let ordered = parts.count == 2 ? "\(parts[1]) \(parts[0])" : name
+        return kana(fromRomaji: ordered)
+    }
+
     /// The text with its kanji words read. Text without kanji comes back as it is. A word the
     /// dictionary cannot read is kept as written (and sorts after the kana).
     public static func of(_ text: String) -> String {
