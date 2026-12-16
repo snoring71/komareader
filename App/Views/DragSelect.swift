@@ -1,3 +1,4 @@
+import ComicCore
 import SwiftUI
 import UIKit
 
