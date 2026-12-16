@@ -76,6 +76,7 @@ struct FolderBrowserView: View {
                 }
                 // No sideways scrolling from a letter-index jump (see LibraryGridView).
                 .containerRelativeFrame(.horizontal, alignment: .leading)
+                .noSidewaysScroll()
             }
             .remembersScroll(keeper, item: .folders, ids: folders.map(\.id), isFiltered: !search.isEmpty,
                              proxy: proxy, clearSearch: { search = "" })

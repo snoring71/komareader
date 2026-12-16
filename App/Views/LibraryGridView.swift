@@ -387,6 +387,7 @@ struct LibraryGridView: View {
               // Exactly as wide as the screen. Anything wider let a jump from the letter index
               // (scrollTo) also scroll sideways, pushing the covers under an index on the left.
               .containerRelativeFrame(.horizontal, alignment: .leading)
+              .noSidewaysScroll()
             }
             .environment(\.showTitles, showTitles)
             .environment(\.libraryIconSize, LibraryIconSize.forCover(width: size))
@@ -975,6 +976,7 @@ struct SeriesGridView: View {
                 }
                 // No sideways scrolling from a letter-index jump (see LibraryGridView).
                 .containerRelativeFrame(.horizontal, alignment: .leading)
+                .noSidewaysScroll()
             }
             .remembersScroll(keeper, item: kind.item, ids: groups.map(\.id), isFiltered: !search.isEmpty,
                              proxy: proxy, clearSearch: { search = "" })
