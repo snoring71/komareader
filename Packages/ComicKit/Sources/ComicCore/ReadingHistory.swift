@@ -14,6 +14,9 @@ public struct ReadingSession: Codable, Equatable, Hashable, Sendable, Identifiab
     public var title: String
     public var series: String?
     public var number: String?
+    /// The book's authors when it was read. The stats prefer the book's authors now, where
+    /// the library can still be looked at, so an author added later counts.
+    public var authors: [String]?
     public var start: Date
     public var end: Date
     /// Time spent reading, in seconds. A long pause on one page counts for at most
@@ -34,7 +37,7 @@ public struct ReadingSession: Codable, Equatable, Hashable, Sendable, Identifiab
     public static let idleLimit: TimeInterval = 5 * 60
 
     public init(id: String = UUID().uuidString, libraryId: String, bookId: String, title: String, series: String? = nil,
-                number: String? = nil, start: Date, end: Date, seconds: Int, pages: Int, fromPage: Int = 0,
+                number: String? = nil, authors: [String]? = nil, start: Date, end: Date, seconds: Int, pages: Int, fromPage: Int = 0,
                 toPage: Int = 0, pageCount: Int = 0, finished: Bool = false, device: String = "") {
         self.id = id
         self.libraryId = libraryId
@@ -42,6 +45,7 @@ public struct ReadingSession: Codable, Equatable, Hashable, Sendable, Identifiab
         self.title = title
         self.series = series
         self.number = number
+        self.authors = authors
         self.start = start
         self.end = end
         self.seconds = max(0, seconds)
@@ -54,7 +58,7 @@ public struct ReadingSession: Codable, Equatable, Hashable, Sendable, Identifiab
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, libraryId, bookId, title, series, number, start, end, seconds, pages, fromPage, toPage, pageCount, finished
+        case id, libraryId, bookId, title, series, number, authors, start, end, seconds, pages, fromPage, toPage, pageCount, finished
     }
 
     /// The book, across libraries.

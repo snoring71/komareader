@@ -90,6 +90,7 @@ final class ReadingHistory {
         var title: String
         var series: String?
         var number: String?
+        var authors: [String] = []
         var pageCount: Int
         /// It was Read when the reader opened it (or when Read Again was declined).
         var wasFinished: Bool
@@ -110,7 +111,8 @@ final class ReadingHistory {
         func session(now: Date, device: String) -> ReadingSession {
             let idle = min(max(0, now.timeIntervalSince(lastEvent)), ReadingSession.idleLimit)
             return ReadingSession(id: id, libraryId: book.libraryId, bookId: book.bookId, title: book.title,
-                                  series: book.series, number: book.number, start: start, end: now,
+                                  series: book.series, number: book.number,
+                                  authors: book.authors.isEmpty ? nil : book.authors, start: start, end: now,
                                   seconds: Int((seconds + idle).rounded()), pages: pages.count,
                                   fromPage: fromPage, toPage: toPage, pageCount: book.pageCount,
                                   finished: finished, device: device)

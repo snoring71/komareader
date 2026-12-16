@@ -102,8 +102,13 @@ struct ReadingStatsView: View {
             }
         }
         .onAppear { history.loadIfNeeded() }
-        .onChange(of: history.revision, initial: true) {
-            stats = ReadingStats(sessions: history.sessions)
+        // Worked out again each time the stats open, with each book's authors as they are now.
+        .task(id: history.revision) {
+            guard history.isLoaded else { return }
+            let sessions = history.sessions
+            let authors = await model.historyAuthors(sessions)
+            guard !Task.isCancelled else { return }
+            stats = ReadingStats(sessions: sessions, authors: authors)
         }
         .sheet(isPresented: $goalsShown) {
             ReadingGoalsView()
@@ -147,8 +152,8 @@ struct StatsOverview: View {
                     StatsCard("Most Read Series", subtitle: String(year)) {
                         ShareList(shares: stats.topSeries(in: yearInterval, limit: 5), showsBooks: true)
                     }
-                    StatsCard("Most Read Books", subtitle: String(year)) {
-                        ShareList(shares: stats.topBooks(in: yearInterval, limit: 5), showsBooks: false)
+                    StatsCard("Most Read Authors", subtitle: String(year)) {
+                        ShareList(shares: stats.topAuthors(in: yearInterval, limit: 5), showsBooks: true)
                     }
                     StatsCard("All Time") { TotalsGrid(totals: stats.allTime, since: stats.sessions.first?.start) }
                     let devices = stats.devices(in: DateInterval(start: .distantPast, end: .distantFuture))

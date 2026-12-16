@@ -114,6 +114,9 @@ struct YearReviewCard: View {
                 if let top = review.topSeries.first {
                     fact("star.fill", "Most read", "\(top.name) · \(StatsFormat.hours(top.seconds))")
                 }
+                if let author = review.topAuthor {
+                    fact("person.fill", "Top author", "\(author.name) · \(StatsFormat.hours(author.seconds))")
+                }
                 if let month = review.bestMonth {
                     fact("calendar", "Best month", Calendar.current.monthSymbols[month - 1])
                 }

@@ -59,6 +59,8 @@ public struct ReadingStats: Sendable {
     }
 
     public let sessions: [ReadingSession]
+    /// The authors of each book now (by `ReadingSession.bookKey`), where known.
+    public let authors: [String: [String]]
     public let calendar: Calendar
     public let now: Date
     /// Reading per day, by the start of the day.
@@ -66,8 +68,14 @@ public struct ReadingStats: Sendable {
     /// Every streak, oldest first.
     public let streaks: [Streak]
 
-    public init(sessions: [ReadingSession], calendar: Calendar = .current, now: Date = Date()) {
+    /// The name the stats give books with no author.
+    public static let unknownAuthor = "Unknown"
+    /// Its share's id, which no author's name can have.
+    public static let unknownAuthorKey = "\u{0}unknown"
+
+    public init(sessions: [ReadingSession], authors: [String: [String]] = [:], calendar: Calendar = .current, now: Date = Date()) {
         self.sessions = sessions.sorted { $0.start < $1.start }
+        self.authors = authors
         self.calendar = calendar
         self.now = now
         var days: [Date: Day] = [:]
@@ -250,6 +258,45 @@ public struct ReadingStats: Sendable {
         Self.shares(sessions(in: interval), limit: limit) { $0.bookKey } name: { $0.displayTitle }
     }
 
+    /// A session's book's authors: as the library has them now, else as they were when it was
+    /// read. Empty when neither knows.
+    public func authors(of session: ReadingSession) -> [String] {
+        let names = authors[session.bookKey] ?? session.authors ?? []
+        var seen = Set<String>()
+        return names.compactMap { name in
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && seen.insert(trimmed.lowercased()).inserted ? trimmed : nil
+        }
+    }
+
+    /// The authors read most (by time), most first. A book by two authors counts in full for
+    /// each; books with no author are under `unknownAuthor`.
+    public func topAuthors(in interval: DateInterval, limit: Int = 10) -> [Share] {
+        var credited: [(key: String, name: String, session: ReadingSession)] = []
+        for session in sessions(in: interval) {
+            let names = authors(of: session)
+            if names.isEmpty {
+                credited.append((Self.unknownAuthorKey, Self.unknownAuthor, session))
+            } else {
+                for name in names { credited.append((name.lowercased(), name, session)) }
+            }
+        }
+        var shares: [String: Share] = [:]
+        var books: [String: Set<String>] = [:]
+        for (key, name, session) in credited {
+            var share = shares[key] ?? Share(id: key, name: name, latest: session)
+            share.seconds += session.seconds
+            share.pages += session.pages
+            if session.finished { share.finished += 1 }
+            // The spelling of the newest book read.
+            if session.start >= share.latest.start { share.latest = session; share.name = name }
+            books[key, default: []].insert(session.bookKey)
+            share.books = books[key]?.count ?? 0
+            shares[key] = share
+        }
+        return Array(shares.values.sorted { $0.seconds != $1.seconds ? $0.seconds > $1.seconds : $0.name < $1.name }.prefix(limit))
+    }
+
     /// One device's reading.
     public struct DeviceShare: Identifiable, Equatable, Sendable {
         public var device: String
@@ -299,6 +346,8 @@ public struct ReadingStats: Sendable {
         /// The day with the most pages.
         public var bestDay: Day?
         public var topSeries: [Share]
+        /// The author read most, leaving out books with no author.
+        public var topAuthor: Share?
         /// Books finished, in the order they were finished.
         public var finished: [ReadingSession]
         /// The weekday index (into `weekdaySymbols`) with the most reading.
@@ -318,6 +367,7 @@ public struct ReadingStats: Sendable {
         let bestHour = hours.indices.max { hours[$0] < hours[$1] }.flatMap { hours[$0] > 0 ? $0 : nil }
         return YearReview(year: year, totals: totals(in: range), longestStreak: longestStreak(in: range),
                           bestMonth: bestMonth, bestDay: bestDay, topSeries: topSeries(in: range, limit: 3),
+                          topAuthor: topAuthors(in: range, limit: 2).first { $0.id != Self.unknownAuthorKey },
                           finished: Array(finishedBooks(in: range).reversed()), bestWeekday: bestWeekday, bestHour: bestHour)
     }
 

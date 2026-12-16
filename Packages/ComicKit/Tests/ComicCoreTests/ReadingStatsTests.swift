@@ -89,6 +89,28 @@ import Testing
         #expect(review.bestHour == 22)
     }
 
+    @Test func authorsFollowTheBookNow() {
+        var a = session(date(2026, 3, 1), minutes: 30, book: "A")
+        a.authors = nil
+        var b = session(date(2026, 3, 2), minutes: 20, book: "B")
+        b.authors = ["Mira Okada", "Theo Lind"]
+        let c = session(date(2026, 3, 3), minutes: 5, book: "C")
+        let sessions = [a, b, c]
+        // Read with no author: Unknown.
+        var stats = ReadingStats(sessions: sessions, calendar: Self.calendar, now: date(2026, 6, 1))
+        var top = stats.topAuthors(in: stats.interval(year: 2026))
+        #expect(top.map(\.name) == [ReadingStats.unknownAuthor, "Mira Okada", "Theo Lind"])
+        #expect(top.first?.books == 2)
+        #expect(stats.review(year: 2026).topAuthor?.name == "Mira Okada")
+        // An author added to A since: A counts for her now, and Unknown has only C.
+        stats = ReadingStats(sessions: sessions, authors: ["L/A": ["mira okada "]], calendar: Self.calendar, now: date(2026, 6, 1))
+        top = stats.topAuthors(in: stats.interval(year: 2026))
+        #expect(top.first?.seconds == 50 * 60)
+        #expect(top.first?.books == 2)
+        #expect(top.last?.name == ReadingStats.unknownAuthor)
+        #expect(top.last?.seconds == 5 * 60)
+    }
+
     @Test func heatmap() {
         let stats = ReadingStats(sessions: [session(date(2026, 1, 1), pages: 5), session(date(2026, 7, 4), pages: 50)],
                                  calendar: Self.calendar, now: date(2026, 12, 31))

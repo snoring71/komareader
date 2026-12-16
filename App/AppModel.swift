@@ -2974,8 +2974,33 @@ extension AppModel {
         guard let libraryId = storeFor(book.id)?.info.libraryId else { return nil }
         let info = (books.first { $0.id == book.id } ?? book).info
         return ReadingHistory.BookRef(libraryId: libraryId, bookId: ownId(book.id), title: book.title,
-                                      series: info.series, number: info.number, pageCount: pageCount,
+                                      series: info.series, number: info.number, authors: info.authors, pageCount: pageCount,
                                       wasFinished: wasFinished)
+    }
+
+    /// The authors of the history's books as their libraries have them now (by
+    /// `ReadingSession.bookKey`), so an author added after the book was read counts (#181).
+    /// From each library's index on this device: open ones as they are, others read from disk.
+    func historyAuthors(_ sessions: [ReadingSession]) async -> [String: [String]] {
+        var wanted: [String: Set<String>] = [:]
+        for session in sessions { wanted[session.libraryId, default: []].insert(session.bookId) }
+        var open: [String: LibraryIndex] = [:]
+        if let store, let index { open[store.info.libraryId] = index }
+        for part in parts.values { open[part.store.info.libraryId] = part.index }
+        let jobs = wanted.map { (libraryId: $0.key, ids: Array($0.value), index: open[$0.key]) }
+        return await Task.detached(priority: .userInitiated) {
+            var result: [String: [String]] = [:]
+            for job in jobs {
+                var index = job.index
+                if index == nil {
+                    let url = URL.applicationSupportDirectory.appendingPathComponent("Index/\(job.libraryId).sqlite")
+                    if FileManager.default.fileExists(atPath: url.path) { index = try? LibraryIndex(url: url) }
+                }
+                guard let index, let books = try? index.books(ids: job.ids) else { continue }
+                for book in books { result[job.libraryId + "/" + book.id] = book.authors }
+            }
+            return result
+        }.value
     }
 
     /// The cover of a book in the history, from any library: this device's thumbnail if it
