@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The shared data format (docs/SCHEMA.md): records, merge rules, ids, page order and the
+       data folder in iCloud Drive. No Windows-only APIs, so it builds and tests on any OS. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>KomaReader.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="KomaReader.Core.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,9 @@
+[
+  { "kind": "library", "name": "Comics", "id": "20E7415A-EB37-81FE-87FB-C83F1AF87C00" },
+  { "kind": "book", "name": "Saga/Saga 001.cbz", "id": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA" },
+  { "kind": "library", "name": "マンガ", "id": "D0DC3B7E-BF1F-8699-AC59-B25638D4AC63" },
+  { "kind": "book", "name": "Café/Tintin 01.cbz", "id": "F77A7D6B-E71B-8EBD-A07E-DD4AD97B7B6B" },
+  { "kind": "book", "name": "Café/Tintin 01.cbz", "id": "F77A7D6B-E71B-8EBD-A07E-DD4AD97B7B6B" },
+  { "kind": "book", "name": "ARIA/ARIA 第07巻.rar", "id": "12B55133-891B-86EA-9D9C-B42F607CA1A9" },
+  { "kind": "library", "name": "webdav://nas.local/comics", "id": "336FD314-4DA1-883C-A494-869E4E39D265" }
+]
