@@ -1,0 +1,80 @@
+[
+  {
+    "name": "Each group keeps the newer copy, ties keep the first, progress merges per device",
+    "a": {
+      "schema": 1, "bookId": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA",
+      "file": { "path": "Saga/Saga 001.cbz", "size": 100 },
+      "metadata": { "series": "A", "writers": [], "updatedAt": "2026-12-01T00:00:05.000Z" },
+      "tags": { "value": ["x"], "updatedAt": "2026-12-01T00:00:10.000Z" },
+      "flags": { "favorite": true, "bookmarked": false, "updatedAt": "2026-12-01T00:00:20.000Z" },
+      "progress": { "ipad-11111111": { "page": 5, "pageCount": 20, "finished": false, "updatedAt": "2026-12-01T00:00:10.000Z" } }
+    },
+    "b": {
+      "schema": 1, "bookId": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA",
+      "file": { "path": "Saga/Saga 001.cbz", "size": 100, "fingerprint": "abc" },
+      "metadata": { "series": "B", "writers": [], "updatedAt": "2026-12-01T00:00:05.000Z" },
+      "tags": { "value": ["y"], "updatedAt": "2026-12-01T00:00:30.000Z" },
+      "flags": { "favorite": false, "bookmarked": true, "updatedAt": "2026-12-01T00:00:10.000Z" },
+      "rating": { "value": 4, "updatedAt": "2026-12-01T00:00:01.000Z" },
+      "progress": {
+        "ipad-11111111": { "page": 7, "pageCount": 20, "finished": false, "updatedAt": "2026-12-01T00:00:20.000Z" },
+        "windows-22222222": { "page": 3, "pageCount": 20, "finished": false, "updatedAt": "2026-12-01T00:00:15.000Z" }
+      }
+    },
+    "merged": {
+      "schema": 1, "bookId": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA",
+      "file": { "path": "Saga/Saga 001.cbz", "size": 100, "fingerprint": "abc" },
+      "metadata": { "series": "A", "writers": [], "updatedAt": "2026-12-01T00:00:05.000Z" },
+      "tags": { "value": ["y"], "updatedAt": "2026-12-01T00:00:30.000Z" },
+      "flags": { "favorite": true, "bookmarked": false, "updatedAt": "2026-12-01T00:00:20.000Z" },
+      "rating": { "value": 4, "updatedAt": "2026-12-01T00:00:01.000Z" },
+      "progress": {
+        "ipad-11111111": { "page": 7, "pageCount": 20, "finished": false, "updatedAt": "2026-12-01T00:00:20.000Z" },
+        "windows-22222222": { "page": 3, "pageCount": 20, "finished": false, "updatedAt": "2026-12-01T00:00:15.000Z" }
+      }
+    }
+  },
+  {
+    "name": "A reset drops progress saved before it, from either copy",
+    "a": {
+      "schema": 1, "bookId": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA",
+      "file": { "path": "Saga/Saga 001.cbz" },
+      "progress": { "ipad-11111111": { "page": 9, "pageCount": 20, "finished": false, "updatedAt": "2026-12-01T00:00:10.000Z" } }
+    },
+    "b": {
+      "schema": 1, "bookId": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA",
+      "file": { "path": "Saga/Saga 001.cbz" },
+      "progressReset": { "updatedAt": "2026-12-01T00:00:20.000Z" },
+      "progress": { "windows-22222222": { "page": 2, "pageCount": 20, "finished": false, "updatedAt": "2026-12-01T00:00:30.000Z" } }
+    },
+    "merged": {
+      "schema": 1, "bookId": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA",
+      "file": { "path": "Saga/Saga 001.cbz" },
+      "progressReset": { "updatedAt": "2026-12-01T00:00:20.000Z" },
+      "progress": { "windows-22222222": { "page": 2, "pageCount": 20, "finished": false, "updatedAt": "2026-12-01T00:00:30.000Z" } }
+    }
+  },
+  {
+    "name": "A newer removal wins over older groups; the first copy's file stays",
+    "a": {
+      "schema": 1, "bookId": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA",
+      "file": { "path": "Saga/Saga 001.cbz", "size": 100 },
+      "flags": { "favorite": true, "bookmarked": false, "updatedAt": "2026-12-01T00:00:10.000Z" },
+      "progress": {}
+    },
+    "b": {
+      "schema": 1, "bookId": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA",
+      "file": { "path": "Saga/Old 001.cbz", "size": 90 },
+      "removed": { "updatedAt": "2026-12-01T00:00:40.000Z" },
+      "progress": {}
+    },
+    "merged": {
+      "schema": 1, "bookId": "D0E63AF5-7548-8B27-8544-DCCDDEB4C6FA",
+      "file": { "path": "Saga/Saga 001.cbz", "size": 100 },
+      "flags": { "favorite": true, "bookmarked": false, "updatedAt": "2026-12-01T00:00:10.000Z" },
+      "removed": { "updatedAt": "2026-12-01T00:00:40.000Z" },
+      "progress": {}
+    },
+    "mergedIsRemoved": true
+  }
+]

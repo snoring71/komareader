@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KomaReader.Core/KomaReader.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KomaReader.Core.Tests/KomaReader.Core.Tests.csproj" />
+  </Folder>
+</Solution>
