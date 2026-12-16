@@ -82,7 +82,7 @@ public static class LibraryMatcher
     /// how many of up to <paramref name="sample"/> of its books exist under
     /// <paramref name="folder"/>. Best match first.
     /// </summary>
-    public static List<Candidate> Rank(string dataRoot, string folder, int sample = 200)
+    public static List<Candidate> Rank(string dataRoot, string folder, int sample = 100)
     {
         var result = new List<Candidate>();
         var libraries = Path.Combine(dataRoot, "Libraries");
@@ -93,14 +93,15 @@ public static class LibraryMatcher
                 || LibraryInfo.Parse(data) is not { } info || info.SourceKey is not null) continue;
             var books = Path.Combine(dir, "books");
             if (!Directory.Exists(books)) { result.Add(new Candidate(info, dir, 0, 0)); continue; }
+            // Read a sample, several at a time: each record still in iCloud only waits for its download.
+            var files = Directory.EnumerateFiles(books, "*.json").Take(sample).ToList();
             int checkedCount = 0, found = 0;
-            foreach (var file in Directory.EnumerateFiles(books, "*.json"))
+            Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = 16 }, file =>
             {
-                if (checkedCount >= sample) break;
-                if (RecordStore.ReadBytes(file) is not { } bytes || BookRecord.Parse(bytes) is not { } record || record.IsRemoved) continue;
-                checkedCount++;
-                if (FileExists(folder, record.File.Path)) found++;
-            }
+                if (RecordStore.ReadBytes(file) is not { } bytes || BookRecord.Parse(bytes) is not { } record || record.IsRemoved) return;
+                Interlocked.Increment(ref checkedCount);
+                if (FileExists(folder, record.File.Path)) Interlocked.Increment(ref found);
+            });
             result.Add(new Candidate(info, dir, checkedCount, found));
         }
         return result.OrderByDescending(c => c.Score).ThenByDescending(c => c.Found).ToList();

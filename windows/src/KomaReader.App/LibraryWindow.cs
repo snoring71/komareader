@@ -269,7 +269,8 @@ public sealed class LibraryWindow : Window
         {
             "continue" => "Continue Reading", "unread" => "Unread", "read" => "Read", "favorites" => "Favorites", _ => "All Books",
         };
-        status.Text = list.Count == 1 ? "1 book" : $"{list.Count:N0} books";
+        status.Text = (list.Count == 1 ? "1 book" : $"{list.Count:N0} books")
+            + (library.PendingDownloads > 0 ? $" · getting {library.PendingDownloads:N0} records from iCloud…" : "");
         var selected = grid.SelectedItems.OfType<LibraryBook>().Select(b => b.BookId).ToHashSet();
         grid.ItemsSource = list;
         foreach (var book in list.Where(b => selected.Contains(b.BookId))) grid.SelectedItems.Add(book);

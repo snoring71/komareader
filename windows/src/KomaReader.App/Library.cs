@@ -56,17 +56,57 @@ public sealed class Library : IDisposable
 
     List<ScannedBook> files = [];
 
-    /// <summary>Scans the folder and reads the records (off the UI thread).</summary>
+    /// <summary>Records iCloud is still downloading; 0 when everything is here.</summary>
+    public int PendingDownloads { get; private set; }
+
+    Task? downloading;
+    readonly CancellationTokenSource closing = new();
+
+    /// <summary>
+    /// Scans the folder and reads the records (off the UI thread). The books show at once; records
+    /// iCloud has not downloaded yet are fetched in the background, and the library fills in as
+    /// they arrive.
+    /// </summary>
     public async Task ReloadAsync(bool scanFolder = true)
     {
-        var (books, shared) = await Task.Run(() =>
+        if (scanFolder || files.Count == 0)
         {
-            if (scanFolder || files.Count == 0) files = LibraryScanner.Scan(Folder);
-            return (LibraryBooks.Join(files, Store.ConsolidatedRecords()), RecordStore.ReadSettings(DataRoot));
-        });
+            files = await Task.Run(() => LibraryScanner.Scan(Folder));
+            if (Books.Count == 0)
+            {
+                // First load: show the books before their records are read.
+                Books = LibraryBooks.Join(files, []);
+                Changed?.Invoke();
+            }
+        }
+        var cloudOnly = new List<string>();
+        var (books, shared) = await Task.Run(() =>
+            (LibraryBooks.Join(files, Store.ConsolidatedRecords(cloudOnly)), RecordStore.ReadSettings(DataRoot)));
         Books = books;
         Shared = shared;
+        PendingDownloads = cloudOnly.Count;
         Changed?.Invoke();
+        if (cloudOnly.Count > 0 && downloading is null) downloading = DownloadAsync(cloudOnly);
+    }
+
+    async Task DownloadAsync(List<string> paths)
+    {
+        Log.Info($"Downloading {paths.Count} records from iCloud");
+        var lastReload = DateTime.UtcNow;
+        try
+        {
+            await CloudFiles.DownloadAsync(paths, done =>
+            {
+                // Show what has arrived every few seconds.
+                if (DateTime.UtcNow - lastReload < TimeSpan.FromSeconds(4)) return;
+                lastReload = DateTime.UtcNow;
+                dispatcher.TryEnqueue(async () => await ReloadAsync(false));
+            }, closing.Token);
+        }
+        catch (OperationCanceledException) { return; }
+        downloading = null;
+        Log.Info("Records downloaded");
+        dispatcher.TryEnqueue(async () => await ReloadAsync(false));
     }
 
     void StartWatching()
@@ -141,6 +181,7 @@ public sealed class Library : IDisposable
 
     public void Dispose()
     {
+        closing.Cancel();
         recordWatcher?.Dispose();
         folderWatcher?.Dispose();
         debounce?.Dispose();
