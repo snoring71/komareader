@@ -37,6 +37,15 @@ $settingsDir = Join-Path $env:LOCALAPPDATA "KomaReader"
 New-Item -ItemType Directory -Force $settingsDir | Out-Null
 @{ DataRoot = $data; LibraryFolder = $comics; GridScale = 1 } | ConvertTo-Json | Set-Content (Join-Path $settingsDir "settings.json")
 
+function Report {
+  Write-Host "--- resource files"; Get-ChildItem (Split-Path $Exe) -Filter *.pri | ForEach-Object { Write-Host $_.Name $_.Length }
+  $log = Join-Path $settingsDir "log.txt"
+  if (Test-Path $log) { Write-Host "--- app log"; Get-Content $log | Write-Host }
+  Write-Host "--- recent application errors"
+  Get-WinEvent -FilterHashtable @{ LogName = "Application"; Level = 2; StartTime = (Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue |
+    Select-Object -First 5 | ForEach-Object { Write-Host $_.Message }
+}
+
 function Shot($name) {
   $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
@@ -49,7 +58,7 @@ function Shot($name) {
 $app = Start-Process -FilePath $Exe -PassThru
 Start-Sleep -Seconds 15
 Shot "01-library.png"
-if ($app.HasExited) { throw "The app exited with code $($app.ExitCode)" }
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
 Start-Sleep -Seconds 2
 
@@ -60,6 +69,7 @@ Shot "02-reader.png"
 [System.Windows.Forms.SendKeys]::SendWait("{RIGHT}")
 Start-Sleep -Seconds 3
 Shot "03-reader-page.png"
-if ($app.HasExited) { throw "The app exited with code $($app.ExitCode)" }
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
 Get-ChildItem (Join-Path $data "Libraries") -Recurse | Select-Object FullName | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
+Report
