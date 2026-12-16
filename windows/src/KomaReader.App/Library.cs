@@ -227,6 +227,60 @@ public sealed class Library : IDisposable
     public string? Default(string key) =>
         Shared?.Values("bookDefaults")?["readerDefaults"]?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
+    public double? DefaultNumber(string key) =>
+        Shared?.Values("bookDefaults")?["readerDefaults"]?[key] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
+
+    public bool? DefaultFlag(string key) =>
+        Shared?.Values("bookDefaults")?["readerDefaults"]?[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+
+    /// <summary>Changes the book's own reader options (left-out values follow Book Defaults).</summary>
+    public void SetReaderOptions(LibraryBook book, Action<ReaderOptions> change) => Update(book, r =>
+    {
+        var options = r.ReaderOptions ?? new ReaderOptions();
+        change(options);
+        options.UpdatedAt = DateTimeOffset.UtcNow;
+        r.ReaderOptions = options;
+        // Older versions read the direction from here.
+        if (options.Direction is { } direction)
+        {
+            var legacy = r.ReaderSettings ?? new ReaderSettings();
+            legacy.Direction = direction;
+            legacy.UpdatedAt = options.UpdatedAt;
+            r.ReaderSettings = legacy;
+        }
+    });
+
+    public void SetBookmarked(LibraryBook book, bool bookmarked) => Update(book, r =>
+    {
+        var flags = r.Flags ?? new Flags();
+        flags.Bookmarked = bookmarked;
+        flags.UpdatedAt = DateTimeOffset.UtcNow;
+        r.Flags = flags;
+    });
+
+    public void SetPageBookmarks(LibraryBook book, IEnumerable<int> pages) => Update(book, r =>
+        r.PageBookmarks = new PageBookmarks { Pages = pages.Distinct().Order().ToList(), UpdatedAt = DateTimeOffset.UtcNow });
+
+    public void SetPageTable(LibraryBook book, PageTable table) => Update(book, r =>
+    {
+        table.Hidden = table.Hidden.Distinct().Order().ToList();
+        table.Joined = table.Joined.Distinct().Order().ToList();
+        table.Alone = table.Alone.Distinct().Order().ToList();
+        table.UpdatedAt = DateTimeOffset.UtcNow;
+        r.PageTable = table;
+    });
+
+    /// <summary>The book after this one in its folder, in name order.</summary>
+    public LibraryBook? NextBook(LibraryBook book)
+    {
+        var siblings = Books.Where(b => b.File.Folder == book.File.Folder).NaturallySorted(b => b.File.RelativePath);
+        var index = siblings.FindIndex(b => b.BookId == book.BookId);
+        return index >= 0 && index + 1 < siblings.Count ? siblings[index + 1] : null;
+    }
+
+    /// <summary>The current copy of a book (records are replaced on reload).</summary>
+    public LibraryBook? Book(string bookId) => Books.FirstOrDefault(b => b.BookId == bookId);
+
     public void Dispose()
     {
         closing.Cancel();
