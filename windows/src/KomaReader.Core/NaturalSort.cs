@@ -79,7 +79,7 @@ public sealed class NaturalSortKey : IComparable<NaturalSortKey>
     /// become lower case. Foundation keeps the kana voicing marks, so "が" stays apart from "か"
     /// (checked by docs/fixtures/natural-sort.json in both apps).
     /// </summary>
-    internal static string Fold(string text)
+    public static string Fold(string text)
     {
         var widened = new StringBuilder(text.Length);
         foreach (var rune in text.EnumerateRunes())

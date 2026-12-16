@@ -1,0 +1,65 @@
+# Starts the published app on a small made-up library, checks it is still running after a
+# while, and saves screenshots of the library window (and a book) for review.
+param([string]$Exe, [string]$Out = "screenshots")
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+
+# A library folder with a few comics, and an empty shared data folder, as iCloud for Windows lays them out.
+$drive = Join-Path $env:USERPROFILE "iCloudDrive"
+$comics = Join-Path $drive "iCloud~com~example~Comics"
+$data = Join-Path $drive "iCloud~com~zach~comicreader"
+New-Item -ItemType Directory -Force (Join-Path $data "Libraries") | Out-Null
+Set-Content (Join-Path $data "SCHEMA.md") "# Comic Reader data format (schema 1)"
+foreach ($series in "Saga", "ARIA") {
+  foreach ($n in 1..3) {
+    $tmp = Join-Path $env:TEMP "pages-$series-$n"
+    New-Item -ItemType Directory -Force $tmp | Out-Null
+    foreach ($p in 1..6) {
+      $bmp = New-Object System.Drawing.Bitmap 800, 1130
+      $g = [System.Drawing.Graphics]::FromImage($bmp)
+      $g.Clear([System.Drawing.Color]::FromArgb(255, (40 * $p) % 255, (70 * $n) % 255, 160))
+      $font = New-Object System.Drawing.Font "Segoe UI", 64
+      $g.DrawString("$series $n`npage $p", $font, [System.Drawing.Brushes]::White, 60, 400)
+      $bmp.Save((Join-Path $tmp ("{0:D3}.png" -f $p)), [System.Drawing.Imaging.ImageFormat]::Png)
+      $g.Dispose(); $bmp.Dispose()
+    }
+    New-Item -ItemType Directory -Force (Join-Path $comics $series) | Out-Null
+    $zip = Join-Path $comics "$series\$series 00$n.zip"
+    Compress-Archive -Path "$tmp\*" -DestinationPath $zip -Force
+    Rename-Item $zip "$series 00$n.cbz"
+  }
+}
+
+$settingsDir = Join-Path $env:LOCALAPPDATA "KomaReader"
+New-Item -ItemType Directory -Force $settingsDir | Out-Null
+@{ DataRoot = $data; LibraryFolder = $comics; GridScale = 1 } | ConvertTo-Json | Set-Content (Join-Path $settingsDir "settings.json")
+
+function Shot($name) {
+  $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+  $bmp.Save((Join-Path $Out $name), [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+}
+
+$app = Start-Process -FilePath $Exe -PassThru
+Start-Sleep -Seconds 15
+Shot "01-library.png"
+if ($app.HasExited) { throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+Start-Sleep -Seconds 2
+
+# Open a book (as double-clicking it in File Explorer would) and turn a page.
+$app = Start-Process -FilePath $Exe -ArgumentList "`"$comics\Saga\Saga 002.cbz`"" -PassThru
+Start-Sleep -Seconds 15
+Shot "02-reader.png"
+[System.Windows.Forms.SendKeys]::SendWait("{RIGHT}")
+Start-Sleep -Seconds 3
+Shot "03-reader-page.png"
+if ($app.HasExited) { throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+Get-ChildItem (Join-Path $data "Libraries") -Recurse | Select-Object FullName | Format-Table -AutoSize | Out-String -Width 300 | Write-Host

@@ -1,5 +1,8 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/KomaReader.App/KomaReader.App.csproj">
+      <Platform Project="x64" />
+    </Project>
     <Project Path="src/KomaReader.Core/KomaReader.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">
