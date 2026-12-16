@@ -52,7 +52,15 @@ function Shot($name) {
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
   $bmp.Save((Join-Path $Out $name), [System.Drawing.Imaging.ImageFormat]::Png)
-  $g.Dispose(); $bmp.Dispose()
+  # A small JPEG of it in the log too, for reviewers who cannot download artifacts.
+  $small = New-Object System.Drawing.Bitmap $bmp, ([int]($bounds.Width / 2)), ([int]($bounds.Height / 2))
+  $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+  $params = New-Object System.Drawing.Imaging.EncoderParameters 1
+  $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 60L
+  $ms = New-Object System.IO.MemoryStream
+  $small.Save($ms, $codec, $params)
+  Write-Host "SCREENSHOT $name $([Convert]::ToBase64String($ms.ToArray()))"
+  $small.Dispose(); $g.Dispose(); $bmp.Dispose()
 }
 
 $app = Start-Process -FilePath $Exe -PassThru
