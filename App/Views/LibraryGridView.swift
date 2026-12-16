@@ -384,6 +384,9 @@ struct LibraryGridView: View {
               }
               // Long-press menus for every tile on the page, Continue Reading included (#71).
               .liftMenuHost()
+              // Exactly as wide as the screen. Anything wider let a jump from the letter index
+              // (scrollTo) also scroll sideways, pushing the covers under an index on the left.
+              .containerRelativeFrame(.horizontal, alignment: .leading)
             }
             .environment(\.showTitles, showTitles)
             .environment(\.libraryIconSize, LibraryIconSize.forCover(width: size))
@@ -970,6 +973,8 @@ struct SeriesGridView: View {
                     .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : LetterIndex.gridRoom(onLeft: indexOnLeft))
                     .liftMenuHost()
                 }
+                // No sideways scrolling from a letter-index jump (see LibraryGridView).
+                .containerRelativeFrame(.horizontal, alignment: .leading)
             }
             .remembersScroll(keeper, item: kind.item, ids: groups.map(\.id), isFiltered: !search.isEmpty,
                              proxy: proxy, clearSearch: { search = "" })
