@@ -75,8 +75,9 @@ public sealed class NaturalSortKey : IComparable<NaturalSortKey>
 
     /// <summary>
     /// Case, width and diacritic folding as Foundation does it: full-width and half-width forms
-    /// become their usual forms, accents and other combining marks (including the kana voicing
-    /// marks) are dropped, and letters become lower case.
+    /// become their usual forms, accents and other combining marks are dropped, and letters
+    /// become lower case. Foundation keeps the kana voicing marks, so "が" stays apart from "か"
+    /// (checked by docs/fixtures/natural-sort.json in both apps).
     /// </summary>
     internal static string Fold(string text)
     {
@@ -93,7 +94,7 @@ public sealed class NaturalSortKey : IComparable<NaturalSortKey>
         var stripped = new StringBuilder(decomposed.Length);
         foreach (var rune in decomposed.EnumerateRunes())
         {
-            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.NonSpacingMark) continue;
+            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.NonSpacingMark && rune.Value is not (0x3099 or 0x309A)) continue;
             stripped.Append(Rune.ToLowerInvariant(rune).ToString());
         }
         return stripped.ToString().Normalize(NormalizationForm.FormC);
