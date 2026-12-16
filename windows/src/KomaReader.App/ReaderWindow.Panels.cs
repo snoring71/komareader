@@ -20,7 +20,7 @@ public sealed partial class ReaderWindow
     readonly Button endNext = new() { Content = "Read Next Book" };
     LibraryBook? nextBook;
 
-    readonly Grid pageTablePanel = new() { Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xF0, 0x12, 0x12, 0x12)) };
+    readonly Grid pageTablePanel = new() { Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x12, 0x12, 0x12)) };
     readonly GridView pageGrid = new() { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, Padding = new Thickness(16) };
     readonly ToggleSwitch shiftSwitch = new() { OnContent = "Shift pairs by one", OffContent = "Shift pairs by one", Foreground = White };
     bool updatingShift;
