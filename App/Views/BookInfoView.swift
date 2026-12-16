@@ -174,11 +174,32 @@ struct BookInfoView: View {
                     Label("Edit Info…", systemImage: "pencil")
                 }
                 .accessibilityIdentifier("info-edit-data")
+                // Online lookup (#173).
+                NavigationLink {
+                    OnlineLookupView(bookIds: [book.id], inSheet: false)
+                } label: {
+                    Label(book.online?.isMatched == true ? "Look Up Again…" : "Look Up Online…", systemImage: "globe")
+                }
+                .accessibilityIdentifier("info-look-up")
+                if let online = book.online, online.isMatched {
+                    LabeledContent("Matched") {
+                        if let url = online.url.flatMap(URL.init(string:)) {
+                            Link(Self.sourceName(online.source), destination: url).foregroundStyle(.primary).underline()
+                        } else {
+                            Text(Self.sourceName(online.source))
+                        }
+                    }
+                    Button("Remove Match", systemImage: "xmark.circle") { model.removeOnlineMatch([book.id]) }
+                        .tint(.primary)
+                        .accessibilityIdentifier("info-remove-match")
+                }
             } header: {
                 Text("Book")
             } footer: {
                 if book.userData != nil {
                     Text("Some of this was edited by you. Edits sync to your other devices; the file is not changed.")
+                } else if book.online?.isMatched == true {
+                    Text("Some of this came from an online match. It syncs to your other devices.")
                 }
             }
 
@@ -267,6 +288,11 @@ struct BookInfoView: View {
             }
             .padding(.vertical, 2)
         }
+    }
+
+    /// A lookup source's name from the key the record keeps.
+    static func sourceName(_ key: String?) -> String {
+        key.flatMap(LookupSource.init(rawValue:))?.name ?? key ?? "Online"
     }
 
     /// "10 April 2005", "April 2005" or "2005".

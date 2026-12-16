@@ -4,7 +4,8 @@ enum SchemaDoc {
 # Comic Reader data format (schema 1)
 
 Comic Reader keeps all of its own data as plain files in its iCloud Drive folder
-(`iCloud Drive/Comic Reader/`). Comic files themselves are never modified. Any app,
+(`iCloud Drive/Comic Reader/`). Comic files themselves are never modified, except that the
+user may turn on saving book data as ComicInfo.xml inside CBZ files. Any app,
 on any platform, may read and write these files by following the rules below.
 
 ## Layout
@@ -144,6 +145,14 @@ device does not bring it back.
   show what the file's ComicInfo.xml says, else what the file name says. Comic files are never
   changed. Apps ignore keys they do not know, so new fields keep `schema` at 1.
 - `flags` holds the user's Favorite and Bookmarked marks.
+- `online` holds a match to an online source (`{ "source": "mangabaka", "id": "1234", "url":
+  "https://mangabaka.org/1234", "values": { "series": "ARIA", "writers": ["天野こずえ"] },
+  "updatedAt": "..." }`). `source` is `mangabaka`, `anilist`, `mangaupdates` or
+  `googlebooks` (apps keep sources they do not know); `id` is the series' or volume's id there;
+  `values` has the same fields as `metadata` plus `tags` and `rightToLeft`. A book shows the
+  user's `metadata` first, then `online.values`, then the file's ComicInfo.xml, then its file
+  name. Removing a match writes the group with only `updatedAt`, so the removal wins over an
+  older match.
 - `rating` (`{ "value": 4, "updatedAt": "..." }`) is the user's star rating, 1 to 5. Removing a
   rating writes the group with no `value`, so the removal wins over an older rating.
 - `tags` holds the user's own tags for the book, in the user's spelling. Tags are matched
@@ -227,7 +236,7 @@ record whose `bookId` is the worked-out id, else the lowest `bookId`, merge the 
 Two devices may change the same record at the same time. When two copies differ
 (for example an iCloud conflict copy), merge them like this:
 
-1. For `metadata`, `tags`, `cover`, `flags`, `readerSettings`, `readerOptions`, `removed`, `progressReset`, `pageBookmarks`, `rating` and `pageTable`, keep whichever copy has the later `updatedAt`.
+1. For `metadata`, `online`, `tags`, `cover`, `flags`, `readerSettings`, `readerOptions`, `removed`, `progressReset`, `pageBookmarks`, `rating` and `pageTable`, keep whichever copy has the later `updatedAt`.
 2. For `progress`, keep every device key; for a key in both copies, keep the later `updatedAt`. Then drop entries no newer than `progressReset`.
 3. Write files atomically (write a temporary file, then rename over the original).
 

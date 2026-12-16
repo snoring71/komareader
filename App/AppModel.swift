@@ -141,6 +141,15 @@ final class AppModel {
     @ObservationIgnored private var rulesTask: Task<Void, Never>?
     /// The book data editor, from Book Info, Select mode or a series (#76).
     var dataEditor: DataEditorRequest?
+    /// Online lookup, from Book Info, Select mode or a series (#173, #174).
+    var lookupRequest: LookupRequest?
+    /// Settings › Online Lookup (#173), kept on this device.
+    var lookupSettings: LookupSettings = AppModel.loadLookupSettings() {
+        didSet {
+            guard lookupSettings != oldValue else { return }
+            if let data = try? JSONEncoder().encode(lookupSettings) { UserDefaults.standard.set(data, forKey: Self.lookupSettingsKey) }
+        }
+    }
     @ObservationIgnored private var metadataFlushTask: Task<Void, Never>?
     /// Bumped when a book's cover changes, so the grid reloads its thumbnail.
     var coverRevision: [String: Int] = [:]
@@ -364,6 +373,13 @@ final class AppModel {
     struct DataEditorRequest: Identifiable {
         let ids: Set<String>
         /// Edit Series… shows only the fields a whole series shares.
+        var seriesName: String?
+        let id = UUID()
+    }
+
+    struct LookupRequest: Identifiable {
+        let ids: Set<String>
+        /// Set when a whole series is looked up from its long-press menu.
         var seriesName: String?
         let id = UUID()
     }
@@ -1109,6 +1125,7 @@ final class AppModel {
                 updateSummary()
             }
             if updated != books { books = updated }
+            matchNewVolumes()
             for id in staleCovers { await covers?.invalidate(bookId: id) }
             if !found.isEmpty || !staleCovers.isEmpty {
                 // One assignment, made after the awaits above so covers finished meanwhile are kept.
@@ -2241,6 +2258,8 @@ final class AppModel {
             book.metadataRead = true
             book.refreshInfo(rules: rules)
         }
+        // A file's own data can put a book in a matched series.
+        matchNewVolumes()
     }
 
     // MARK: Book data
@@ -2262,6 +2281,102 @@ final class AppModel {
         updateRecords(changed) { record, book in
             record.metadata = .init(book.userData ?? BookData(), updatedAt: now)
         }
+    }
+
+    // MARK: Online lookup (#173, #174, #175)
+
+    /// Puts online matches on books, with one change to `books` and one pass over the records,
+    /// then writes ComicInfo.xml into their CBZ files if that is turned on.
+    func applyOnlineMatches(_ matches: [String: BookRecord.Online]) {
+        let rules = fileNameRules
+        let changed = updateBooks(Set(matches.keys)) { book in
+            book.online = matches[book.id]
+            book.refreshInfo(rules: rules)
+        }
+        updateRecords(changed) { record, book in
+            record.online = book.online
+        }
+        if lookupSettings.writeComicInfo { writeComicInfo(changed) }
+    }
+
+    /// Gives books new to a matched series the series' match (Settings › Online Lookup ›
+    /// Match New Volumes, #174), worked out off the main thread.
+    func matchNewVolumes() {
+        guard lookupSettings.matchNewVolumes,
+              books.contains(where: { $0.online?.isMatched == true }),
+              books.contains(where: { $0.online == nil && !$0.isMissing }) else { return }
+        let current = books, rules = fileNameRules, generation = libraryGeneration
+        Task { [weak self] in
+            let found = await Task.detached(priority: .utility) {
+                LookupMatcher.inheritedMatches(current, rules: rules)
+            }.value
+            guard let self, !found.isEmpty, generation == self.libraryGeneration else { return }
+            // Only books still unmatched: one may have been matched meanwhile.
+            let still = found.filter { id, _ in self.book(id: id).map { $0.online == nil } ?? false }
+            if !still.isEmpty { self.applyOnlineMatches(still) }
+        }
+    }
+
+    /// Takes the online match off books; they show the file's data again.
+    func removeOnlineMatch(_ ids: Set<String>) {
+        let rules = fileNameRules
+        let now = Date()
+        let changed = updateBooks(ids) { book in
+            book.online = .removed(at: now)
+            book.refreshInfo(rules: rules)
+        }
+        updateRecords(changed) { record, book in
+            record.online = book.online
+        }
+    }
+
+    /// The books (not missing) the library files under a series.
+    func bookIds(inSeries name: String) -> Set<String> {
+        Set(books.filter { !$0.isMissing && $0.series.caseInsensitiveCompare(name) == .orderedSame }.map(\.id))
+    }
+
+    /// Whether ComicInfo.xml can be written into a book's file: a CBZ on this device, in a
+    /// folder library (not a network server).
+    func canWriteComicInfo(_ book: Book) -> Bool {
+        book.format == .zip && !book.isMissing && book.isDownloaded && remoteFor(book.id) == nil
+    }
+
+    /// Writes each book's data, as the library shows it, into its CBZ file as ComicInfo.xml
+    /// (#175), one file at a time in the background. Books that cannot be written are skipped.
+    func writeComicInfo(_ targets: [Book]) {
+        let items = targets.filter(canWriteComicInfo).compactMap { book in
+            fileURL(for: book).map { (id: book.id, url: $0, xml: book.info.comicInfoXML(), title: book.title) }
+        }
+        guard !items.isEmpty else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            var written: [String: BookData] = [:]
+            var failed: [String] = []
+            for item in items {
+                do {
+                    try ZipComicInfoWriter.write(item.xml, intoZipAt: item.url)
+                    if let data = BookData.comicInfo(item.xml) { written[item.id] = data }
+                } catch {
+                    failed.append(item.title)
+                }
+            }
+            let done = written, missed = failed
+            await MainActor.run {
+                guard let self else { return }
+                // The files now say what was written.
+                if !done.isEmpty { self.noteFileMetadata(done) }
+                if !missed.isEmpty {
+                    self.errorMessage = "Could not save ComicInfo.xml into \(missed.prefix(3).joined(separator: ", "))\(missed.count > 3 ? " and \(missed.count - 3) more" : "")."
+                }
+            }
+        }
+    }
+
+    private static let lookupSettingsKey = "onlineLookup"
+
+    private static func loadLookupSettings() -> LookupSettings {
+        guard let data = UserDefaults.standard.data(forKey: lookupSettingsKey),
+              let settings = try? JSONDecoder().decode(LookupSettings.self, from: data) else { return .standard }
+        return settings
     }
 
     /// Distinct values already in the library, for the editor's suggestions.
