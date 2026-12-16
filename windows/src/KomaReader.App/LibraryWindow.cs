@@ -77,10 +77,20 @@ public sealed class LibraryWindow : Window
             </DataTemplate>
             """);
         grid.ContainerContentChanging += FillCell;
+        // Open on the second click's release: opening on the press let the release bring the
+        // library back in front of the new reader window.
         grid.DoubleTapped += (_, e) =>
         {
-            if ((e.OriginalSource as FrameworkElement)?.DataContext is LibraryBook book) Read(book);
+            if ((e.OriginalSource as FrameworkElement)?.DataContext is not LibraryBook book) return;
+            pendingOpen = book;
+            // In case the release never reaches the grid.
+            var fallback = DispatcherQueue.CreateTimer();
+            fallback.Interval = TimeSpan.FromMilliseconds(500);
+            fallback.IsRepeating = false;
+            fallback.Tick += (_, _) => OpenPending();
+            fallback.Start();
         };
+        grid.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => OpenPending()), handledEventsToo: true);
         grid.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter && grid.SelectedItem is LibraryBook book) { Read(book); e.Handled = true; }
@@ -415,6 +425,15 @@ public sealed class LibraryWindow : Window
     }
 
     // MARK: Actions
+
+    LibraryBook? pendingOpen;
+
+    void OpenPending()
+    {
+        if (pendingOpen is not { } book) return;
+        pendingOpen = null;
+        Read(book);
+    }
 
     void Read(LibraryBook book)
     {
