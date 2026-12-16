@@ -57,7 +57,7 @@ struct ReaderScreen: View {
     }
 
     /// The live row for this book (Favorite and Bookmarked can change while reading).
-    private var liveBook: Book { model.books.first { $0.id == state.book.id } ?? state.book }
+    private var liveBook: Book { model.book(id: state.book.id) ?? state.book }
 
     var body: some View {
         GeometryReader { geo in

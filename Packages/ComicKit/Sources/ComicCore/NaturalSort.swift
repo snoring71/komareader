@@ -13,7 +13,7 @@ import Foundation
 /// The rules do not depend on the device's language, so every device (and the Windows app)
 /// puts the pages of a book in the same order and a synced page number means the same page.
 public struct NaturalSortKey: Comparable, Sendable {
-    private enum Part: Equatable, Sendable {
+    enum Part: Equatable, Sendable {
         case symbol(UInt32)
         /// Digits without leading zeros.
         case number(String)
@@ -44,6 +44,53 @@ public struct NaturalSortKey: Comparable, Sendable {
 
     public init(_ string: String) {
         original = string
+        if let parts = Self.asciiParts(string) {
+            self.parts = parts
+            return
+        }
+        self.parts = Self.parts(string)
+    }
+
+    /// The parts of a plain ASCII string, worked out without Foundation's `folding`, which is
+    /// most of the cost of a key: file names and most titles are ASCII, and sorting a big
+    /// library makes thousands of keys. Gives exactly what `parts(_:)` gives for the same
+    /// string (folding ASCII only lowers the case of A to Z); nil for any other string.
+    static func asciiParts(_ string: String) -> [Part]? {
+        var parts: [Part] = []
+        parts.reserveCapacity(string.utf8.count)
+        var digitStart = -1
+        var allASCII = true
+        let read: Void? = string.utf8.withContiguousStorageIfAvailable { bytes in
+            func flush(_ end: Int) {
+                guard digitStart >= 0 else { return }
+                var start = digitStart
+                while start < end - 1, bytes[start] == 0x30 { start += 1 }
+                // A run of zeros is "0", as in `parts(_:)`.
+                parts.append(.number(String(decoding: bytes[start..<end], as: UTF8.self)))
+                digitStart = -1
+            }
+            for i in bytes.indices {
+                let byte = bytes[i]
+                guard byte < 0x80 else { allASCII = false; return }
+                if byte >= 0x30, byte <= 0x39 {
+                    if digitStart < 0 { digitStart = i }
+                    continue
+                }
+                flush(i)
+                switch byte {
+                case 0x41...0x5A: parts.append(.letter(UInt32(byte) + 0x20))
+                case 0x61...0x7A: parts.append(.letter(UInt32(byte)))
+                default: parts.append(.symbol(UInt32(byte)))
+                }
+            }
+            flush(bytes.count)
+        }
+        guard read != nil, allASCII else { return nil }
+        return parts
+    }
+
+    /// The parts of any string: folded for case, width and accents, then split into runs.
+    static func parts(_ string: String) -> [Part] {
         let folded = string.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
         var parts: [Part] = []
         var digits = ""
@@ -68,7 +115,7 @@ public struct NaturalSortKey: Comparable, Sendable {
             }
         }
         flush()
-        self.parts = parts
+        return parts
     }
 
     public static func < (a: NaturalSortKey, b: NaturalSortKey) -> Bool {
@@ -97,10 +144,40 @@ public extension Sequence where Element == String {
     func naturallySorted() -> [String] { naturallySorted(by: { $0 }) }
 }
 
+/// Sort keys kept by their text, for names that are sorted again and again: the library's
+/// titles, series and folders are sorted whenever the library changes, and most of them are
+/// the same as last time. Safe to use from any thread.
+public final class NaturalSortKeys: @unchecked Sendable {
+    private var keys: [String: NaturalSortKey] = [:]
+    private let lock = NSLock()
+
+    public init() {}
+
+    /// The key for `string`, made the first time it is asked for.
+    public func callAsFunction(_ string: String) -> NaturalSortKey {
+        if let key = lock.withLock({ keys[string] }) { return key }
+        let key = NaturalSortKey(string)
+        lock.withLock { keys[string] = key }
+        return key
+    }
+
+    /// Forgets every key (another library opened).
+    public func removeAll() {
+        lock.withLock { keys.removeAll() }
+    }
+}
+
 public extension Sequence {
     /// Sorts by a name in natural order, working out each element's sort key only once.
     func naturallySorted(by name: (Element) -> String) -> [Element] {
         map { (NaturalSortKey(name($0)), $0) }
+            .sorted { $0.0 < $1.0 }
+            .map(\.1)
+    }
+
+    /// The same, with keys from (and kept in) `keys`.
+    func naturallySorted(by name: (Element) -> String, keys: NaturalSortKeys) -> [Element] {
+        map { (keys(name($0)), $0) }
             .sorted { $0.0 < $1.0 }
             .map(\.1)
     }
