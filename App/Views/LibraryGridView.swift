@@ -372,6 +372,7 @@ struct LibraryGridView: View {
                     // the cells it had already made, and a tap in Select mode opened the book.
                     ForEach(books) { book in
                         BookCell(book: book, isSelected: selection.map { $0.contains(book.id) }) { toggle(book.id) }
+                            .dragSelectItem(book.id)
                             // The grid's order, for what the book's last page offers next (#83).
                             .environment(\.gridOrder, visible)
                             // A reading list keeps a book whose file went missing, dimmed (#83).
@@ -390,6 +391,12 @@ struct LibraryGridView: View {
                 .padding(.top, continueReading.isEmpty && upNext.isEmpty ? 16 : 10)
                 .padding(.trailing, letters == nil ? 0 : 14) // room for the letter index
               }
+              // In Select mode, a sideways drag over the grid picks a run of books, as in Photos.
+              .dragSelectHost(DragSelectTarget(
+                  isOn: selection != nil,
+                  order: { [visible] in visible.books.map(\.id) },
+                  selection: { selection ?? [] },
+                  setSelection: { if selection != nil { selection = $0 } }))
               // Long-press menus for every tile on the page, Continue Reading included (#71).
               .liftMenuHost()
             }
