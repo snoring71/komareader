@@ -19,7 +19,7 @@ jobs:
   test:
     name: Build and test (Windows)
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: windows
@@ -28,7 +28,29 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build
-        run: dotnet build KomaReader.slnx -c Release
-      - name: Test
-        run: dotnet test KomaReader.slnx -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: Test the data layer
+        run: dotnet test tests/KomaReader.Core.Tests -c Release --logger "console;verbosity=normal"
+
+      - name: Build the app
+        run: dotnet publish src/KomaReader.App -c Release -r win-x64 -p:Platform=x64 -o publish/KomaReader
+
+      # Starts the app on a made-up library and takes screenshots, to catch crashes at launch.
+      - name: Smoke test
+        shell: pwsh
+        run: ./scripts/smoke.ps1 -Exe "$PWD/publish/KomaReader/KomaReader.exe" -Out screenshots
+
+      - name: Upload screenshots
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-screenshots
+          path: windows/screenshots
+          if-no-files-found: ignore
+
+      # The app to try: unzip anywhere and run KomaReader.exe (Windows 10 1809 or later, x64).
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaReader-win-x64
+          path: windows/publish/KomaReader

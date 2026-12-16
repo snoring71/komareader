@@ -156,36 +156,47 @@ public sealed partial class RecordStore
     /// <summary>
     /// Every record in the folder. Conflict copies left by iCloud are merged into their record
     /// and deleted first. Records whose file has the same size and date as last time come from
-    /// memory, so a rescan of thousands of records is a directory listing.
+    /// memory, so a rescan of thousands of records is a directory listing; the rest are read in
+    /// parallel.
+    ///
+    /// With <paramref name="cloudOnly"/>, records that iCloud has not downloaded yet are not read
+    /// (reading one waits for its download): their paths are added to the list instead, and the
+    /// copy read last time, if any, is used meanwhile.
     /// </summary>
-    public List<BookRecord> AllRecords()
+    public List<BookRecord> AllRecords(List<string>? cloudOnly = null)
     {
         FoldConflictCopies();
-        var seen = new Dictionary<string, CachedRecord>();
-        var records = new List<BookRecord>();
         Dictionary<string, CachedRecord> known;
         lock (cacheLock) known = new(cache);
-        foreach (var path in JsonFiles(BooksDirectory))
+        var seen = new System.Collections.Concurrent.ConcurrentDictionary<string, CachedRecord>();
+        var skipped = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Parallel.ForEach(JsonFiles(BooksDirectory).ToList(), new ParallelOptions { MaxDegreeOfParallelism = 8 }, path =>
         {
             var name = Path.GetFileName(path);
             var file = new System.IO.FileInfo(path);
-            if (!file.Exists) continue;
-            if (known.TryGetValue(name, out var cached) && cached.Modified == file.LastWriteTimeUtc && cached.Size == file.Length)
+            if (!file.Exists) return;
+            known.TryGetValue(name, out var cached);
+            if (cached.Record is not null && cached.Modified == file.LastWriteTimeUtc && cached.Size == file.Length)
             {
                 seen[name] = cached;
-                records.Add(cached.Record);
-                continue;
+                return;
             }
-            if (ReadBytes(path) is not { } data || BookRecord.Parse(data) is not { } record) continue;
+            if (cloudOnly is not null && CloudFiles.IsCloudOnly(file))
+            {
+                skipped.Add(path);
+                if (cached.Record is not null) seen[name] = cached;
+                return;
+            }
+            if (ReadBytes(path) is not { } data || BookRecord.Parse(data) is not { } record) return;
             seen[name] = new CachedRecord(file.LastWriteTimeUtc, file.Length, record);
-            records.Add(record);
-        }
+        });
+        cloudOnly?.AddRange(skipped);
         lock (cacheLock)
         {
             cache.Clear();
             foreach (var (k, v) in seen) cache[k] = v;
         }
-        return records;
+        return seen.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Value.Record).ToList();
     }
 
     /// <summary>
@@ -194,10 +205,10 @@ public sealed partial class RecordStore
     /// is the one worked out from the path, else the lowest. Records whose file sizes disagree
     /// are left alone: one may be a path left behind by a move.
     /// </summary>
-    public List<BookRecord> ConsolidatedRecords()
+    public List<BookRecord> ConsolidatedRecords(List<string>? cloudOnly = null)
     {
         var result = new List<BookRecord>();
-        foreach (var group in AllRecords().GroupBy(r => r.File.Path.Normalize(NormalizationForm.FormC)))
+        foreach (var group in AllRecords(cloudOnly).GroupBy(r => r.File.Path.Normalize(NormalizationForm.FormC)))
         {
             if (group.Count() == 1) { result.Add(group.First()); continue; }
             var preferredId = StableId.Book(group.Key);
