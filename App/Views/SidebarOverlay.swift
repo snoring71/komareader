@@ -20,6 +20,8 @@ struct SidebarOverlay<Library: View, Sidebar: View>: View {
     /// Whether the current drag on the panel is sideways (decided at its start), so vertical
     /// scrolling in the sidebar is left alone.
     @State private var dragIsSideways: Bool?
+    /// Tells the sidebar's rows that a swipe, not a tap, just happened under the finger.
+    @State private var swipe = SidebarSwipe()
 
     private var travel: CGFloat { Self.width }
 
@@ -64,6 +66,7 @@ struct SidebarOverlay<Library: View, Sidebar: View>: View {
     private var panel: some View {
         // A full-height frosted sheet along the left edge, like a system slide-over sidebar.
         sidebar
+            .environment(\.sidebarSwipe, swipe)
             .frame(width: Self.width)
             .frame(maxHeight: .infinity)
             .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
@@ -95,11 +98,15 @@ struct SidebarOverlay<Library: View, Sidebar: View>: View {
                     dragIsSideways = abs(value.translation.width) > abs(value.translation.height)
                 }
                 guard dragIsSideways == true else { return }
+                // The panel slides with the finger, so the row under it stays under it and its
+                // button would fire on lift. Mark the swipe so the row ignores that tap.
+                swipe.noteSideways()
                 drag = min(0, value.translation.width)
             }
             .onEnded { value in
                 defer { dragIsSideways = nil }
                 guard isShown, dragIsSideways == true else { return }
+                swipe.noteSideways()
                 let closed = value.predictedEndTranslation.width < -travel / 2
                 finish(shown: !closed)
             }
@@ -118,6 +125,19 @@ struct SidebarOverlay<Library: View, Sidebar: View>: View {
     }
 }
 
+/// When the sidebar was last swiped sideways. A row's button still fires when the finger lifts
+/// after a swipe to close the sidebar, because the row moves with the finger; rows ask
+/// `isSwiping` first and do nothing if a swipe just happened. A time rather than a flag, so a
+/// cancelled drag can never leave the rows dead.
+final class SidebarSwipe {
+    private var lastSideways: Date = .distantPast
+
+    func noteSideways() { lastSideways = .now }
+
+    /// True during a sideways swipe on the panel and for a moment after the finger lifts.
+    var isSwiping: Bool { Date.now.timeIntervalSince(lastSideways) < 0.3 }
+}
+
 /// Opens and closes the sidebar from anywhere below the root view (the toolbar button).
 struct SidebarToggleAction {
     var toggle: () -> Void = {}
@@ -126,6 +146,7 @@ struct SidebarToggleAction {
 
 extension EnvironmentValues {
     @Entry var sidebarToggle = SidebarToggleAction()
+    @Entry var sidebarSwipe = SidebarSwipe()
 }
 
 /// The toolbar button that opens or closes the sidebar.

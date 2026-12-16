@@ -707,6 +707,28 @@ final class ScreenshotTests: XCTestCase {
                       "Clearing the search did not go back to the same spot")
     }
 
+    /// A swipe left over a sidebar row closes the sidebar without opening that row: the
+    /// panel slides with the finger, so the row's button used to fire on lift.
+    func testSidebarSwipeDoesNotPickRow() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo"]
+        app.launch()
+        XCTAssertTrue(app.buttons["book-Night Market 2"].waitForExistence(timeout: 90), "Demo library did not appear")
+        sleep(1)
+
+        openSidebar(app)
+        let favorites = app.buttons["sidebar-Favorites"].firstMatch
+        XCTAssertTrue(favorites.waitForExistence(timeout: 5), "No Favorites row")
+        let start = favorites.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -250, dy: 0)))
+        sleep(1)
+        XCTAssertFalse(app.buttons["sidebar-close"].firstMatch.isHittable, "The swipe did not close the sidebar")
+
+        openSidebar(app)
+        XCTAssertTrue(app.buttons["sidebar-All Books"].firstMatch.isSelected, "The swipe picked the row under the finger")
+        XCTAssertFalse(app.buttons["sidebar-Favorites"].firstMatch.isSelected, "The swipe picked the row under the finger")
+    }
+
     /// Picks a sidebar row by its label.
     private func go(to row: String, in app: XCUIApplication) {
         openSidebar(app)

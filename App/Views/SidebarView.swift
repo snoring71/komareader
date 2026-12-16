@@ -11,6 +11,8 @@ struct SidebarView: View {
     @State private var renamingList: String?
     @State private var deletingList: String?
     @Environment(\.sidebarToggle) private var sidebarToggle
+    /// A swipe to close the sidebar must not pick the row it started on.
+    @Environment(\.sidebarSwipe) private var swipe
     /// Where each Libraries row is on screen, and the scroll view's height, so a row tapped
     /// in All Libraries stays under the finger while the rows above it change (#158).
     @State private var libraryRowTops: [String: CGFloat] = [:]
@@ -104,6 +106,7 @@ struct SidebarView: View {
             ForEach(model.libraries) { entry in
                 let shown = !hidden.contains(entry.id)
                 Button {
+                    guard !swipe.isSwiping else { return }
                     // Showing or hiding a library adds or removes pins, lists and tags above
                     // this section, which pushed the tapped row off screen. Scroll so it stays
                     // where it was: anchor y = top / (height - row height) puts it back exactly.
@@ -201,6 +204,7 @@ struct SidebarView: View {
                     }
             }
             Button {
+                guard !swipe.isSwiping else { return }
                 model.smartEditor = .init(listId: nil, filter: LibraryFilter(rules: [.init(.status, .isAnyOf, ["unread"])]))
             } label: {
                 HStack(spacing: 10) {
@@ -320,6 +324,7 @@ struct SidebarView: View {
     private func row(_ item: SidebarItem, count: Int?) -> some View {
         let selected = (model.selection ?? .all) == item
         return Button {
+            guard !swipe.isSwiping else { return }
             if selected { sidebarToggle.close() } else { model.selection = item }
         } label: {
             HStack(spacing: 10) {
