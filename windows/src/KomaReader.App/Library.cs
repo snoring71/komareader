@@ -173,7 +173,7 @@ public sealed class Library : IDisposable
         var record = LibraryBooks.RecordFor(book);
         change(record);
         book.Record = Store.Write(record);
-        Changed?.Invoke(false, [book]);
+        Changed?.Invoke(false, new[] { book });
     }
 
     public void SaveProgress(LibraryBook book, int page, int pageCount, bool finished)

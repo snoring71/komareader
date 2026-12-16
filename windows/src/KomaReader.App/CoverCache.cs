@@ -152,7 +152,7 @@ public sealed class CoverCache
             ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
         using var output = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output,
-            [new KeyValuePair<string, BitmapTypedValue>("ImageQuality", new BitmapTypedValue(0.85, Windows.Foundation.PropertyType.Single))]);
+            new BitmapPropertySet { ["ImageQuality"] = new BitmapTypedValue(0.85, Windows.Foundation.PropertyType.Single) });
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform.Bounds.Width, transform.Bounds.Height, 96, 96,
             pixels.DetachPixelData());
         await encoder.FlushAsync();
