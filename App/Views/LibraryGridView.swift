@@ -203,7 +203,7 @@ struct LibraryGridView: View {
             // By the first author's name in natural order, then by series and volume.
             // Keys made once per book: a sort compares each book many times.
             let keys = books.map { $0.authors.first.map(NaturalSortKey.init) }
-            let order = books.map(BookOrderKeys.init)
+            let order = books.map { BookOrderKeys($0) }
             return books.indices.sorted { a, b in
                 switch (keys[a], keys[b]) {
                 case let (x?, y?):
