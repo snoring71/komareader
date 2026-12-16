@@ -171,7 +171,11 @@ struct ReaderScreen: View {
         // Night modes can follow the system appearance (#118).
         .onAppear { state.darkAppearance = colorScheme == .dark }
         .onChange(of: colorScheme) { _, scheme in state.darkAppearance = scheme == .dark }
-        .background { keyCommands }
+        // On a view of its own: one more modifier here was too much for the type checker.
+        .background {
+            keyCommands
+                .modifier(ReadingHistoryTracking(state: state, showingCover: showingCover, closing: closing))
+        }
         // The time and battery show with the controls, and go with them (#170).
         .statusBarHidden(!state.showChrome)
         .persistentSystemOverlays(state.showChrome ? .automatic : .hidden)
@@ -271,18 +275,6 @@ struct ReaderScreen: View {
         }
         .onChange(of: state.closeRequested) { _, requested in
             if requested { closeBySwipe() }
-        }
-        // Reading history (#181): past the cover counts as reading; leaving the app ends the
-        // session, and coming back starts another.
-        .onChange(of: showingCover) { _, shown in
-            if !shown { model.noteReading(state, wasFinished: state.book.finished) }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                model.readingHistory.endReading()
-            } else if phase == .active, !showingCover, !closing {
-                model.noteReading(state, wasFinished: state.book.finished, resumed: true)
-            }
         }
         // Back from the first page, by a tap or a swipe: the pager has turned to its copy of
         // the cover, and the reader's cover replaces it at once. Fading it in over an
@@ -753,5 +745,29 @@ private struct BookmarkTicks: View {
         .frame(height: 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Reading history (#181): past the cover counts as reading; leaving the app ends the session,
+/// and coming back starts another.
+private struct ReadingHistoryTracking: ViewModifier {
+    let state: ReaderState
+    let showingCover: Bool
+    let closing: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: showingCover) { _, shown in
+                if !shown { model.noteReading(state, wasFinished: state.book.finished) }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    model.readingHistory.endReading()
+                } else if phase == .active, !showingCover, !closing {
+                    model.noteReading(state, wasFinished: state.book.finished, resumed: true)
+                }
+            }
     }
 }
