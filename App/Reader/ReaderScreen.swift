@@ -171,7 +171,11 @@ struct ReaderScreen: View {
         // Night modes can follow the system appearance (#118).
         .onAppear { state.darkAppearance = colorScheme == .dark }
         .onChange(of: colorScheme) { _, scheme in state.darkAppearance = scheme == .dark }
-        .background { keyCommands }
+        // On a view of its own: one more modifier here was too much for the type checker.
+        .background {
+            keyCommands
+                .modifier(ReadingHistoryTracking(state: state, showingCover: showingCover, closing: closing))
+        }
         // The time and battery show with the controls, and go with them (#170).
         .statusBarHidden(!state.showChrome)
         .persistentSystemOverlays(state.showChrome ? .automatic : .hidden)
@@ -222,6 +226,8 @@ struct ReaderScreen: View {
             }
             state.onPageChange = { [weak appModel] page, finished in
                 appModel?.saveProgress(bookId: bookId, page: page, pageCount: count, finished: finished)
+                // Reading history (#181): the reader's own moves count as reading.
+                appModel?.noteReading(readerState, wasFinished: wasFinished)
                 // Turning the page answers the hand-off question too.
                 if handOffPrompt.wrappedValue != nil { handOffPrompt.wrappedValue = nil }
                 // A Read book, turned to any page but the last: ask whether to read it again.
@@ -243,11 +249,13 @@ struct ReaderScreen: View {
             // reading (see onDisappear).
             if !showingCover {
                 model.saveProgress(bookId: bookId, page: state.currentPage, pageCount: count, finished: state.isOnLastScreen && state.spreads.count > 1)
+                model.noteReading(state, wasFinished: wasFinished)
             }
             state.prefetch()
         }
         .onDisappear {
             state.cancel()
+            model.endReading(state)
             // Closing anywhere but the cover counts as reading, even on the first page. From
             // the cover nothing is saved: an unread book stays unread, and a book read before
             // keeps the page it was left on.
@@ -393,6 +401,8 @@ struct ReaderScreen: View {
                     askingRestart = false
                     model.saveProgress(bookId: state.book.id, page: state.currentPage, pageCount: state.pageCount,
                                        finished: false, keepFinished: false)
+                    // Finishing it again counts in the stats (#181).
+                    model.readingHistory.noteReadingAgain()
                 } label: {
                     // Inverse text on the black or white accent glass (#55).
                     Text("Yes").foregroundStyle(Color.onAccent)
@@ -735,5 +745,29 @@ private struct BookmarkTicks: View {
         .frame(height: 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Reading history (#181): past the cover counts as reading; leaving the app ends the session,
+/// and coming back starts another.
+private struct ReadingHistoryTracking: ViewModifier {
+    let state: ReaderState
+    let showingCover: Bool
+    let closing: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: showingCover) { _, shown in
+                if !shown { model.noteReading(state, wasFinished: state.book.finished) }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    model.readingHistory.endReading()
+                } else if phase == .active, !showingCover, !closing {
+                    model.noteReading(state, wasFinished: state.book.finished, resumed: true)
+                }
+            }
     }
 }

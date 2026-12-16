@@ -137,5 +137,9 @@ struct SidebarButton: ToolbarContent {
             Button("Sidebar", systemImage: "sidebar.left") { sidebarToggle.toggle() }
                 .accessibilityIdentifier("sidebar-toggle")
         }
+        // Reading history and stats, from every library (#181).
+        ToolbarItem(placement: .topBarLeading) {
+            ReadingStatsButton()
+        }
     }
 }

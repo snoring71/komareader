@@ -21,6 +21,7 @@ Comic Reader/
     books/<bookId>.json             one record per book
     covers/<bookId>.jpg             default cover (first page, about 1200 px tall)
     covers/<bookId>.custom.jpg      cover edited by the user, if any
+  History/<deviceId>/<yyyy-MM>.json reading sessions, one folder per device
 ```
 
 ## settings.json
@@ -34,8 +35,8 @@ Comic Reader/
 
 Settings that follow the user to every device, in groups: `bookDefaults` (Book Defaults and
 saved looks), `fileNames` (how series, numbers and authors are read from file names),
-`libraryAppearance` (cover shape, corners, shadow) and `reading` (Show Cover First, page-turn
-sound and haptics). A setting left at its built-in value is absent. Each group changes as a
+`libraryAppearance` (cover shape, corners, shadow), `reading` (Show Cover First, page-turn
+sound and haptics) and `readingGoals` (`stats.yearlyBooksGoal`, `stats.dailyMinutesGoal`). A setting left at its built-in value is absent. Each group changes as a
 whole: merge two copies group by group, keeping whichever has the later `updatedAt`. Keep
 groups you do not know as they are. Settings about one device (Wi-Fi-only cover making, grid
 size, pinned items) are not here.
@@ -208,6 +209,36 @@ device does not bring it back.
   crop. `link` is `mirrored`, `same` or `separate`: how the two crops were tied while editing.
 - Dates are ISO 8601 in UTC; writers should include milliseconds.
 - Groups that have never been set are left out.
+
+## History/<deviceId>/<yyyy-MM>.json
+
+Reading sessions, for reading history and stats. Each device writes only the files in its own
+folder (named by its device id, the same key as in `progress`), one file per month (UTC, by the
+session's `start`), so no two devices write the same file. Read every device's folder to see
+all reading, from every library.
+
+```json
+{ "schema": 1, "device": "ipad-1a2b3c4d", "deviceName": "iPad",
+  "sessions": [
+    { "id": "6F1C...", "libraryId": "20E7415A-...", "bookId": "D0E63AF5-...",
+      "title": "Saga 001", "series": "Saga", "number": "1",
+      "start": "2026-12-16T20:01:00.000Z", "end": "2026-12-16T20:40:12.000Z",
+      "seconds": 1830, "pages": 42, "fromPage": 0, "toPage": 41, "pageCount": 44,
+      "finished": false } ] }
+```
+
+- A session runs from opening a book (or coming back to the app with it open) to closing it
+  (or leaving the app). `seconds` is time spent reading: a pause on one page counts for at
+  most five minutes. `pages` is how many different pages were on screen.
+- `finished` is true for the session in which the book's last page was reached while the book
+  was not already read. Marking a book as read by hand writes no session.
+- `title`, `series` and `number` are what the book was called at the time, so a session can be
+  shown after its book or library is gone.
+- A session may be written more than once while it goes on; keep the copy with the later `end`
+  (sessions are matched by `id`).
+- `deleted` (optional) lists ids of sessions the user deleted on that device, which may be in
+  any device's files. Leave every listed session out. Merge two copies of a file by joining
+  their `deleted` lists.
 
 ## Ids
 

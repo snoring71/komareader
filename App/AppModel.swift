@@ -122,6 +122,8 @@ final class AppModel {
     }
     /// The book whose Book Info sheet is showing in the library.
     var bookInfo: BookRef?
+    /// Reading stats, from the top bar (#181).
+    var statsShown = false
     /// The books whose tags are being edited from the library: one from its long-press menu, or
     /// the selection in Select mode (#64).
     var tagEditor: TagEditorRequest?
@@ -446,6 +448,8 @@ final class AppModel {
     @ObservationIgnored let settingsSync = SettingsSync()
     /// Backups of the app's data (#167).
     let backups = AppBackup()
+    /// Reading sessions on every device, from every library, for the stats (#181).
+    let readingHistory = ReadingHistory(deviceId: DeviceIdentity.current(platformPrefix: "ipad"))
     /// Records, covers and lists that arrived from other devices, applied together (#138).
     @ObservationIgnored private var pendingSync = CloudSync.Changes()
     @ObservationIgnored private var pendingSyncTask: Task<Void, Never>?
@@ -884,6 +888,7 @@ final class AppModel {
             self.libraryName = folderName
             self.store = store
             self.index = index
+            readingHistory.attach(dataRoot: dataRoot)
             let covers = CoverService(store: store, thumbnailDirectory: cacheRoot.appendingPathComponent("Thumbnails/\(store.info.libraryId)", isDirectory: true))
             await covers.setHandler { [weak self] id, url in
                 Task { @MainActor in
@@ -2630,6 +2635,8 @@ extension AppModel {
         pendingSync.tags = pendingSync.tags || changes.tags
         pendingSync.lists = pendingSync.lists || changes.lists
         if changes.settings { settingsSync.pull() }
+        // Another device's reading history (#181), for the stats if they have been looked at.
+        if changes.history, readingHistory.isLoaded { readingHistory.reload() }
         guard pendingSyncTask == nil else { return }
         pendingSyncTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
@@ -2946,6 +2953,7 @@ extension AppModel {
             }
         }
         parts = Dictionary(uniqueKeysWithValues: opened.map { ($0.entry.id, $0) })
+        readingHistory.attach(dataRoot: dataRoot)
         let allCovers = opened.map(\.covers)
         coverPolicy.onChange = { allowed in
             for covers in allCovers { Task { await covers.setAllowsCloudDownloads(allowed) } }
@@ -3127,5 +3135,78 @@ extension AppModel {
             return fileURL(for: other).map(CloudFiles.isInCloud) == true
         }
         if !done.isEmpty { removeDownloads(Set(done.map(\.id))) }
+    }
+}
+
+// MARK: - Reading history (#181)
+
+extension AppModel {
+    /// A book as the reading history knows it: its library's data folder id and its own id
+    /// there, the same in one library or All Libraries.
+    func historyBook(_ book: Book, pageCount: Int, wasFinished: Bool) -> ReadingHistory.BookRef? {
+        guard let libraryId = storeFor(book.id)?.info.libraryId else { return nil }
+        let info = (books.first { $0.id == book.id } ?? book).info
+        return ReadingHistory.BookRef(libraryId: libraryId, bookId: ownId(book.id), title: book.title,
+                                      series: info.series, number: info.number, authors: info.authors, pageCount: pageCount,
+                                      wasFinished: wasFinished)
+    }
+
+    /// The authors of the history's books as their libraries have them now (by
+    /// `ReadingSession.bookKey`), so an author added after the book was read counts (#181).
+    /// From each library's index on this device: open ones as they are, others read from disk.
+    func historyAuthors(_ sessions: [ReadingSession]) async -> [String: [String]] {
+        var wanted: [String: Set<String>] = [:]
+        for session in sessions { wanted[session.libraryId, default: []].insert(session.bookId) }
+        var open: [String: LibraryIndex] = [:]
+        if let store, let index { open[store.info.libraryId] = index }
+        for part in parts.values { open[part.store.info.libraryId] = part.index }
+        let jobs = wanted.map { (libraryId: $0.key, ids: Array($0.value), index: open[$0.key]) }
+        return await Task.detached(priority: .userInitiated) {
+            var result: [String: [String]] = [:]
+            for job in jobs {
+                var index = job.index
+                if index == nil {
+                    let url = URL.applicationSupportDirectory.appendingPathComponent("Index/\(job.libraryId).sqlite")
+                    if FileManager.default.fileExists(atPath: url.path) { index = try? LibraryIndex(url: url) }
+                }
+                guard let index, let books = try? index.books(ids: job.ids) else { continue }
+                for book in books { result[job.libraryId + "/" + book.id] = book.authors }
+            }
+            return result
+        }.value
+    }
+
+    /// The cover of a book in the history, from any library: this device's thumbnail if it
+    /// made one, else the cover in the library's data folder.
+    nonisolated static func historyCover(libraryId: String, bookId: String, dataRoot: URL?) -> URL? {
+        let fm = FileManager.default
+        let thumbnail = URL.cachesDirectory.appendingPathComponent("Thumbnails/\(libraryId)/\(bookId).jpg")
+        if fm.fileExists(atPath: thumbnail.path) { return thumbnail }
+        guard let dataRoot else { return nil }
+        let covers = dataRoot.appendingPathComponent("Libraries/\(libraryId)/covers", isDirectory: true)
+        for name in ["\(bookId).custom.jpg", "\(bookId).jpg"] {
+            let url = covers.appendingPathComponent(name)
+            if fm.fileExists(atPath: url.path) { return url }
+        }
+        return nil
+    }
+}
+
+extension AppModel {
+    /// Tells the reading history what the reader shows (#181). `wasFinished`: the book was
+    /// Read when the reader opened it, so reaching its end again doesn't count as finishing.
+    /// The reader of `state`'s book closed: its session ends.
+    func endReading(_ state: ReaderState) {
+        guard let ref = historyBook(state.book, pageCount: state.pageCount, wasFinished: false) else {
+            readingHistory.endReading()
+            return
+        }
+        readingHistory.endReading(libraryId: ref.libraryId, bookId: ref.bookId)
+    }
+
+    func noteReading(_ state: ReaderState, wasFinished: Bool, resumed: Bool = false) {
+        guard let ref = historyBook(state.book, pageCount: state.pageCount, wasFinished: wasFinished) else { return }
+        readingHistory.noteReading(ref, pages: state.currentPages, finished: state.isOnLastScreen && state.spreads.count > 1,
+                                   resumed: resumed)
     }
 }

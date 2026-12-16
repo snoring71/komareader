@@ -243,6 +243,11 @@ public final class LibraryIndex: @unchecked Sendable {
             .naturallySorted(by: \.relativePath)
     }
 
+    /// The books with these ids (any that are not in the index are left out).
+    public func books(ids: [String]) throws -> [Book] {
+        try db.read { db in try Book.fetchAll(db, keys: ids) }
+    }
+
     public func book(id: String) throws -> Book? {
         try db.read { db in try Book.fetchOne(db, key: id) }
     }

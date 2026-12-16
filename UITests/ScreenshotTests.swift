@@ -595,6 +595,63 @@ final class ScreenshotTests: XCTestCase {
         save(app, "26e-reader-next-book-opened")
     }
 
+    /// Reading history and stats (#181): reading a book is recorded, and the stats screen
+    /// shows it with the demo library's months of reading on other devices.
+    func testReadingStats() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo"]
+        app.launch()
+        let book = app.buttons["book-Night Market 1"].firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 90), "Demo library did not appear")
+        sleep(3)
+
+        // Read a few pages.
+        book.tap()
+        XCTAssertTrue(app.otherElements["reader-page"].firstMatch.waitForExistence(timeout: 20), "Reader did not open")
+        sleep(2)
+        for _ in 0..<4 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            sleep(2)
+        }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let close = app.buttons["reader-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 3), "No close button")
+        close.tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        sleep(1)
+
+        let button = app.buttons["reading-stats"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "No Reading Stats button in the top bar")
+        button.tap()
+        let today = app.descendants(matching: .any)["stats-today"].firstMatch
+        XCTAssertTrue(today.waitForExistence(timeout: 10), "Stats did not open")
+        XCTAssertFalse(today.label.contains(" 0 pages"), "Today's reading wasn't recorded: \(today.label)")
+        sleep(2)
+        save(app, "30-stats-overview")
+
+        app.segmentedControls["stats-metric"].buttons["Time"].firstMatch.tap()
+        sleep(1)
+        app.swipeUp()
+        sleep(1)
+        save(app, "30b-stats-overview-charts")
+
+        app.segmentedControls["stats-tabs"].buttons["History"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["stats-history"].firstMatch.waitForExistence(timeout: 5), "No history list")
+        XCTAssertTrue(app.staticTexts["Night Market 1"].firstMatch.waitForExistence(timeout: 5), "The book just read isn't in the history")
+        sleep(1)
+        save(app, "31-stats-history")
+
+        app.segmentedControls["stats-tabs"].buttons["Year"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["review-card"].firstMatch.waitForExistence(timeout: 5), "No year in review card")
+        sleep(2)
+        save(app, "32-stats-year-review")
+
+        app.buttons["stats-goals"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["goal-yearly"].firstMatch.waitForExistence(timeout: 5), "No goals sheet")
+        sleep(1)
+        save(app, "33-stats-goals")
+    }
+
     /// Each library view keeps its scroll position when the user goes to another view and
     /// back (#105).
     func testScrollPositionIsKept() throws {

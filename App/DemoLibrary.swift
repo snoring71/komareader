@@ -30,6 +30,7 @@ enum DemoLibrary {
         }
         makeMany(extraBooks, in: root.appendingPathComponent("More", isDirectory: true))
         seedOtherDevices(folderName: root.lastPathComponent)
+        seedHistory(folderName: root.lastPathComponent)
         return root
     }
 
@@ -85,6 +86,58 @@ enum DemoLibrary {
             var tagged = BookRecord(bookId: StableID.book(path: path), file: .init(path: path, size: nil, modified: nil))
             tagged.tags = .init(value: tags)
             try? store.write(tagged)
+        }
+    }
+
+    /// Some months of reading on two other devices, so the stats screen has something to show
+    /// (#181). The same every run: the numbers come from a fixed sequence, not chance.
+    private static func seedHistory(folderName: String) {
+        guard let store = try? RecordStore.open(dataRoot: dataRoot, folderName: folderName) else { return }
+        let history = ReadingHistoryStore(dataRoot: dataRoot)
+        let books: [(series: String, volume: Int)] = [
+            ("Starfall", 1), ("Starfall", 2), ("Starfall", 3), ("Harbor Lights", 1), ("Harbor Lights", 2),
+            ("Night Market", 1), ("Night Market", 2), ("Paper Moon", 1),
+        ]
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        var seed: UInt64 = 181
+        func next(_ range: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(max(1, range)))
+        }
+        var files: [URL: ReadingHistoryFile] = [:]
+        var bookIndex = 0
+        // From about seven months ago up to yesterday, so today starts empty.
+        for back in stride(from: 210, through: 1, by: -1) {
+            // Gaps now and then, and a run of days in a row toward the end for a streak.
+            if back > 9, next(10) < 4 { continue }
+            guard let day = calendar.date(byAdding: .day, value: -back, to: today) else { continue }
+            let sessions = 1 + next(2)
+            for part in 0..<sessions {
+                let book = books[bookIndex % books.count]
+                let hour = part == 0 ? 20 + next(3) : 7 + next(4)
+                guard let start = calendar.date(bySettingHour: hour, minute: next(60), second: 0, of: day) else { continue }
+                let minutes = 8 + next(40)
+                let pages = min(8, 2 + minutes / 6)
+                let finished = next(3) == 0
+                if finished { bookIndex += 1 }
+                let device = back % 3 == 0 ? "mac-demo" : "iphone-demo"
+                let path = "\(book.series)/\(book.series) \(book.volume)"
+                let session = ReadingSession(id: "demo-\(back)-\(part)", libraryId: store.info.libraryId,
+                                             bookId: StableID.book(path: path), title: "\(book.series) \(book.volume)",
+                                             series: book.series, number: String(book.volume), start: start,
+                                             end: start.addingTimeInterval(Double(minutes * 60)), seconds: minutes * 60,
+                                             pages: pages, fromPage: 0, toPage: pages - 1, pageCount: 8, finished: finished)
+                let url = history.fileURL(device: device, for: start)
+                var file = files[url] ?? ReadingHistoryFile(device: device, deviceName: device == "mac-demo" ? "Mac" : "iPhone")
+                file.upsert(session)
+                files[url] = file
+            }
+        }
+        let encoder = RecordCoding.encoder()
+        for (url, file) in files {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? encoder.encode(file).write(to: url, options: .atomic)
         }
     }
 
