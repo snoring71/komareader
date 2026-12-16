@@ -80,7 +80,7 @@ public sealed class Library : IDisposable
             {
                 // First load: show the books before their records are read.
                 Books = LibraryBooks.Join(files, []);
-                Changed?.Invoke(true, []);
+                Changed?.Invoke(true, Array.Empty<LibraryBook>());
             }
         }
         var cloudOnly = new List<string>();
