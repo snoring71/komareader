@@ -2,6 +2,7 @@ using KomaReader.Core;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
@@ -154,7 +155,9 @@ public sealed class LibraryWindow : Window
             status.Text = $"Could not open the library: {e.Message}";
             return;
         }
-        library.Changed += ShowGrid;
+        covers = new CoverCache(library);
+        covers.Ready += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
+        library.Changed += (structural, changed) => ShowGrid(userAction: false, changed);
         await library.ReloadAsync();
         OpenFromCommandLine();
     }
@@ -241,8 +244,17 @@ public sealed class LibraryWindow : Window
     // MARK: Grid
 
     readonly Grid page = new();
+    CoverCache? covers;
+    List<LibraryBook> shown = [];
 
-    void ShowGrid()
+    void ShowGrid() => ShowGrid(userAction: true, []);
+
+    /// <summary>
+    /// Shows the books of the current section and search. When the same books show as before
+    /// (another device's change, or this PC saving progress), only the changed cells are redrawn,
+    /// so the grid keeps its place and nothing flickers.
+    /// </summary>
+    void ShowGrid(bool userAction, IReadOnlyCollection<LibraryBook> changed)
     {
         if (!ReferenceEquals(nav.Content, page)) nav.Content = page;
         if (library is null) return;
@@ -271,14 +283,92 @@ public sealed class LibraryWindow : Window
         };
         status.Text = (list.Count == 1 ? "1 book" : $"{list.Count:N0} books")
             + (library.PendingDownloads > 0 ? $" · getting {library.PendingDownloads:N0} records from iCloud…" : "");
-        var selected = grid.SelectedItems.OfType<LibraryBook>().Select(b => b.BookId).ToHashSet();
+
+        if (!userAction && list.Count == shown.Count && list.Where((b, i) => !ReferenceEquals(b, shown[i])).Any() == false)
+        {
+            foreach (var book in changed) Refresh(book);
+            return;
+        }
+        var offset = userAction ? 0 : Scroller?.VerticalOffset ?? 0;
+        var selected = grid.SelectedItems.OfType<LibraryBook>().ToHashSet();
+        shown = list;
         grid.ItemsSource = list;
-        foreach (var book in list.Where(b => selected.Contains(b.BookId))) grid.SelectedItems.Add(book);
+        foreach (var book in list.Where(selected.Contains)) grid.SelectedItems.Add(book);
+        if (offset > 0)
+        {
+            grid.UpdateLayout();
+            Scroller?.ChangeView(null, offset, null, disableAnimation: true);
+        }
+    }
+
+    ScrollViewer? scroller;
+    ScrollViewer? Scroller => scroller ??= FindScroller(grid);
+
+    static ScrollViewer? FindScroller(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer sv) return sv;
+            if (FindScroller(child) is { } found) return found;
+        }
+        return null;
+    }
+
+    void Refresh(LibraryBook book)
+    {
+        if (grid.ContainerFromItem(book) is SelectorItem { ContentTemplateRoot: StackPanel cell }) Fill(cell, book, withCover: true);
+    }
+
+    void RefreshCover(string bookId)
+    {
+        bitmaps.Remove(bookId);
+        var book = shown.FirstOrDefault(b => b.BookId == bookId);
+        if (book is not null) Refresh(book);
+    }
+
+    // Decoded covers, newest use last, so cells scrolled back into view or redrawn after a resize
+    // show their cover at once instead of loading it again.
+    readonly Dictionary<string, (BitmapImage Image, long Used)> bitmaps = [];
+    long uses;
+
+    BitmapImage? Bitmap(LibraryBook book)
+    {
+        if (covers?.Get(book) is not { } path) return null;
+        var width = (int)(BaseWidth * settings.GridScale * (Content?.XamlRoot?.RasterizationScale ?? 1));
+        if (bitmaps.TryGetValue(book.BookId, out var entry) && entry.Image.DecodePixelWidth >= width)
+        {
+            bitmaps[book.BookId] = (entry.Image, ++uses);
+            return entry.Image;
+        }
+        var image = new BitmapImage { DecodePixelWidth = width, DecodePixelType = DecodePixelType.Physical, UriSource = new Uri(path) };
+        bitmaps[book.BookId] = (image, ++uses);
+        if (bitmaps.Count > 800)
+        {
+            foreach (var old in bitmaps.OrderBy(p => p.Value.Used).Take(200).Select(p => p.Key).ToList()) bitmaps.Remove(old);
+        }
+        return image;
     }
 
     void FillCell(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.InRecycleQueue || args.Item is not LibraryBook book || args.ItemContainer.ContentTemplateRoot is not StackPanel cell) return;
+        if (args.Phase == 0)
+        {
+            // Text first; the cover comes in the next phase, which is skipped while the
+            // scroll bar is dragged quickly, so scrolling stays smooth.
+            Fill(cell, book, withCover: bitmaps.ContainsKey(book.BookId));
+            args.RegisterUpdateCallback(1, FillCell);
+        }
+        else
+        {
+            Fill(cell, book, withCover: true);
+        }
+        args.Handled = true;
+    }
+
+    void Fill(StackPanel cell, LibraryBook book, bool withCover)
+    {
         var scale = settings.GridScale;
         cell.Width = BaseWidth * scale;
         var art = (Grid)cell.Children[0];
@@ -291,22 +381,16 @@ public sealed class LibraryWindow : Window
         var title = (TextBlock)cell.Children[1];
 
         title.Text = book.Title;
+        // Two lines' room for every title, so covers in a row line up.
+        title.Height = title.FontSize * 1.33 * 2 + 2;
         placeholder.Text = book.Title;
         heart.Visibility = book.IsFavorite ? Visibility.Visible : Visibility.Collapsed;
         bar.Visibility = book.IsInProgress ? Visibility.Visible : Visibility.Collapsed;
         fill.Width = BaseWidth * scale * book.Fraction;
         image.Opacity = book.IsFinished ? 0.55 : 1;
-        image.Source = null;
-
-        if (library?.Store.ExistingCoverPath(book.BookId) is { } cover)
-        {
-            image.Source = new BitmapImage
-            {
-                UriSource = new Uri(cover),
-                DecodePixelWidth = (int)(BaseWidth * scale * 2),
-                DecodePixelType = DecodePixelType.Logical,
-            };
-        }
+        var bitmap = withCover ? Bitmap(book) : null;
+        image.Source = bitmap;
+        placeholder.Visibility = bitmap is null ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(cell, book.File.RelativePath);
     }
 
@@ -314,6 +398,7 @@ public sealed class LibraryWindow : Window
     {
         settings.GridScale = Math.Clamp(settings.GridScale * factor, 0.6, 2.2);
         settings.Save();
+        bitmaps.Clear();
         ShowGrid();
     }
 
@@ -321,7 +406,8 @@ public sealed class LibraryWindow : Window
 
     void Read(LibraryBook book)
     {
-        if (library is not null) ReaderWindow.Show(library, book);
+        // After the click that asked for it is done, so the new window stays on top.
+        if (library is { } lib) DispatcherQueue.TryEnqueue(() => ReaderWindow.Show(lib, book));
     }
 
     MenuFlyout ContextMenu(LibraryBook book)
@@ -358,6 +444,6 @@ public sealed class LibraryWindow : Window
             try { action(b); }
             catch (IOException) { }
         }
-        ShowGrid();
+        ShowGrid(userAction: false, books);
     }
 }

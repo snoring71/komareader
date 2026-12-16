@@ -9,20 +9,8 @@ public sealed class LibraryBook(ScannedBook file, string bookId, BookRecord? rec
     public string BookId { get; } = bookId;
     public BookRecord? Record { get; set; } = record;
 
-    /// <summary>The user's title, else "Series Number", else the file name.</summary>
-    public string Title
-    {
-        get
-        {
-            var online = Record?.Online?.Values;
-            var meta = Record?.Metadata;
-            if (meta?.Title is { Length: > 0 } title) return title;
-            var series = meta?.Series ?? online?.Series;
-            var number = meta?.Number ?? online?.Number;
-            if (series is { Length: > 0 }) return number is { Length: > 0 } ? $"{series} {number}" : series;
-            return File.Title;
-        }
-    }
+    /// <summary>What the library shows under the cover: the file name, as on the iPad.</summary>
+    public string Title => File.Title;
 
     public (string Device, Progress Progress)? Latest => Record?.LatestProgress;
 

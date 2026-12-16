@@ -48,11 +48,13 @@ public sealed class ReaderWindow : Window
         if (Open.TryGetValue(book.BookId, out var existing))
         {
             existing.Activate();
+            existing.AppWindow.MoveInZOrderAtTop();
             return;
         }
         var window = new ReaderWindow(library, book);
         Open[book.BookId] = window;
         window.Activate();
+        window.AppWindow.MoveInZOrderAtTop();
     }
 
     ReaderWindow(Library library, LibraryBook book)

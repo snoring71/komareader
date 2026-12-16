@@ -67,7 +67,7 @@ public sealed class LayoutAndScanTests : IDisposable
             Metadata = new Metadata { Series = "Saga", Number = "1", UpdatedAt = DateTimeOffset.UnixEpoch },
         };
         var books = LibraryBooks.Join([other, file], [record]);
-        Assert.Equal(["Saga 1", "Saga 002"], books.Select(b => b.Title));
+        Assert.Equal(["Saga 001", "Saga 002"], books.Select(b => b.Title));
         Assert.Equal(record.BookId, books[0].BookId);
         Assert.Equal(StableId.Book("Saga/Saga 002.cbz"), books[1].BookId);
     }

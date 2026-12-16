@@ -18,8 +18,12 @@ public sealed class Library : IDisposable
     public List<LibraryBook> Books { get; private set; } = [];
     public SyncedSettings? Shared { get; private set; }
 
-    /// <summary>Raised on the UI thread when books or their records change.</summary>
-    public event Action? Changed;
+    /// <summary>
+    /// Raised on the UI thread when books or their records change. The flag is true when books
+    /// came or went; otherwise only the books listed changed (their objects are kept, with new
+    /// records), so the library can redraw just those.
+    /// </summary>
+    public event Action<bool, IReadOnlyCollection<LibraryBook>>? Changed;
 
     readonly DispatcherQueue dispatcher;
     FileSystemWatcher? recordWatcher, folderWatcher;
@@ -76,16 +80,37 @@ public sealed class Library : IDisposable
             {
                 // First load: show the books before their records are read.
                 Books = LibraryBooks.Join(files, []);
-                Changed?.Invoke();
+                Changed?.Invoke(true, []);
             }
         }
         var cloudOnly = new List<string>();
         var (books, shared) = await Task.Run(() =>
             (LibraryBooks.Join(files, Store.ConsolidatedRecords(cloudOnly)), RecordStore.ReadSettings(DataRoot)));
-        Books = books;
         Shared = shared;
         PendingDownloads = cloudOnly.Count;
-        Changed?.Invoke();
+        // Keep each book's object, so windows showing it stay in step; note whose record changed.
+        var old = Books.ToDictionary(b => b.BookId);
+        var changed = new List<LibraryBook>();
+        var merged = new List<LibraryBook>(books.Count);
+        foreach (var book in books)
+        {
+            if (old.TryGetValue(book.BookId, out var existing) && existing.File.RelativePath == book.File.RelativePath)
+            {
+                if (!ReferenceEquals(existing.Record, book.Record))
+                {
+                    existing.Record = book.Record;
+                    changed.Add(existing);
+                }
+                merged.Add(existing);
+            }
+            else
+            {
+                merged.Add(book);
+            }
+        }
+        var structural = merged.Count != Books.Count || merged.Where((b, i) => !ReferenceEquals(b, Books[i])).Any();
+        Books = merged;
+        Changed?.Invoke(structural, changed);
         if (cloudOnly.Count > 0 && downloading is null) downloading = DownloadAsync(cloudOnly);
     }
 
@@ -148,7 +173,7 @@ public sealed class Library : IDisposable
         var record = LibraryBooks.RecordFor(book);
         change(record);
         book.Record = Store.Write(record);
-        Changed?.Invoke();
+        Changed?.Invoke(false, [book]);
     }
 
     public void SaveProgress(LibraryBook book, int page, int pageCount, bool finished)
