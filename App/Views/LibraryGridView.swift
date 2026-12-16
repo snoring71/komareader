@@ -305,7 +305,7 @@ struct LibraryGridView: View {
                         }
                         // Full width, with the usual 16 pt inset as a content margin, so the fade
                         // below can reach the screen edge where the letter index sits (#65).
-                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
+                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.trailingRoom + LetterIndex.leftInset : 16, for: .scrollContent)
                         .contentMargins(.trailing, letters != nil && !indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
@@ -328,7 +328,7 @@ struct LibraryGridView: View {
                             }
                             .padding(.bottom, 14)
                         }
-                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
+                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.trailingRoom + LetterIndex.leftInset : 16, for: .scrollContent)
                         .contentMargins(.trailing, letters != nil && !indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
@@ -355,7 +355,7 @@ struct LibraryGridView: View {
                         ForEach(subfolders) { FolderLink(folder: $0) }
                     }
                     .padding([.horizontal, .top])
-                    .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : 14)
+                    .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : LetterIndex.gridRoom(onLeft: indexOnLeft))
                     if !books.isEmpty { Divider().padding(.horizontal).padding(.top, 8) }
                 }
 
@@ -380,7 +380,7 @@ struct LibraryGridView: View {
                 .padding(.bottom)
                 // Under the All Books heading, the same 10 pt gap as under Continue Reading's.
                 .padding(.top, continueReading.isEmpty && upNext.isEmpty ? 16 : 10)
-                .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : 14) // room for the letter index
+                .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : LetterIndex.gridRoom(onLeft: indexOnLeft)) // room for the letter index
               }
               // Long-press menus for every tile on the page, Continue Reading included (#71).
               .liftMenuHost()
@@ -740,7 +740,7 @@ struct EdgeFade: ViewModifier {
         content.mask {
             HStack(spacing: 0) {
                 Color.clear
-                    .frame(width: isOn && onLeft ? Self.clearWidth : 0)
+                    .frame(width: isOn && onLeft ? Self.clearWidth + LetterIndex.leftInset : 0)
                 LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
                     .frame(width: isOn && onLeft ? Self.fadeWidth : 0)
                 Rectangle()
@@ -776,6 +776,11 @@ struct LetterIndex: View {
     static let minRow: CGFloat = 13
     /// The setting for Index on Left.
     static let onLeftKey = "letterIndexOnLeft"
+    /// How far in from the left edge the index sits when on the left: past the sidebar's 22 pt
+    /// edge-swipe strip and the system's Back swipe.
+    static let leftInset: CGFloat = 24
+    /// Room the grid leaves beside its covers for the index.
+    static func gridRoom(onLeft: Bool) -> CGFloat { onLeft ? 14 + leftInset : 14 }
     static let maxRow: CGFloat = 18
 
     var body: some View {
@@ -868,6 +873,9 @@ extension View {
         overlay(alignment: onLeft ? .leading : .trailing) {
             if let keys {
                 LetterIndex(keys: keys, onLeft: onLeft, onSelect: onSelect)
+                    // Clear of the left-edge swipes (the sidebar's, and Back's), which take
+                    // touches at the very edge before the index could.
+                    .padding(.leading, onLeft ? LetterIndex.leftInset : 0)
             }
         }
     }
@@ -959,7 +967,7 @@ struct SeriesGridView: View {
                     }
                     .scrollTargetLayout()
                     .padding()
-                    .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : 14)
+                    .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : LetterIndex.gridRoom(onLeft: indexOnLeft))
                     .liftMenuHost()
                 }
             }

@@ -71,7 +71,7 @@ struct FolderBrowserView: View {
                     }
                     .scrollTargetLayout()
                     .padding()
-                    .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : 14)
+                    .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : LetterIndex.gridRoom(onLeft: indexOnLeft))
                     .liftMenuHost()
                 }
             }
