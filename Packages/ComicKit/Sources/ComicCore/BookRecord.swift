@@ -29,6 +29,9 @@ public struct BookRecord: Codable, Equatable, Sendable {
     public var removed: Removed?
     /// The user's star rating (#84).
     public var rating: Rating?
+    /// Book data matched from an online source (#173). Shown under the user's own edits and
+    /// over the file's data.
+    public var online: Online?
     /// Pages hidden, joined into spreads or shown on their own in the reader (#165).
     public var pageTable: PageTable?
 
@@ -184,6 +187,35 @@ public struct BookRecord: Codable, Equatable, Sendable {
         }
     }
 
+    /// A match to an online source (#173, #174): where it came from and the values it gave.
+    /// Removing a match writes the group with no `source` and no `values`, so the removal
+    /// syncs and wins over an older match.
+    public struct Online: Codable, Equatable, Hashable, Sendable {
+        /// The source's key, such as `mangabaka`, `anilist`, `mangaupdates` or `googlebooks`.
+        public var source: String?
+        /// The series or volume's id at the source.
+        public var id: String?
+        /// The page for it on the source's website.
+        public var url: String?
+        public var values: BookData?
+        public var updatedAt: Date
+
+        public init(source: String?, id: String?, url: String?, values: BookData?, updatedAt: Date = Date()) {
+            self.source = source
+            self.id = id
+            self.url = url
+            self.values = values.flatMap { $0.isEmpty ? nil : $0 }
+            self.updatedAt = updatedAt
+        }
+
+        /// A removed match.
+        public static func removed(at date: Date = Date()) -> Online {
+            Online(source: nil, id: nil, url: nil, values: nil, updatedAt: date)
+        }
+
+        public var isMatched: Bool { source != nil }
+    }
+
     /// The book's page table (#165): how its images are laid out in the reader, beyond the
     /// reader settings. Page numbers are zero-based image indexes, sorted, no duplicates. The
     /// whole table is one group, so the newest table wins.
@@ -242,7 +274,7 @@ public struct BookRecord: Codable, Equatable, Sendable {
         let others: [Date?] = [
             metadata?.updatedAt, tags?.updatedAt, cover?.updatedAt, flags?.updatedAt,
             readerSettings?.updatedAt, readerOptions?.updatedAt, latestProgress?.progress.updatedAt,
-            progressReset?.updatedAt, pageBookmarks?.updatedAt, rating?.updatedAt, pageTable?.updatedAt,
+            progressReset?.updatedAt, pageBookmarks?.updatedAt, rating?.updatedAt, online?.updatedAt, pageTable?.updatedAt,
         ]
         return others.allSatisfy { ($0 ?? .distantPast) <= removed.updatedAt }
     }
@@ -392,6 +424,7 @@ public extension BookRecord {
         result.pageBookmarks = Self.newer(pageBookmarks, other.pageBookmarks) { $0.updatedAt }
         result.removed = Self.newer(removed, other.removed) { $0.updatedAt }
         result.rating = Self.newer(rating, other.rating) { $0.updatedAt }
+        result.online = Self.newer(online, other.online) { $0.updatedAt }
         result.pageTable = Self.newer(pageTable, other.pageTable) { $0.updatedAt }
         if result.file.fingerprint == nil { result.file.fingerprint = other.file.fingerprint }
         for (device, theirs) in other.progress {
@@ -484,6 +517,7 @@ public extension BookRecord {
         restore(\.pageBookmarks, \.updatedAt, empty: PageBookmarks(pages: [], updatedAt: date))
         restore(\.rating, \.updatedAt, empty: Rating(value: nil, updatedAt: date))
         restore(\.pageTable, \.updatedAt, empty: PageTable(updatedAt: date))
+        restore(\.online, \.updatedAt, empty: Online.removed(at: date))
         // Progress: every device's newest position, from either copy.
         for (device, theirs) in backup.progress {
             if let mine = result.progress[device], mine.updatedAt >= theirs.updatedAt { continue }

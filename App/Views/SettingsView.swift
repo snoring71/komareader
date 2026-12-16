@@ -107,6 +107,9 @@ struct SettingsView: View {
                     // How series, numbers and authors are read from file names (#77).
                     NavigationLink("File Names") { FileNamesView() }
                         .accessibilityIdentifier("settings-file-names")
+                    // Sources for Look Up Online (#173).
+                    NavigationLink("Online Lookup") { LookupSettingsView() }
+                        .accessibilityIdentifier("settings-online-lookup")
                 }
 
                 // Next volumes (#168).

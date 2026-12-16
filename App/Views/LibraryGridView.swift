@@ -126,6 +126,9 @@ struct LibraryGridView: View {
         }
         var key: Key?
         var books: [Book] = []
+        /// Continue Reading's books, for one `booksVersion`.
+        var continueVersion: Int?
+        var continueBooks: [Book] = []
     }
 
     private var visibleBooks: [Book] {
@@ -154,7 +157,7 @@ struct LibraryGridView: View {
         if item == .upNext { return books }
         if case .smartList(let id) = item, model.lists.list(id)?.sort != nil { return books }
         if case .seriesNamed = item {
-            return books.sorted(by: SeriesGroup.readingOrder)
+            return books.sortedInReadingOrder()
         }
         if item == .continueReading {
             // The book read last comes first, whatever the sort menu says.
@@ -200,18 +203,19 @@ struct LibraryGridView: View {
             return ascending ? books : books.reversed()
         case .author:
             // By the first author's name in natural order, then by series and volume.
-            let keys = Dictionary(books.compactMap { book in book.authors.first.map { (book.id, NaturalSortKey(model.sortName($0))) } }, uniquingKeysWith: { a, _ in a })
-            let keyed = books.map { (book: $0, key: keys[$0.id]) }
-            return keyed.sorted { a, b in
-                switch (a.key, b.key) {
+            // Keys made once per book: a sort compares each book many times.
+            let keys = books.map { $0.authors.first.map { NaturalSortKey(model.sortName($0)) } }
+            let order = books.map { BookOrderKeys($0) }
+            return books.indices.sorted { a, b in
+                switch (keys[a], keys[b]) {
                 case let (x?, y?):
-                    if x == y { return SeriesGroup.bySeries(a.book, b.book) }
+                    if x == y { return BookOrderKeys.bySeries(order[a], order[b]) }
                     return ascending ? x < y : y < x
                 case (_?, nil): return true
                 case (nil, _?): return false
-                case (nil, nil): return byTitle(a.book, b.book)
+                case (nil, nil): return byTitle(books[a], books[b])
                 }
-            }.map(\.book)
+            }.map { books[$0] }
         case .releaseYear:
             // Year, then month and day where known.
             return by { book in book.info.year.map { $0 * 10_000 + (book.info.month ?? 0) * 100 + (book.info.day ?? 0) } }
@@ -246,9 +250,15 @@ struct LibraryGridView: View {
         return anchors.count > 1 ? anchors : nil
     }
 
+    /// Kept until the books change, like `visibleBooks`: the body runs on every frame of a pinch.
     private var continueReading: [Book] {
-        model.books.filter { !$0.isMissing && $0.status == .reading }
+        let version = model.booksVersion
+        if visibleCache.continueVersion == version { return visibleCache.continueBooks }
+        let books = model.books.filter { !$0.isMissing && $0.status == .reading }
             .sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
+        visibleCache.continueVersion = version
+        visibleCache.continueBooks = books
+        return books
     }
 
     private var columns: [GridItem] {
@@ -1233,6 +1243,7 @@ enum BookMenu {
         let top: [UIMenuElement] = [
             info,
             Item.action("Edit Info…", "pencil") { model.dataEditor = .init(ids: [book.id]) },
+            Item.action("Look Up Online…", "globe") { model.lookupRequest = .init(ids: [book.id]) },
             Item.action("Tags…", "tag") { model.tagEditor = .init(ids: [book.id]) },
             Item.action("Add to Reading List…", "text.badge.plus") { model.listPicker = .init(ids: [book.id]) },
         ] + pinMenu(book, model: model)
@@ -1597,6 +1608,9 @@ struct SelectionToolbar: ToolbarContent {
                 // Fields that differ show as Mixed; only what you change is written (#76).
                 Button("Edit Info…", systemImage: "pencil") { model.dataEditor = .init(ids: ids) }
                     .accessibilityIdentifier("selection-edit-info")
+                // Online lookup for the selected books (#173).
+                Button("Look Up Online…", systemImage: "globe") { model.lookupRequest = .init(ids: ids) }
+                    .accessibilityIdentifier("selection-look-up")
                 // In the order they are on screen (#83).
                 Button("Add to Reading List…", systemImage: "text.badge.plus") {
                     model.listPicker = .init(ids: visible.filter(ids.contains))

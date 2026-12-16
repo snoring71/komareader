@@ -164,7 +164,7 @@ struct FolderInfo: Hashable, Identifiable {
     var id: String { path }
 
     /// All folders in one pass over the books (a big library has hundreds of folders).
-    static func tree(from books: [Book], titleRank: [String: Int], sortName: (String) -> String = { $0 }) -> [String: FolderInfo] {
+    static func tree(from books: [Book], titleRank: [String: Int], keys: NaturalSortKeys? = nil, sortName: (String) -> String = { $0 }) -> [String: FolderInfo] {
         var folders: [String: FolderInfo] = ["": FolderInfo(path: "", name: "")]
         for book in books where !book.isMissing && !book.folder.isEmpty {
             let rank = titleRank[book.id] ?? .max
@@ -187,9 +187,9 @@ struct FolderInfo: Hashable, Identifiable {
         }
         for key in Array(folders.keys) where folders[key]!.children.count > 1 {
             // By the folder's own name (the last part of its path), as it sorts.
-            folders[key]!.children = folders[key]!.children.naturallySorted { path in
-                sortName(path.split(separator: "/").last.map(String.init) ?? path)
-            }
+            let name = { (path: String) in sortName(path.split(separator: "/").last.map(String.init) ?? path) }
+            folders[key]!.children = keys.map { folders[key]!.children.naturallySorted(by: name, keys: $0) }
+                ?? folders[key]!.children.naturallySorted(by: name)
         }
         return folders
     }
@@ -201,19 +201,21 @@ struct SeriesGroup: Identifiable, Hashable {
     let books: [Book]
     var id: String { name.lowercased() }
 
-    static func groups(from books: [Book], sortName: (String) -> String = { $0 }) -> [SeriesGroup] {
+    /// `keys` keeps the sort keys made, for the next time the library changes. `sortName` gives
+    /// each name as it sorts (its reading, for kanji).
+    static func groups(from books: [Book], keys: NaturalSortKeys = NaturalSortKeys(), sortName: (String) -> String = { $0 }) -> [SeriesGroup] {
         let grouped = Dictionary(grouping: books.filter { !$0.isMissing }) { $0.series.lowercased() }
         return grouped.values.compactMap { members -> SeriesGroup? in
-            let sorted = members.sorted(by: SeriesGroup.readingOrder)
+            let sorted = members.sortedInReadingOrder(keys: keys)
             guard let first = sorted.first else { return nil }
             return SeriesGroup(name: first.series, books: sorted)
         }
-        .naturallySorted { sortName($0.name) }
+        .naturallySorted(by: { sortName($0.name) }, keys: keys)
     }
 
     /// Books grouped by author (a book with several is under each) or by publisher, for the
     /// Authors and Publishers views (#78). Books with none are in a last group named "".
-    static func groups(from books: [Book], sortName: (String) -> String = { $0 }, by names: (Book) -> [String]) -> [SeriesGroup] {
+    static func groups(from books: [Book], keys: NaturalSortKeys = NaturalSortKeys(), sortName: (String) -> String = { $0 }, by names: (Book) -> [String]) -> [SeriesGroup] {
         var grouped: [String: [Book]] = [:]
         var spelling: [String: String] = [:]
         for book in books where !book.isMissing {
@@ -230,23 +232,23 @@ struct SeriesGroup: Identifiable, Hashable {
         }
         let unknown = grouped.removeValue(forKey: "")
         var result = grouped.map { key, members in
-            SeriesGroup(name: spelling[key] ?? key, books: members.sorted(by: Self.bySeries))
+            SeriesGroup(name: spelling[key] ?? key, books: members.sortedBySeries(keys: keys))
         }
-        .naturallySorted { sortName($0.name) }
-        if let unknown { result.append(SeriesGroup(name: "", books: unknown.sorted(by: Self.bySeries))) }
+        .naturallySorted(by: { sortName($0.name) }, keys: keys)
+        if let unknown { result.append(SeriesGroup(name: "", books: unknown.sortedBySeries(keys: keys))) }
         return result
     }
 
-    /// By series, then volume order within a series.
+    /// By series, then volume order within a series. For two books; to sort many, use
+    /// `sortedBySeries()`, which makes each book's sort keys only once.
     static func bySeries(_ a: Book, _ b: Book) -> Bool {
-        if a.series.caseInsensitiveCompare(b.series) != .orderedSame { return a.series.naturalLess(than: b.series) }
-        return readingOrder(a, b)
+        BookOrderKeys.bySeries(BookOrderKeys(a), BookOrderKeys(b))
     }
 
-    /// Volume order: by number when both have one, else by title.
+    /// Volume order: by number when both have one, else by title. For two books; to sort
+    /// many, use `sortedInReadingOrder()`.
     static func readingOrder(_ a: Book, _ b: Book) -> Bool {
-        if let x = a.number, let y = b.number, x != y { return x.naturalLess(than: y) }
-        return a.title.naturalLess(than: b.title)
+        BookOrderKeys.readingOrder(BookOrderKeys(a), BookOrderKeys(b))
     }
 }
 

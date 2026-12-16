@@ -310,7 +310,10 @@ struct CatalogBookRow: View {
         }
         .task(id: entry.thumbnailURL) {
             guard thumbnail == nil, let url = entry.thumbnailURL, let data = try? await client.data(url) else { return }
-            thumbnail = UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 132, height: 186))
+            // Decoded off the main thread, so a catalog list scrolls smoothly as covers arrive.
+            thumbnail = await Task.detached(priority: .userInitiated) {
+                UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 132, height: 186))
+            }.value
         }
     }
 }
