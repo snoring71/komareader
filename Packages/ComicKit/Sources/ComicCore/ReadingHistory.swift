@@ -81,12 +81,16 @@ public struct ReadingHistoryFile: Codable, Equatable, Sendable {
     /// The device's name, as people know it ("Zach's iPad").
     public var deviceName: String?
     public var sessions: [ReadingSession]
+    /// Ids of sessions deleted on this device, from any device's files. A device never edits
+    /// another's file, so a deletion is noted here and every device leaves those sessions out.
+    public var deleted: [String]?
 
-    public init(device: String, deviceName: String?, sessions: [ReadingSession] = []) {
+    public init(device: String, deviceName: String?, sessions: [ReadingSession] = [], deleted: [String]? = nil) {
         self.schema = 1
         self.device = device
         self.deviceName = deviceName
         self.sessions = sessions
+        self.deleted = deleted
     }
 
     /// Puts `session` in, replacing the one with its id.
@@ -103,6 +107,8 @@ public struct ReadingHistoryFile: Codable, Equatable, Sendable {
     public func merged(with other: ReadingHistoryFile) -> ReadingHistoryFile {
         var result = self
         result.deviceName = deviceName ?? other.deviceName
+        let allDeleted = Set(self.deleted ?? []).union(other.deleted ?? [])
+        result.deleted = allDeleted.isEmpty ? nil : allDeleted.sorted()
         for session in other.sessions {
             if let mine = result.sessions.first(where: { $0.id == session.id }), mine.end >= session.end { continue }
             result.upsert(session)
@@ -147,11 +153,27 @@ public final class ReadingHistoryStore: @unchecked Sendable {
         try RecordStore.coordinatedWrite(try RecordCoding.encoder().encode(file), to: url)
     }
 
+    /// Notes sessions as deleted, in this device's file for the month of `date`. Every device
+    /// then leaves them out of the history and the stats.
+    public func delete(_ ids: [String], device: String, deviceName: String?, at date: Date = Date()) throws {
+        guard !ids.isEmpty else { return }
+        let url = fileURL(device: device, for: date)
+        try FileManager().createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var file = read(url) ?? ReadingHistoryFile(device: device, deviceName: deviceName)
+        file.device = device
+        if let deviceName { file.deviceName = deviceName }
+        file.deleted = Array(Set(file.deleted ?? []).union(ids)).sorted()
+        try RecordStore.coordinatedWrite(try RecordCoding.encoder().encode(file), to: url)
+    }
+
     /// Every device's history, oldest session first, each session's `device` filled in.
+    /// Deleted sessions are left out.
     public func load() -> (sessions: [ReadingSession], deviceNames: [String: String]) {
         var sessions: [ReadingSession] = []
         var names: [String: String] = [:]
+        var deleted = Set<String>()
         for file in readAll() {
+            deleted.formUnion(file.deleted ?? [])
             if let name = file.deviceName { names[file.device] = name }
             for var session in file.sessions {
                 session.device = file.device
@@ -160,7 +182,7 @@ public final class ReadingHistoryStore: @unchecked Sendable {
         }
         // A session saved twice (a file and a copy of it) counts once.
         var seen = Set<String>()
-        sessions = sessions.sorted { $0.start < $1.start }.filter { seen.insert($0.id).inserted }
+        sessions = sessions.sorted { $0.start < $1.start }.filter { !deleted.contains($0.id) && seen.insert($0.id).inserted }
         return (sessions, names)
     }
 

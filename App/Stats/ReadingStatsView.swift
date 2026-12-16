@@ -755,6 +755,17 @@ struct StatsHistoryList: View {
                 Section {
                     ForEach(days[date] ?? []) { session in
                         HistoryRow(session: session, deviceName: manyDevices ? model.readingHistory.deviceName(for: session.device) : nil)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button("Delete", systemImage: "trash", role: .destructive) {
+                                    model.readingHistory.delete([session.id])
+                                }
+                                .accessibilityIdentifier("history-delete")
+                            }
+                            .contextMenu {
+                                Button("Delete", systemImage: "trash", role: .destructive) {
+                                    model.readingHistory.delete([session.id])
+                                }
+                            }
                     }
                 } header: {
                     HStack {

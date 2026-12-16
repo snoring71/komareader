@@ -125,6 +125,25 @@ import Testing
         #expect(loaded.deviceNames["ipad-1"] == "Zach's iPad")
     }
 
+    @Test func deletedSessionsLeaveEveryDevice() throws {
+        let root = tempDir()
+        let store = ReadingHistoryStore(dataRoot: root)
+        let mine = session(date(2026, 12, 1)), theirs = session(date(2026, 11, 2)), kept = session(date(2026, 12, 3))
+        try store.save(mine, device: "ipad-1", deviceName: nil)
+        try store.save(kept, device: "ipad-1", deviceName: nil)
+        try store.save(theirs, device: "iphone-2", deviceName: nil)
+        // Deleted on the iPad, the iPhone's session too, without touching the iPhone's file.
+        try store.delete([mine.id, theirs.id], device: "ipad-1", deviceName: nil, at: date(2026, 12, 16))
+        #expect(store.load().sessions.map(\.id) == [kept.id])
+        let iphoneFile = root.appendingPathComponent("History/iphone-2/2026-11.json")
+        let data = try Data(contentsOf: iphoneFile)
+        #expect(try RecordCoding.decoder().decode(ReadingHistoryFile.self, from: data).sessions.count == 1)
+        // A merge keeps both copies' deletions.
+        let a = ReadingHistoryFile(device: "d", deviceName: nil, deleted: ["x"])
+        let b = ReadingHistoryFile(device: "d", deviceName: nil, deleted: ["y"])
+        #expect(a.merged(with: b).deleted == ["x", "y"])
+    }
+
     @Test func backupCarriesHistory() throws {
         let root = tempDir()
         _ = try RecordStore.open(dataRoot: root, folderName: "Comics")

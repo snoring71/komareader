@@ -188,6 +188,24 @@ final class ReadingHistory {
         }
     }
 
+    /// Deletes sessions from the history (#181): they leave the stats on every device.
+    func delete(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        sessions.removeAll { ids.contains($0.id) }
+        revision += 1
+        guard let store else { return }
+        let deviceId = deviceId, deviceName = deviceName, list = Array(ids)
+        let previous = saveQueue
+        saveQueue = Task.detached(priority: .utility) {
+            await previous?.value
+            do {
+                try store.delete(list, device: deviceId, deviceName: deviceName)
+            } catch {
+                ActivityLog.note("reading history deletion not saved: \(error.localizedDescription)")
+            }
+        }
+    }
+
     private func save(_ session: ReadingSession, quietly: Bool = false) {
         if isLoaded {
             if let i = sessions.firstIndex(where: { $0.id == session.id }) {

@@ -227,6 +227,9 @@ all reading, from every library.
   shown after its book or library is gone.
 - A session may be written more than once while it goes on; keep the copy with the later `end`
   (sessions are matched by `id`).
+- `deleted` (optional) lists ids of sessions the user deleted on that device, which may be in
+  any device's files. Leave every listed session out. Merge two copies of a file by joining
+  their `deleted` lists.
 
 ## Ids
 
