@@ -1129,6 +1129,7 @@ enum BookMenu {
         let top: [UIMenuElement] = [
             info,
             Item.action("Edit Info…", "pencil") { model.dataEditor = .init(ids: [book.id]) },
+            Item.action("Look Up Online…", "globe") { model.lookupRequest = .init(ids: [book.id]) },
             Item.action("Tags…", "tag") { model.tagEditor = .init(ids: [book.id]) },
             Item.action("Add to Reading List…", "text.badge.plus") { model.listPicker = .init(ids: [book.id]) },
         ] + pinMenu(book, model: model)
@@ -1493,6 +1494,9 @@ struct SelectionToolbar: ToolbarContent {
                 // Fields that differ show as Mixed; only what you change is written (#76).
                 Button("Edit Info…", systemImage: "pencil") { model.dataEditor = .init(ids: ids) }
                     .accessibilityIdentifier("selection-edit-info")
+                // Online lookup for the selected books (#173).
+                Button("Look Up Online…", systemImage: "globe") { model.lookupRequest = .init(ids: ids) }
+                    .accessibilityIdentifier("selection-look-up")
                 // In the order they are on screen (#83).
                 Button("Add to Reading List…", systemImage: "text.badge.plus") {
                     model.listPicker = .init(ids: visible.filter(ids.contains))

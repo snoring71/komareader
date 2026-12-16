@@ -748,3 +748,42 @@ import Testing
         #expect(try JSONDecoder().decode(LibraryFilter.self, from: data) == filter)
     }
 }
+
+@Suite struct OnlineMatchTests {
+    @Test func newestMatchWinsAndRemovalSyncs() throws {
+        var values = BookData()
+        values.series = "ARIA"
+        var a = BookRecord(bookId: "1", file: .init(path: "a.cbz", size: 1, modified: nil))
+        a.online = BookRecord.Online(source: "mangabaka", id: "10", url: nil, values: values, updatedAt: Date(timeIntervalSince1970: 100))
+        var b = a
+        b.online = .removed(at: Date(timeIntervalSince1970: 200))
+        #expect(a.merged(with: b).online?.isMatched == false)
+        #expect(b.merged(with: a).online?.values == nil)
+
+        // The group survives a trip through the record's JSON.
+        let data = try RecordCoding.encoder().encode(a)
+        let decoded = try RecordCoding.decoder().decode(BookRecord.self, from: data)
+        #expect(decoded.online == a.online)
+        #expect(String(decoding: data, as: UTF8.self).contains("\"source\" : \"mangabaka\""))
+    }
+
+    @Test func comicInfoIsWrittenAndReadBack() throws {
+        var data = BookData()
+        data.title = "Navigation 7"
+        data.series = "ARIA"
+        data.number = "7"
+        data.count = 12
+        data.year = 2005
+        data.month = 1
+        data.writers = ["天野こずえ"]
+        data.pencillers = ["天野こずえ"]
+        data.publisher = "マッグガーデン"
+        data.genres = ["Slice of Life", "Sci-Fi"]
+        data.summary = "<Neo-Venezia> & \"Aqua\""
+        data.isbn = "9784861271106"
+        data.language = "ja"
+        data.rightToLeft = true
+        let read = try #require(BookData.comicInfo(data.comicInfoXML()))
+        #expect(read == data)
+    }
+}

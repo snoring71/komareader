@@ -446,6 +446,10 @@ enum LiftMenuItems {
             top.append(action("Edit Series…", "pencil", identifier: "group-edit-series") {
                 model.dataEditor = .init(ids: ids, seriesName: name)
             })
+            // Match the series online and fill in every volume (#174).
+            top.append(action("Look Up Online…", "globe", identifier: "group-look-up") {
+                model.lookupRequest = .init(ids: ids, seriesName: name)
+            })
         }
         return UIMenu(title: "", children: [section(top), section(reading), section(file)])
     }

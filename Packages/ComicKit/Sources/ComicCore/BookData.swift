@@ -236,3 +236,76 @@ private final class ComicInfoReader: NSObject, XMLParserDelegate {
         depth -= 1
     }
 }
+
+// MARK: - Writing ComicInfo.xml (#175)
+
+public extension BookData {
+    /// This data as a ComicInfo.xml (the ComicRack schema 2.0, as Komga, Kavita and ComicTagger
+    /// read it). Fields with no value are left out.
+    func comicInfoXML() -> Data {
+        var lines: [String] = []
+        func addText(_ name: String, _ value: String?) {
+            guard let value = value.flatMap(Self.cleanText) else { return }
+            lines.append("  <\(name)>\(Self.escapeXML(value))</\(name)>")
+        }
+        func addNumber(_ name: String, _ value: Int?) { addText(name, value.map(String.init)) }
+        func addList(_ name: String, _ list: [String]?) {
+            guard let list, !list.isEmpty else { return }
+            addText(name, list.joined(separator: ", "))
+        }
+        addText("Title", title)
+        addText("Series", series)
+        addText("Number", number)
+        addNumber("Count", count)
+        addNumber("Volume", volume.flatMap { Int($0) })
+        addText("Summary", summary)
+        addNumber("Year", year)
+        addNumber("Month", year == nil ? nil : month)
+        addNumber("Day", year == nil || month == nil ? nil : day)
+        addList("Writer", writers)
+        addList("Penciller", pencillers)
+        addList("Inker", inkers)
+        addList("Colorist", colorists)
+        addList("Letterer", letterers)
+        addList("CoverArtist", coverArtists)
+        addList("Editor", editors)
+        addList("Translator", translators)
+        addText("Publisher", publisher)
+        addText("Imprint", imprint)
+        addList("Genre", genres)
+        addList("Tags", tags)
+        addText("Web", web)
+        addText("LanguageISO", language)
+        addText("GTIN", isbn)
+        addText("AgeRating", ageRating)
+        if rightToLeft == true { addText("Manga", "YesAndRightToLeft") }
+        let xml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+        \(lines.joined(separator: "\n"))
+        </ComicInfo>
+
+        """
+        return Data(xml.utf8)
+    }
+
+    static func escapeXML(_ text: String) -> String {
+        var result = ""
+        result.reserveCapacity(text.count)
+        for character in text {
+            switch character {
+            case "&": result += "&amp;"
+            case "<": result += "&lt;"
+            case ">": result += "&gt;"
+            case "\"": result += "&quot;"
+            case "'": result += "&apos;"
+            default:
+                // XML 1.0 has no place for most control characters.
+                if let scalar = character.unicodeScalars.first, character.unicodeScalars.count == 1,
+                   scalar.value < 0x20, scalar != "\n", scalar != "\t", scalar != "\r" { continue }
+                result.append(character)
+            }
+        }
+        return result
+    }
+}

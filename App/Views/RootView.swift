@@ -115,6 +115,11 @@ struct RootView: View {
                 .toggleStyle(MonoToggleStyle())
                 .environment(model)
         }
+        .sheet(item: $model.lookupRequest) { request in
+            OnlineLookupView(bookIds: request.ids, seriesName: request.seriesName)
+                .toggleStyle(MonoToggleStyle())
+                .environment(model)
+        }
         // Open In, the share sheet, Mail and AirDrop (#151).
         .onOpenURL { model.handleOpenURL($0) }
         .alert(model.pendingOpenURLs.count == 1 ? "Add This Book?" : "Add These Books?", isPresented: $model.importPrompt) {

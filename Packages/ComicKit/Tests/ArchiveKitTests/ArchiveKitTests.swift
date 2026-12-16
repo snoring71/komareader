@@ -1,4 +1,4 @@
-import ArchiveKit
+@testable import ArchiveKit
 import ComicCore
 import CoreGraphics
 import Foundation
@@ -385,5 +385,64 @@ import Testing
         #expect(PageExport.fileName(title: "Saga 001", page: 11, ext: "jpg") == "Saga 001 - p12.jpg")
         #expect(PageExport.fileName(title: "  ", page: 0, ext: "png") == "Page - p1.png")
         #expect(PageExport.fileName(title: ".hidden", page: 0, ext: "png") == "hidden - p1.png")
+    }
+}
+
+@Suite struct ZipComicInfoWriterTests {
+    func fixture(_ name: String) throws -> URL {
+        try #require(Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Fixtures"))
+    }
+
+    func copyOfSample() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("sample.cbz")
+        try FileManager.default.copyItem(at: try fixture("sample.cbz"), to: url)
+        return url
+    }
+
+    @Test func replacesComicInfoAndKeepsPages() async throws {
+        let url = try copyOfSample()
+        var data = BookData()
+        data.series = "ARIA"
+        data.number = "7"
+        data.writers = ["天野こずえ"]
+        data.publisher = "マッグガーデン"
+        data.summary = "Tom & Jerry <3"
+        data.rightToLeft = true
+        try ZipComicInfoWriter.writeUncoordinated(data.comicInfoXML(), intoZipAt: url)
+
+        let read = try #require(MetadataReader.read(url: url, format: .zip))
+        #expect(read.series == "ARIA")
+        #expect(read.number == "7")
+        #expect(read.writers == ["天野こずえ"])
+        #expect(read.publisher == "マッグガーデン")
+        #expect(read.summary == "Tom & Jerry <3")
+        #expect(read.rightToLeft == true)
+
+        // Written twice, the archive still holds one ComicInfo.xml and every page.
+        data.series = "ARIA The Masterpiece"
+        try ZipComicInfoWriter.writeUncoordinated(data.comicInfoXML(), intoZipAt: url)
+        var infoCount = 0
+        try LibArchive.forEachEntry(in: url) { path, _ in
+            if BookData.isComicInfo(path: path) { infoCount += 1 }
+            return .next
+        }
+        #expect(infoCount == 1)
+        #expect(MetadataReader.read(url: url, format: .zip)?.series == "ARIA The Masterpiece")
+        let dir = url.deletingLastPathComponent().appendingPathComponent("cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let source = try ArchiveBookSource(url: url, cacheRoot: dir)
+        #expect(source.pageCount == 3)
+        let first = try await source.image(at: 0, maxPixelSize: 150)
+        #expect(first.height == 150)
+    }
+
+    @Test func refusesFilesThatAreNotZip() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".cbz")
+        try Data("not an archive at all, just some text".utf8).write(to: url)
+        #expect(throws: ZipComicInfoWriter.Failure.notZip) {
+            try ZipComicInfoWriter.writeUncoordinated(Data("<ComicInfo/>".utf8), intoZipAt: url)
+        }
     }
 }
