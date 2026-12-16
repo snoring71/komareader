@@ -1037,11 +1037,29 @@ final class AppModel {
                     let real = String(name.dropFirst().dropLast(".icloud".count))
                     path = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(real)
                 }
-                let known = books.contains { !$0.isMissing && ($0.relativePath == path || path.hasPrefix($0.relativePath + "/")) }
+                let known = isKnownBookPath(path)
                 if known, FileManager.default.fileExists(atPath: url.path) || CloudFiles.isInCloud(url) { return }
             }
         }
         rescanSoon(delay: .seconds(2))
+    }
+
+    /// The paths of the books that are not missing, for `isKnownBookPath`, kept until the
+    /// books change: iCloud reports each file again and again as it downloads.
+    @ObservationIgnored private var knownPaths: (version: Int, paths: Set<String>)?
+
+    /// Whether `path` is a book's file, or inside a book that is a folder of images.
+    private func isKnownBookPath(_ path: String) -> Bool {
+        if knownPaths?.version != booksVersion {
+            knownPaths = (booksVersion, Set(books.lazy.filter { !$0.isMissing }.map(\.relativePath)))
+        }
+        guard let paths = knownPaths?.paths else { return false }
+        var candidate = Substring(path)
+        while true {
+            if paths.contains(String(candidate)) { return true }
+            guard let slash = candidate.lastIndex(of: "/") else { return false }
+            candidate = candidate[..<slash]
+        }
     }
 
     func rescanSoon(delay: Duration = .milliseconds(600)) {
@@ -2534,7 +2552,7 @@ extension AppModel {
             offerLiveHandOff(records)
         }
 
-        for id in changes.coverIds { await syncedCoverChanged(id) }
+        if !changes.coverIds.isEmpty { await syncedCoversChanged(changes.coverIds) }
     }
 
     /// Puts other devices' progress, flags, tags, ratings and edits into the library. The open
@@ -2571,26 +2589,39 @@ extension AppModel {
                                   handOff: HandOff(deviceName: DeviceIdentity.displayName(for: other.device), page: other.progress.page))
     }
 
-    /// A cover made or edited on another device arrived: show it if this device's thumbnail is
-    /// older (or there is none yet).
-    private func syncedCoverChanged(_ id: String) async {
-        guard let store, let book = self.book(id: id), !book.isMissing else { return }
-        guard let thumb = thumbnails[id] else {
-            // A cover that failed before (its download timed out, say) gets another go.
-            await covers?.invalidate(bookId: id)
-            requestCover(for: book, urgent: false)
-            return
+    /// Covers made or edited on another device arrived: show each one whose thumbnail here is
+    /// older (or that has none yet). The records are read in one background pass: a first
+    /// sync brings thousands of covers.
+    private func syncedCoversChanged(_ ids: Set<String>) async {
+        guard let store else { return }
+        var withThumbnail: [(id: String, thumb: URL)] = []
+        for id in ids {
+            guard let book = self.book(id: id), !book.isMissing else { continue }
+            guard let thumb = thumbnails[id] else {
+                // A cover that failed before (its download timed out, say) gets another go.
+                await covers?.invalidate(bookId: id)
+                requestCover(for: book, urgent: false)
+                continue
+            }
+            withThumbnail.append((id, thumb))
         }
+        guard !withThumbnail.isEmpty else { return }
+        let items = withThumbnail
         // Only a cover edited (or reset) since this device made its thumbnail needs a new one,
         // the same test a rescan makes. The file's own date is no guide: copying covers into
         // iCloud, or another device's copy of the same first page arriving, gives it a new date,
         // and that made every thumbnail in the library get made again.
-        let newer = await Task.detached(priority: .utility) { () -> Bool in
-            guard let edited = store.read(bookId: id)?.cover?.updatedAt,
-                  let thumbDate = (try? thumb.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
-            return edited > thumbDate
+        let newer = await Task.detached(priority: .utility) { () -> [String] in
+            items.compactMap { item in
+                guard let edited = store.read(bookId: item.id)?.cover?.updatedAt,
+                      let thumbDate = (try? item.thumb.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                      edited > thumbDate else { return nil }
+                return item.id
+            }
         }.value
-        if newer { await refreshCover(book) }
+        for id in newer {
+            if let book = self.book(id: id) { await refreshCover(book) }
+        }
     }
 }
 
