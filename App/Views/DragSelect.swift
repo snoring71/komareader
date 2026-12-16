@@ -156,7 +156,7 @@ private struct DragSelectHostView: UIViewRepresentable {
         view.detach()
     }
 
-    final class HostView: UIView, UIGestureRecognizerDelegate {
+    final class HostView: UIView {
         var store: DragSelectStore?
         var target: DragSelectTarget? {
             didSet {
@@ -165,6 +165,9 @@ private struct DragSelectHostView: UIViewRepresentable {
             }
         }
         private var pan: UIPanGestureRecognizer?
+        /// The pan's delegate. Its own object: UIView has a `gestureRecognizerShouldBegin` of
+        /// its own, for recognizers on the view itself.
+        private lazy var panDelegate = PanDelegate(host: self)
         private weak var scrollView: UIScrollView?
         private var run: DragSelectRun?
         /// The index the run reaches to now.
@@ -183,7 +186,7 @@ private struct DragSelectHostView: UIViewRepresentable {
                 guard let scrollView = view as? UIScrollView else { return }
                 let pan = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
                 pan.maximumNumberOfTouches = 1
-                pan.delegate = self
+                pan.delegate = panDelegate
                 pan.isEnabled = target?.isOn == true
                 scrollView.addGestureRecognizer(pan)
                 self.pan = pan
@@ -198,9 +201,21 @@ private struct DragSelectHostView: UIViewRepresentable {
             scrollView = nil
         }
 
-        // MARK: UIGestureRecognizerDelegate
+        @MainActor final class PanDelegate: NSObject, UIGestureRecognizerDelegate {
+            weak var host: HostView?
+            init(host: HostView) { self.host = host }
 
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+                host?.shouldBegin(recognizer) ?? false
+            }
+
+            func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                                   shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+                host?.mustFail(recognizer, before: other) ?? false
+            }
+        }
+
+        fileprivate func shouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan, recognizer === pan, target?.isOn == true, let store else { return false }
             let velocity = pan.velocity(in: self)
             let moved = pan.translation(in: self)
@@ -212,8 +227,7 @@ private struct DragSelectHostView: UIViewRepresentable {
 
         /// The scroll view waits to see whether a drag is a sideways one on a book. That is
         /// decided as soon as the finger moves, so scrolling starts as it always did.
-        func gestureRecognizer(_ recognizer: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        fileprivate func mustFail(_ recognizer: UIGestureRecognizer, before other: UIGestureRecognizer) -> Bool {
             recognizer === pan && other === scrollView?.panGestureRecognizer
         }
 
