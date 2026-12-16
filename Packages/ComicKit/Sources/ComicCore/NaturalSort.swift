@@ -13,7 +13,7 @@ import Foundation
 /// The rules do not depend on the device's language, so every device (and the Windows app)
 /// puts the pages of a book in the same order and a synced page number means the same page.
 public struct NaturalSortKey: Comparable, Sendable {
-    enum Part: Equatable, Sendable {
+    private enum Part: Equatable, Sendable {
         case symbol(UInt32)
         /// Digits without leading zeros.
         case number(String)
@@ -44,53 +44,6 @@ public struct NaturalSortKey: Comparable, Sendable {
 
     public init(_ string: String) {
         original = string
-        if let parts = Self.asciiParts(string) {
-            self.parts = parts
-            return
-        }
-        self.parts = Self.parts(string)
-    }
-
-    /// The parts of a plain ASCII string, worked out without Foundation's `folding`, which is
-    /// most of the cost of a key: file names and most titles are ASCII, and sorting a big
-    /// library makes thousands of keys. Gives exactly what `parts(_:)` gives for the same
-    /// string (folding ASCII only lowers the case of A to Z); nil for any other string.
-    static func asciiParts(_ string: String) -> [Part]? {
-        var parts: [Part] = []
-        parts.reserveCapacity(string.utf8.count)
-        var digitStart = -1
-        var allASCII = true
-        let read: Void? = string.utf8.withContiguousStorageIfAvailable { bytes in
-            func flush(_ end: Int) {
-                guard digitStart >= 0 else { return }
-                var start = digitStart
-                while start < end - 1, bytes[start] == 0x30 { start += 1 }
-                // A run of zeros is "0", as in `parts(_:)`.
-                parts.append(.number(String(decoding: bytes[start..<end], as: UTF8.self)))
-                digitStart = -1
-            }
-            for i in bytes.indices {
-                let byte = bytes[i]
-                guard byte < 0x80 else { allASCII = false; return }
-                if byte >= 0x30, byte <= 0x39 {
-                    if digitStart < 0 { digitStart = i }
-                    continue
-                }
-                flush(i)
-                switch byte {
-                case 0x41...0x5A: parts.append(.letter(UInt32(byte) + 0x20))
-                case 0x61...0x7A: parts.append(.letter(UInt32(byte)))
-                default: parts.append(.symbol(UInt32(byte)))
-                }
-            }
-            flush(bytes.count)
-        }
-        guard read != nil, allASCII else { return nil }
-        return parts
-    }
-
-    /// The parts of any string: folded for case, width and accents, then split into runs.
-    static func parts(_ string: String) -> [Part] {
         let folded = string.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
         var parts: [Part] = []
         var digits = ""
@@ -115,7 +68,7 @@ public struct NaturalSortKey: Comparable, Sendable {
             }
         }
         flush()
-        return parts
+        self.parts = parts
     }
 
     public static func < (a: NaturalSortKey, b: NaturalSortKey) -> Bool {
@@ -159,11 +112,6 @@ public final class NaturalSortKeys: @unchecked Sendable {
         let key = NaturalSortKey(string)
         lock.withLock { keys[string] = key }
         return key
-    }
-
-    /// Forgets every key (another library opened).
-    public func removeAll() {
-        lock.withLock { keys.removeAll() }
     }
 }
 
