@@ -398,6 +398,24 @@ import Testing
         #expect(plain.volume == nil && plain.ageRating == nil && plain.rightToLeft == nil)
     }
 
+    @Test func readingsComeFromSortNamesAndEditsAndSync() throws {
+        let xml = "<ComicInfo><Series>鬼滅の刃</Series><SeriesSort>きめつのやいば</SeriesSort><TitleSort>きめつのやいば 1</TitleSort></ComicInfo>"
+        let file = try #require(BookData.comicInfo(Data(xml.utf8)))
+        #expect(file.seriesReading == "きめつのやいば")
+        #expect(file.titleReading == "きめつのやいば 1")
+        var edit = BookData()
+        edit.seriesReading = " キメツノヤイバ "
+        edit.authorReading = "ごとうげこよはる"
+        let merged = edit.overlaid(on: file)
+        #expect(merged.seriesReading == "キメツノヤイバ", "the edit wins, trimmed")
+        #expect(merged.titleReading == "きめつのやいば 1")
+        // Kept in the synced record's metadata group.
+        let record = BookRecord.Metadata(edit)
+        let decoded = try JSONDecoder().decode(BookRecord.Metadata.self, from: JSONEncoder().encode(record))
+        #expect(decoded.values.seriesReading == "キメツノヤイバ")
+        #expect(decoded.values.authorReading == "ごとうげこよはる")
+    }
+
     @Test func editsWinOverTheFileAndTheFileOverTheName() {
         var name = BookData()
         name.series = "ARIA"

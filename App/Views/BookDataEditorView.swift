@@ -4,7 +4,7 @@ import SwiftUI
 
 /// One field of the book data editor (#76), with how to read and write it as text.
 enum DataField: String, CaseIterable, Identifiable, Hashable {
-    case title, series, number, volume, count
+    case title, titleReading, series, seriesReading, number, volume, count, authorReading
     case writers, pencillers, inkers, colorists, letterers, coverArtists, editors, translators
     case publisher, imprint, year, month, day
     case genres, language, ageRating, summary, isbn, web
@@ -20,7 +20,10 @@ enum DataField: String, CaseIterable, Identifiable, Hashable {
     var access: Access {
         switch self {
         case .title: return .text(\.title)
+        case .titleReading: return .text(\.titleReading)
         case .series: return .text(\.series)
+        case .seriesReading: return .text(\.seriesReading)
+        case .authorReading: return .text(\.authorReading)
         case .number: return .text(\.number)
         case .volume: return .text(\.volume)
         case .count: return .number(\.count)
@@ -49,7 +52,10 @@ enum DataField: String, CaseIterable, Identifiable, Hashable {
     var label: String {
         switch self {
         case .title: return "Title"
+        case .titleReading: return "Title Reading"
         case .series: return "Series"
+        case .seriesReading: return "Series Reading"
+        case .authorReading: return "Author Reading"
         case .number: return "Number"
         case .volume: return "Volume"
         case .count: return "Books in Series"
@@ -113,14 +119,17 @@ enum DataField: String, CaseIterable, Identifiable, Hashable {
 
     /// The editor's sections, in order.
     static let groups: [FieldGroup] = [
-        FieldGroup(title: "Book", fields: [.title, .series, .number, .volume, .count]),
-        FieldGroup(title: "People", fields: [.writers, .pencillers, .inkers, .colorists, .letterers, .coverArtists, .editors, .translators]),
+        FieldGroup(title: "Book", fields: [.title, .titleReading, .series, .seriesReading, .number, .volume, .count]),
+        FieldGroup(title: "People", fields: [.writers, .authorReading, .pencillers, .inkers, .colorists, .letterers, .coverArtists, .editors, .translators]),
         FieldGroup(title: "Published", fields: [.publisher, .imprint, .year, .month, .day]),
         FieldGroup(title: "About", fields: [.genres, .language, .ageRating, .summary, .isbn, .web]),
     ]
 
     /// What Edit Series… sets on every volume.
-    static let seriesFields: [DataField] = [.series, .writers, .publisher, .genres]
+    static let seriesFields: [DataField] = [.series, .seriesReading, .writers, .authorReading, .publisher, .genres]
+
+    /// A reading in kana, used only to put kanji names in order.
+    var isReading: Bool { self == .titleReading || self == .seriesReading || self == .authorReading }
 }
 
 /// Edits book data for one book, many books (Select mode) or a whole series (#76). Each field
@@ -173,7 +182,9 @@ struct BookDataEditorView: View {
                 } header: {
                     Text(group.title)
                 } footer: {
-                    if group.title == "People" {
+                    if group.title == "Book" || group.title == "Series" {
+                        Text("A reading, in kana, puts a kanji title or series in order and under the right letter of the index. Left empty, the library guesses it; the guess shows in grey.")
+                    } else if group.title == "People" {
                         Text("Separate names with commas. A book is listed under its writers, or its pencillers if it has no writer.")
                     } else if group.title == "About" {
                         Text("Edits are kept with Comic Reader's data and sync to your other devices. The comic files are not changed.")
@@ -228,7 +239,7 @@ struct BookDataEditorView: View {
                     } else {
                         TextField(field.label, text: binding, prompt: prompt(field))
                             .keyboardType(field.isNumber ? .numberPad : (field == .web ? .URL : .default))
-                            .textInputAutocapitalization(field == .web || field == .isbn ? .never : .words)
+                            .textInputAutocapitalization(field == .web || field == .isbn || field.isReading ? .never : .words)
                             .autocorrectionDisabled(field != .summary)
                     }
                 }
@@ -318,6 +329,17 @@ struct BookDataEditorView: View {
             let base = Set(bases.map { field.text(in: $0) })
             if base.count == 1 {
                 placeholders[field] = base.first ?? ""
+                if field.isReading, (base.first ?? "").isEmpty {
+                    // The library's own guess, from the dictionary.
+                    let guesses = Set(books.map { book in
+                        switch field {
+                        case .titleReading: return model.guessedReading(book.title)
+                        case .seriesReading: return model.guessedReading(book.series)
+                        default: return book.authors.first.map(model.guessedReading) ?? ""
+                        }
+                    })
+                    if guesses.count == 1 { placeholders[field] = guesses.first ?? "" }
+                }
             } else {
                 // The books' own values differ; the placeholder says so.
                 placeholders[field] = "Mixed"

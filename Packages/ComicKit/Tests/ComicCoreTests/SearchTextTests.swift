@@ -81,4 +81,29 @@ import Testing
         #expect(keys.count == 500)
         #expect(SearchQuery("しんげき").matches(keys[0]))
     }
+
+    // MARK: Sort readings
+
+    @Test func sortReadingReadsKanjiWords() {
+        let reading = SortReading.of("東京 2")
+        #expect(reading == "とうきょう 2", "kanji read, the space and number kept: \(reading)")
+        #expect(!SortReading.hasKanji(SortReading.of("進撃の巨人")), "every word with kanji is read")
+        #expect(SortReading.of("進撃の巨人").hasPrefix("しんげき"))
+    }
+
+    @Test func sortReadingKeepsTextWithoutKanji() {
+        #expect(SortReading.of("ONE PIECE 01") == "ONE PIECE 01")
+        #expect(SortReading.of("よつばと! 3") == "よつばと! 3")
+        #expect(SortReading.of("ハイキュー!!") == "ハイキュー!!")
+        #expect(!SortReading.hasKanji("ハイキュー!!"))
+        #expect(SortReading.hasKanji("佐々木"))
+    }
+
+    @Test func kanjiTitlesSortAmongKana() {
+        // 東京 (とうきょう) belongs between つ and な titles, not after every kana title.
+        let titles = ["なるほど", "東京喰種 1", "つばさ"]
+        let sorted = titles.naturallySorted(by: SortReading.of)
+        #expect(sorted == ["つばさ", "東京喰種 1", "なるほど"])
+    }
 }
+

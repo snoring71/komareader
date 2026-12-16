@@ -171,6 +171,9 @@ final class AppModel {
         var folders: [String: FolderInfo] = [:]
         /// Where each book is in `books`.
         var position: [String: Int] = [:]
+        /// Readings typed in Edit Info or read from a file, by the name they read: series, first
+        /// authors, and titles (`BookData.titleReading`).
+        var readings: [String: String] = [:]
     }
 
     struct Summary: Equatable {
@@ -210,7 +213,9 @@ final class AppModel {
         if !structural {
             for (a, b) in zip(old, books) {
                 if a.id != b.id || a.title != b.title || a.series != b.series || a.number != b.number || a.isMissing != b.isMissing
-                    || a.relativePath != b.relativePath || a.author != b.author || a.publisher != b.publisher {
+                    || a.relativePath != b.relativePath || a.author != b.author || a.publisher != b.publisher
+                    || a.info.titleReading != b.info.titleReading || a.info.seriesReading != b.info.seriesReading
+                    || a.info.authorReading != b.info.authorReading {
                     structural = true
                     textChanged = true
                     break
@@ -224,10 +229,39 @@ final class AppModel {
             updateSmartCountsSoon()
         }
         guard structural else { return }
+        rebuildCatalog()
+        updateAutoReadings()
+    }
+
+    /// Title order, index letters, series, authors, publishers and folders: worked out on
+    /// structural changes to `books`, and again when new readings for kanji names are ready.
+    private func rebuildCatalog() {
+        // Read once: each read of an observed property is tracked.
+        let books = self.books
         var catalog = Catalog()
+        for book in books {
+            if let reading = book.info.seriesReading { catalog.readings[book.series] = reading }
+            if let reading = book.info.authorReading, let author = book.authors.first { catalog.readings[author] = reading }
+        }
+        for book in books {
+            if let reading = book.info.titleReading { catalog.readings[book.title] = reading }
+        }
+        let readings = catalog.readings
+        let auto = autoReadings
+        func sortedAs(_ text: String) -> String { readings[text] ?? auto[text] ?? text }
+        /// A title sorts by its own reading, else by its series' reading where it starts with the
+        /// series, else by the dictionary's reading.
+        func sortTitle(_ book: Book) -> String {
+            if let reading = readings[book.title] { return reading }
+            if let reading = readings[book.series], book.title.hasPrefix(book.series) {
+                return reading + book.title.dropFirst(book.series.count)
+            }
+            return auto[book.title] ?? book.title
+        }
         // Title keys made once per book, and the books' indices sorted rather than the books.
         // Two books with the same title (rare) go by path.
-        let titleKeys = books.map { sortKeys($0.title) }
+        let titleNames = books.map(sortTitle)
+        let titleKeys = titleNames.map { sortKeys($0) }
         let byTitle = books.indices.sorted { a, b in
             if titleKeys[a] == titleKeys[b] { return books[a].relativePath.naturalLess(than: books[b].relativePath) }
             return titleKeys[a] < titleKeys[b]
@@ -237,12 +271,12 @@ final class AppModel {
         for (rank, i) in byTitle.enumerated() {
             let book = books[i]
             catalog.titleRank[book.id] = rank
-            catalog.indexKey[book.id] = IndexKey.of(book.title)
+            catalog.indexKey[book.id] = IndexKey.of(titleNames[i])
         }
-        catalog.series = SeriesGroup.groups(from: books, keys: sortKeys)
-        catalog.authors = SeriesGroup.groups(from: books, keys: sortKeys) { $0.authors }
-        catalog.publishers = SeriesGroup.groups(from: books, keys: sortKeys) { $0.publisher.map { [$0] } ?? [] }
-        catalog.folders = FolderInfo.tree(from: books, titleRank: catalog.titleRank, keys: sortKeys)
+        catalog.series = SeriesGroup.groups(from: books, keys: sortKeys, sortName: sortedAs)
+        catalog.authors = SeriesGroup.groups(from: books, keys: sortKeys, sortName: sortedAs) { $0.authors }
+        catalog.publishers = SeriesGroup.groups(from: books, keys: sortKeys, sortName: sortedAs) { $0.publisher.map { [$0] } ?? [] }
+        catalog.folders = FolderInfo.tree(from: books, titleRank: catalog.titleRank, keys: sortKeys, sortName: sortedAs)
         for (i, book) in books.enumerated() { catalog.position[book.id] = i }
         self.catalog = catalog
     }
@@ -251,6 +285,66 @@ final class AppModel {
     /// across library changes: the catalog is rebuilt on every structural change (a new book,
     /// file metadata read in the background), and making the keys was most of that work.
     @ObservationIgnored private let sortKeys = NaturalSortKeys()
+
+    /// A name as it sorts and files in the letter index: its reading from Edit Info or the
+    /// file, else the dictionary's reading if it has kanji (once worked out), else itself.
+    func sortName(_ text: String) -> String {
+        catalog.readings[text] ?? autoReadings[text] ?? text
+    }
+
+    /// The dictionary's reading of a name with kanji, for Edit Info to show as its guess; empty
+    /// when it has none (yet).
+    func guessedReading(_ text: String) -> String {
+        guard let reading = autoReadings[text], reading != text else { return "" }
+        return reading
+    }
+
+    /// The dictionary's readings (`SortReading`) of every name with kanji in it, by name. Made
+    /// off the main thread and saved, so the library opens in reading order rather than
+    /// reordering a moment after launch.
+    @ObservationIgnored private var autoReadings: [String: String] = AppModel.loadAutoReadings()
+    @ObservationIgnored private var autoReadingsInProgress: Set<String> = []
+
+    nonisolated private static var autoReadingsURL: URL { URL.cachesDirectory.appendingPathComponent("SortReadings.json") }
+
+    nonisolated private static func loadAutoReadings() -> [String: String] {
+        guard let data = try? Data(contentsOf: autoReadingsURL),
+              let readings = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return readings
+    }
+
+    private func updateAutoReadings() {
+        var missing: Set<String> = []
+        func add(_ text: String) {
+            if autoReadings[text] == nil, !autoReadingsInProgress.contains(text), SortReading.hasKanji(text) { missing.insert(text) }
+        }
+        for book in books {
+            add(book.title)
+            add(book.series)
+            book.authors.forEach(add)
+            if let publisher = book.publisher { add(publisher) }
+            for part in book.folder.split(separator: "/") { add(String(part)) }
+        }
+        guard !missing.isEmpty else { return }
+        autoReadingsInProgress.formUnion(missing)
+        let strings = Array(missing)
+        Task { [weak self] in
+            let made = await Task.detached(priority: .utility) {
+                Dictionary(uniqueKeysWithValues: strings.map { ($0, SortReading.of($0)) })
+            }.value
+            guard let self else { return }
+            self.autoReadings.merge(made) { _, new in new }
+            self.autoReadingsInProgress.subtract(strings)
+            // The grids keep their sorted lists until the books' version changes.
+            self.booksVersion &+= 1
+            self.rebuildCatalog()
+            let all = self.autoReadings
+            let url = AppModel.autoReadingsURL
+            Task.detached(priority: .background) {
+                if let data = try? JSONEncoder().encode(all) { try? data.write(to: url, options: .atomic) }
+            }
+        }
+    }
 
     /// Search keys (#106) for every title, folder, series and tag, made off the main thread
     /// because reading Japanese text with the dictionary takes a moment per string. Kept by

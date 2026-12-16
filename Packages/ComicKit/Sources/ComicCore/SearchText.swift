@@ -251,3 +251,62 @@ public struct SearchQuery: Sendable {
         return false
     }
 }
+
+/// Names with kanji in them as they sort: each word that has a kanji is swapped for its reading
+/// in hiragana, and everything else (kana, Latin letters, digits, spaces) is kept as written, so
+/// 鬼滅の刃 2 sorts as きめつのやいば 2, among the き titles, and natural order still sees the 2.
+///
+/// The reading is the system dictionary's guess, as for search (#106). A reading the user typed
+/// in Edit Info, or one from the file, is used in its place (`BookData.titleReading`). Slow (a
+/// dictionary lookup per word): make readings off the main thread and keep them.
+public enum SortReading {
+    /// Whether the text has a kanji (or 々) in it, the only text whose reading differs from it.
+    public static func hasKanji(_ text: String) -> Bool {
+        text.unicodeScalars.contains(where: isKanji)
+    }
+
+    static func isKanji(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x3005, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FFFF: true
+        default: false
+        }
+    }
+
+    /// The text with its kanji words read. Text without kanji comes back as it is. A word the
+    /// dictionary cannot read is kept as written (and sorts after the kana).
+    public static func of(_ text: String) -> String {
+        guard hasKanji(text) else { return text }
+        let string = text as NSString
+        let range = CFRange(location: 0, length: string.length)
+        let locale = NSLocale(localeIdentifier: "ja") as CFLocale
+        guard let tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, text as CFString, range, kCFStringTokenizerUnitWord, locale) else {
+            return text
+        }
+        var result = ""
+        var end = 0
+        while CFStringTokenizerAdvanceToNextToken(tokenizer).rawValue != 0 {
+            let token = CFStringTokenizerGetCurrentTokenRange(tokenizer)
+            guard token.location != kCFNotFound, token.length > 0, token.location >= end else { continue }
+            // Spaces and punctuation between words, as written.
+            if token.location > end {
+                result += string.substring(with: NSRange(location: end, length: token.location - end))
+            }
+            let word = string.substring(with: NSRange(location: token.location, length: token.length))
+            end = token.location + token.length
+            guard hasKanji(word) else {
+                result += word
+                continue
+            }
+            let attribute = CFStringTokenizerCopyCurrentTokenAttribute(tokenizer, kCFStringTokenizerAttributeLatinTranscription)
+            if let latin = attribute.flatMap({ $0 as? String }), let kana = SearchKey.hiragana(fromRomaji: latin.lowercased()) {
+                result += kana
+            } else {
+                result += word
+            }
+        }
+        if end < string.length {
+            result += string.substring(from: end)
+        }
+        return result
+    }
+}

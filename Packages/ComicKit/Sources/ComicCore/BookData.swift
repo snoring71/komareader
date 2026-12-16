@@ -34,6 +34,13 @@ public struct BookData: Codable, Equatable, Hashable, Sendable {
     public var web: String?
     /// The file says it is manga read right to left (ComicInfo `Manga` = `YesAndRightToLeft`).
     public var rightToLeft: Bool?
+    /// How the title, series and (first) author are read, in kana, for putting kanji names in
+    /// order and under the right letter of the index: 鬼滅の刃 as きめつのやいば. Typed in Edit
+    /// Info, or from a ComicInfo.xml's `TitleSort` and `SeriesSort`. Without one the library
+    /// uses the system dictionary's guess (`SortReading`).
+    public var titleReading: String?
+    public var seriesReading: String?
+    public var authorReading: String?
 
     public init() {}
 
@@ -121,6 +128,9 @@ public struct BookData: Codable, Equatable, Hashable, Sendable {
         result.isbn = pickText(isbn, base.isbn)
         result.web = pickText(web, base.web)
         result.rightToLeft = pick(rightToLeft, base.rightToLeft)
+        result.titleReading = pickText(titleReading, base.titleReading)
+        result.seriesReading = pickText(seriesReading, base.seriesReading)
+        result.authorReading = pickText(authorReading, base.authorReading)
         return result
     }
 
@@ -186,6 +196,9 @@ public extension BookData {
         info.ageRating = text("agerating").flatMap { $0.caseInsensitiveCompare("Unknown") == .orderedSame ? nil : $0 }
         info.isbn = text("gtin") ?? text("isbn")
         info.web = text("web")
+        // Kavita's sort names, also used by some taggers for a kana reading.
+        info.titleReading = text("titlesort")
+        info.seriesReading = text("seriessort")
         if let manga = text("manga") {
             switch manga.lowercased() {
             case "yesandrighttoleft": info.rightToLeft = true
@@ -254,7 +267,9 @@ public extension BookData {
             addText(name, list.joined(separator: ", "))
         }
         addText("Title", title)
+        addText("TitleSort", titleReading)
         addText("Series", series)
+        addText("SeriesSort", seriesReading)
         addText("Number", number)
         addNumber("Count", count)
         addNumber("Volume", volume.flatMap { Int($0) })

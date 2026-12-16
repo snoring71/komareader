@@ -139,7 +139,9 @@ device does not bring it back.
   `title`, `count` (books in the series), `summary`, `year`, `month`, `day`, the creator lists
   `writers`, `pencillers`, `inkers`, `colorists`, `letterers`, `coverArtists`, `editors`,
   `translators`, and `publisher`, `imprint`, `genres` (a list), `language` (an ISO code),
-  `ageRating`, `isbn` and `web`. A missing field, `null` or an empty list means "not edited":
+  `ageRating`, `isbn`, `web`, and `titleReading`, `seriesReading` and `authorReading` (how
+  the title, series and first author are read, in kana, used to sort kanji names and file them
+  in the letter index). A missing field, `null` or an empty list means "not edited":
   show what the file's ComicInfo.xml says, else what the file name says. Comic files are never
   changed. Apps ignore keys they do not know, so new fields keep `schema` at 1.
 - `flags` holds the user's Favorite and Bookmarked marks.

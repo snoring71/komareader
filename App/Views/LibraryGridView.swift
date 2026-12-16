@@ -16,6 +16,8 @@ struct LibraryGridView: View {
     @AppStorage private var sortDirection: String
     @AppStorage("coverSize") private var coverSize: Double = LibraryGridView.defaultCoverSize
     @AppStorage(TitleGrid.books.key) private var showTitles = true
+    /// The letter index on the left, clear of an app in Slide Over.
+    @AppStorage(LetterIndex.onLeftKey) private var indexOnLeft = false
     /// The size while a pinch is in progress; saved to `coverSize` when it ends.
     @State private var pinchSize: Double?
     @State private var pinchStart: Double?
@@ -202,7 +204,7 @@ struct LibraryGridView: View {
         case .author:
             // By the first author's name in natural order, then by series and volume.
             // Keys made once per book: a sort compares each book many times.
-            let keys = books.map { $0.authors.first.map(NaturalSortKey.init) }
+            let keys = books.map { $0.authors.first.map { NaturalSortKey(model.sortName($0)) } }
             let order = books.map { BookOrderKeys($0) }
             return books.indices.sorted { a, b in
                 switch (keys[a], keys[b]) {
@@ -241,7 +243,7 @@ struct LibraryGridView: View {
         var anchors: [LetterAnchor] = []
         for book in books {
             let key = sort == .author
-                ? (book.authors.first.map(IndexKey.of) ?? "#")
+                ? (book.authors.first.map { IndexKey.of(model.sortName($0)) } ?? "#")
                 : (model.catalog.indexKey[book.id] ?? IndexKey.of(book.title))
             if seen.insert(key).inserted { anchors.append(LetterAnchor(key: key, bookId: book.id)) }
         }
@@ -313,10 +315,10 @@ struct LibraryGridView: View {
                         }
                         // Full width, with the usual 16 pt inset as a content margin, so the fade
                         // below can reach the screen edge where the letter index sits (#65).
-                        .contentMargins(.leading, 16, for: .scrollContent)
-                        .contentMargins(.trailing, letters == nil ? 16 : EdgeFade.trailingRoom, for: .scrollContent)
+                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.trailingRoom + LetterIndex.leftInset : 16, for: .scrollContent)
+                        .contentMargins(.trailing, letters != nil && !indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
                         .scrollClipDisabled()
-                        .modifier(EdgeFade(isOn: letters != nil))
+                        .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
                     }
                     .padding(.top, 8)
 
@@ -336,10 +338,10 @@ struct LibraryGridView: View {
                             }
                             .padding(.bottom, 14)
                         }
-                        .contentMargins(.leading, 16, for: .scrollContent)
-                        .contentMargins(.trailing, letters == nil ? 16 : EdgeFade.trailingRoom, for: .scrollContent)
+                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.trailingRoom + LetterIndex.leftInset : 16, for: .scrollContent)
+                        .contentMargins(.trailing, letters != nil && !indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
                         .scrollClipDisabled()
-                        .modifier(EdgeFade(isOn: letters != nil))
+                        .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
                     }
                     .padding(.top, continueReading.isEmpty ? 8 : 18)
                 }
@@ -363,7 +365,7 @@ struct LibraryGridView: View {
                         ForEach(subfolders) { FolderLink(folder: $0) }
                     }
                     .padding([.horizontal, .top])
-                    .padding(.trailing, letters == nil ? 0 : 14)
+                    .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : LetterIndex.gridRoom(onLeft: indexOnLeft))
                     if !books.isEmpty { Divider().padding(.horizontal).padding(.top, 8) }
                 }
 
@@ -389,7 +391,7 @@ struct LibraryGridView: View {
                 .padding(.bottom)
                 // Under the All Books heading, the same 10 pt gap as under Continue Reading's.
                 .padding(.top, continueReading.isEmpty && upNext.isEmpty ? 16 : 10)
-                .padding(.trailing, letters == nil ? 0 : 14) // room for the letter index
+                .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : LetterIndex.gridRoom(onLeft: indexOnLeft)) // room for the letter index
               }
               // In Select mode, a sideways drag over the grid picks a run of books, as in Photos.
               .dragSelectHost(DragSelectTarget(
@@ -399,6 +401,9 @@ struct LibraryGridView: View {
                   setSelection: { if selection != nil { selection = $0 } }))
               // Long-press menus for every tile on the page, Continue Reading included (#71).
               .liftMenuHost()
+              // A jump from the letter index (scrollTo) could leave the grid offset sideways,
+              // pushing the covers under an index on the left.
+              .noSidewaysScroll()
             }
             .environment(\.showTitles, showTitles)
             .environment(\.libraryIconSize, LibraryIconSize.forCover(width: size))
@@ -429,14 +434,9 @@ struct LibraryGridView: View {
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { proxy.scrollTo(id, anchor: .center) }
             }
-            .overlay(alignment: .trailing) {
-                if let letters {
-                    LetterIndex(keys: letters.map(\.key)) { key in
-                        if let anchor = letters.first(where: { $0.key == key }) {
-                            proxy.scrollTo(anchor.bookId, anchor: .top)
-                        }
-                    }
-                    .padding(.trailing, 2)
+            .letterIndex(letters?.map(\.key), onLeft: indexOnLeft) { key in
+                if let anchor = letters?.first(where: { $0.key == key }) {
+                    proxy.scrollTo(anchor.bookId, anchor: .top)
                 }
             }
         }
@@ -642,6 +642,7 @@ struct LibraryToolbar: ToolbarContent {
     /// Starts Select mode; nil where books cannot be selected.
     var onSelect: (() -> Void)?
     var coverInfo = CoverInfoSettings()
+    @AppStorage(LetterIndex.onLeftKey) private var indexOnLeft = false
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
@@ -707,6 +708,13 @@ struct LibraryToolbar: ToolbarContent {
                             .accessibilityIdentifier("library-show-titles")
                     }
                 }
+                if showsSort {
+                    // The letter index moves to the left edge, where an app in Slide Over on the
+                    // right does not cover it.
+                    Toggle("Index on Left", systemImage: "character.textbox", isOn: $indexOnLeft)
+                        .toggleStyle(.automatic)
+                        .accessibilityIdentifier("library-index-left")
+                }
                 if !model.isAllLibraries {
                     Section {
                         // Adding books (#151, #152). All Libraries has no one folder to add to (#158).
@@ -738,56 +746,89 @@ struct LibraryToolbar: ToolbarContent {
 /// when the index is hidden (just fully opaque), so turning it on or off keeps the row's scroll spot.
 struct EdgeFade: ViewModifier {
     let isOn: Bool
+    /// The index is on the left (Index on Left), so the fade is on that side.
+    var onLeft = false
 
-    /// Fully clear under the index: its 20 pt strip plus 2 pt to the screen edge.
-    static let clearWidth: CGFloat = 22
+    /// Fully clear under the index: its 28 pt strip.
+    static let clearWidth: CGFloat = 28
     /// The soft part, just inside the index.
     static let fadeWidth: CGFloat = 40
-    /// Trailing content margin, so the last cover scrolls fully clear of the fade.
-    static let trailingRoom: CGFloat = clearWidth + fadeWidth + 8
+    /// Content margin on the index's side, so the last cover scrolls fully clear of the fade.
+    static let trailingRoom: CGFloat = clearWidth + fadeWidth + 2
 
     func body(content: Content) -> some View {
         content.mask {
             HStack(spacing: 0) {
+                Color.clear
+                    .frame(width: isOn && onLeft ? Self.clearWidth + LetterIndex.leftInset : 0)
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: isOn && onLeft ? Self.fadeWidth : 0)
                 Rectangle()
                 LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: isOn ? Self.fadeWidth : 0)
+                    .frame(width: isOn && !onLeft ? Self.fadeWidth : 0)
                 Color.clear
-                    .frame(width: isOn ? Self.clearWidth : 0)
+                    .frame(width: isOn && !onLeft ? Self.clearWidth : 0)
             }
             // Reach past the row above and below, so the icon row and the cover shadows that
-            // scrollClipDisabled() lets through are not cut off; and past the leading edge.
+            // scrollClipDisabled() lets through are not cut off; and past the edge away from
+            // the index.
             .padding(.vertical, -24)
-            .padding(.leading, -24)
+            .padding(onLeft ? .trailing : .leading, -24)
         }
     }
 }
 
-/// The A–Z strip on the right edge. Tap or slide along it to jump to a letter.
+/// The letter strip on the edge of the grid. Tap or slide along it to jump to a letter; a large
+/// copy of the letter under the finger shows beside it. When there are more letters than fit,
+/// every other one shows as a dot, as in Contacts, and sliding still reaches each of them.
+///
+/// It sits on the right unless Index on Left is on (the grid's menu), which keeps it reachable
+/// while another app is in Slide Over on the right.
 struct LetterIndex: View {
     let keys: [String]
+    var onLeft = false
     let onSelect: (String) -> Void
     @State private var current: String?
+    /// Where the finger is, for the bubble.
+    @State private var fingerY: CGFloat = 0
+
+    /// The smallest a row can be and still be read.
+    static let minRow: CGFloat = 13
+    /// The setting for Index on Left.
+    static let onLeftKey = "letterIndexOnLeft"
+    /// How far in from the left edge the index sits when on the left: past the sidebar's 22 pt
+    /// edge-swipe strip and the system's Back swipe.
+    static let leftInset: CGFloat = 24
+    /// Room the grid leaves beside its covers for the index.
+    static func gridRoom(onLeft: Bool) -> CGFloat { onLeft ? 14 + leftInset : 14 }
+    static let maxRow: CGFloat = 18
 
     var body: some View {
         GeometryReader { geo in
+            let slots = slots(for: geo.size.height)
+            let row = min(Self.maxRow, geo.size.height / CGFloat(max(slots.count, 1)))
+            let total = row * CGFloat(slots.count)
+            let top = (geo.size.height - total) / 2
             VStack(spacing: 0) {
-                ForEach(keys, id: \.self) { key in
-                    Text(key)
-                        .font(.system(size: 11, weight: .semibold))
+                ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
+                    Text(slot ?? "•")
+                        .font(.system(size: slot == nil ? 8 : 11, weight: .semibold))
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
                         .foregroundStyle(.tint)
-                        .frame(width: 18, height: rowHeight(in: geo.size.height))
+                        .frame(width: 18, height: row)
                 }
             }
-            .frame(maxHeight: .infinity)
+            .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        let total = rowHeight(in: geo.size.height) * CGFloat(keys.count)
-                        let top = (geo.size.height - total) / 2
-                        let row = Int((value.location.y - top) / max(rowHeight(in: geo.size.height), 1))
-                        let key = keys[min(max(row, 0), keys.count - 1)]
+                        // Each letter gets an equal share of the strip, dots or not.
+                        let fraction = (value.location.y - top) / max(total, 1)
+                        let index = Int((fraction * CGFloat(keys.count)).rounded(.down))
+                        let key = keys[min(max(index, 0), keys.count - 1)]
+                        fingerY = min(max(value.location.y, top), top + total)
                         if key != current {
                             current = key
                             onSelect(key)
@@ -795,17 +836,71 @@ struct LetterIndex: View {
                     }
                     .onEnded { _ in current = nil }
             )
+            .overlay(alignment: onLeft ? .topLeading : .topTrailing) {
+                if let current {
+                    Text(current)
+                        .font(.system(size: 34, weight: .semibold))
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                        .foregroundStyle(.primary)
+                        .frame(width: 64, height: 64)
+                        .glassEffect(.regular, in: .circle)
+                        .offset(x: onLeft ? geo.size.width + 16 : -(geo.size.width + 16), y: fingerY - 32)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: current == nil)
             .sensoryFeedback(.selection, trigger: current)
         }
-        .frame(width: 20)
+        // Wider than the letters, so the strip is easy to catch at the edge.
+        .frame(width: 28)
         .padding(.vertical, 12)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Letter index")
         .accessibilityIdentifier("letter-index")
+        .accessibilityAdjustableAction { direction in
+            let index = current.flatMap { keys.firstIndex(of: $0) } ?? -1
+            let next = direction == .increment ? index + 1 : index - 1
+            guard keys.indices.contains(next) else { return }
+            current = keys[next]
+            onSelect(keys[next])
+        }
     }
 
-    private func rowHeight(in height: CGFloat) -> CGFloat {
-        min(18, height / CGFloat(max(keys.count, 1)))
+    /// The rows the strip shows: every letter when they fit, else letters with a dot between
+    /// each pair, first and last always shown.
+    private func slots(for height: CGFloat) -> [String?] {
+        let fits = Int(height / Self.minRow)
+        guard keys.count > fits, fits >= 3 else { return keys }
+        // An odd number of rows: letter, dot, letter, ... letter.
+        let count = fits % 2 == 1 ? fits : fits - 1
+        let letters = (count + 1) / 2
+        var slots: [String?] = []
+        for i in 0..<letters {
+            let index = letters == 1 ? 0 : Int((Double(i) * Double(keys.count - 1) / Double(letters - 1)).rounded())
+            if i > 0 { slots.append(nil) }
+            slots.append(keys[index])
+        }
+        return slots
+    }
+}
+
+extension View {
+    /// The letter index over a grid, on the side the user picked, scrolling to each letter's
+    /// first item.
+    func letterIndex(_ keys: [String]?, onLeft: Bool, onSelect: @escaping (String) -> Void) -> some View {
+        overlay(alignment: onLeft ? .leading : .trailing) {
+            if let keys {
+                LetterIndex(keys: keys, onLeft: onLeft) { key in
+                    NoSidewaysScroll.lastJump = Date()
+                    onSelect(key)
+                }
+                    // Clear of the left-edge swipes (the sidebar's, and Back's), which take
+                    // touches at the very edge before the index could.
+                    .padding(.leading, onLeft ? LetterIndex.leftInset : 0)
+            }
+        }
     }
 }
 
@@ -861,6 +956,7 @@ struct SeriesGridView: View {
     }
     @AppStorage("coverSize") private var coverSize: Double = LibraryGridView.defaultCoverSize
     @AppStorage(TitleGrid.series.key) private var showTitles = true
+    @AppStorage(LetterIndex.onLeftKey) private var indexOnLeft = false
     @Environment(\.coverStyle) private var style
     @Environment(\.colorScheme) private var colorScheme
     /// Keeps the grid's place for the session, for coming back to it (#105).
@@ -872,6 +968,7 @@ struct SeriesGridView: View {
         let query = SearchQuery(search)
         let _ = query.isEmpty ? 0 : model.searchKeysRevision
         let groups = sorted(allGroups(model).filter { query.isEmpty || query.matches(model.searchKey($0.name)) })
+        let letters = letterAnchors(groups)
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
@@ -893,11 +990,19 @@ struct SeriesGridView: View {
                     }
                     .scrollTargetLayout()
                     .padding()
+                    .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : LetterIndex.gridRoom(onLeft: indexOnLeft))
                     .liftMenuHost()
                 }
+                // No sideways offset after a letter-index jump (see LibraryGridView).
+                .noSidewaysScroll()
             }
             .remembersScroll(keeper, item: kind.item, ids: groups.map(\.id), isFiltered: !search.isEmpty,
                              proxy: proxy, clearSearch: { search = "" })
+            .letterIndex(letters?.map(\.key), onLeft: indexOnLeft) { key in
+                if let anchor = letters?.first(where: { $0.key == key }) {
+                    proxy.scrollTo(anchor.id, anchor: .top)
+                }
+            }
         }
         .environment(\.showTitles, showTitles)
         .overlay {
@@ -918,6 +1023,18 @@ struct SeriesGridView: View {
                                list: kind == .series ? "series" : kind == .authors ? "authors" : "publishers")
         .toolbar { LibraryToolbar(sort: $sort, coverSize: $coverSize, showSettings: $showSettings, sortOptions: LibraryGridView.SortOrder.forGroups, sortsByName: true, showTitles: $showTitles) }
         .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
+    }
+
+    /// The letter index, by name order, for a long list: each letter and its first group.
+    private func letterAnchors(_ groups: [SeriesGroup]) -> [(key: String, id: String)]? {
+        guard sort == .title, search.isEmpty, groups.count > 24 else { return nil }
+        var seen: Set<String> = []
+        var anchors: [(key: String, id: String)] = []
+        for group in groups {
+            let key = group.name.isEmpty ? "#" : IndexKey.of(model.sortName(group.name))
+            if seen.insert(key).inserted { anchors.append((key, group.id)) }
+        }
+        return anchors.count > 1 ? anchors : nil
     }
 
     /// The catalog keeps series by name; the other orders go by each series' newest book.
