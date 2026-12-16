@@ -23,13 +23,61 @@ public sealed class CoverCache
     readonly HashSet<string> running = [];
     readonly HashSet<string> failed = [];
 
+    // When each thumbnail was made and when each synced cover file last changed, read once from
+    // the folders in the background and then kept up to date, so the grid never touches the disk
+    // (or iCloud) to decide whether a cover is current.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> made = new();
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> synced = new();
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> outdated = new();
+    volatile bool warm;
+
     /// <summary>Raised on any thread when a book's thumbnail is ready.</summary>
     public event Action<string>? Ready;
+
+    /// <summary>Raised on any thread when a book's thumbnail is out of date and should be asked for again.</summary>
+    public event Action<string>? Outdated;
 
     public CoverCache(Library library)
     {
         this.library = library;
         Directory.CreateDirectory(directory);
+        library.CoverFileChanged += SyncedCoverChanged;
+        _ = Task.Run(Warm);
+    }
+
+    void Warm()
+    {
+        try
+        {
+            foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*.jpg"))
+                made[Path.GetFileNameWithoutExtension(file.Name)] = file.LastWriteTimeUtc;
+            foreach (var file in new DirectoryInfo(library.Store.CoversDirectory).EnumerateFiles("*.jpg"))
+            {
+                if (IsCloudOnly(file.Attributes)) continue;
+                var id = file.Name.Split('.')[0];
+                synced.AddOrUpdate(id, file.LastWriteTimeUtc, (_, old) => old > file.LastWriteTimeUtc ? old : file.LastWriteTimeUtc);
+            }
+        }
+        catch (Exception e) { Log.Error("Reading cover dates", e); }
+        warm = true;
+    }
+
+    static bool IsCloudOnly(FileAttributes attributes) =>
+        ((int)attributes & (0x400000 | 0x40000 | (int)FileAttributes.Offline)) != 0;
+
+    /// <summary>A synced cover arrived, changed or finished downloading: remake that book's thumbnail.</summary>
+    void SyncedCoverChanged(string bookId)
+    {
+        var store = library.Store;
+        var local = new[] { store.CoverPath(bookId), store.CoverPath(bookId, custom: true) }
+            .Select(p => new System.IO.FileInfo(p))
+            .Where(f => f.Exists && !IsCloudOnly(f.Attributes))
+            .ToList();
+        if (local.Count == 0) return;
+        synced[bookId] = local.Max(f => f.LastWriteTimeUtc);
+        outdated[bookId] = DateTime.UtcNow;
+        lock (running) failed.Remove(bookId);
+        Outdated?.Invoke(bookId);
     }
 
     public string PathFor(string bookId) => Path.Combine(directory, $"{bookId}.jpg");
@@ -38,18 +86,23 @@ public sealed class CoverCache
     public string? Get(LibraryBook book)
     {
         var path = PathFor(book.BookId);
-        var info = new System.IO.FileInfo(path);
-        if (info.Exists && !IsStale(book, info.LastWriteTimeUtc)) return path;
+        DateTime? when = made.TryGetValue(book.BookId, out var known) ? known : null;
+        if (when is null && !warm)
+        {
+            var info = new System.IO.FileInfo(path);
+            if (info.Exists) when = made[book.BookId] = info.LastWriteTimeUtc;
+        }
+        if (when is { } m && !IsStale(book, m)) return path;
         Request(book);
-        return info.Exists ? path : null;
+        return when is null ? null : path;
     }
 
-    bool IsStale(LibraryBook book, DateTime made)
+    bool IsStale(LibraryBook book, DateTime madeAt)
     {
-        if (book.Record?.Cover?.UpdatedAt is { } edited && edited.UtcDateTime > made && edited != CoverEdit.AutomaticDate) return true;
-        // A cover synced since the thumbnail was made from something else.
-        var custom = library.Store.CoverPath(book.BookId, custom: true);
-        return File.Exists(custom) && !CloudFiles.IsCloudOnly(custom) && File.GetLastWriteTimeUtc(custom) > made;
+        if (outdated.ContainsKey(book.BookId)) return true;
+        if (book.Record?.Cover?.UpdatedAt is { } edited && edited.UtcDateTime > madeAt && edited != CoverEdit.AutomaticDate) return true;
+        // A cover synced since the thumbnail was made.
+        return synced.TryGetValue(book.BookId, out var changed) && changed > madeAt;
     }
 
     void Request(LibraryBook book)
@@ -61,6 +114,7 @@ public sealed class CoverCache
         _ = Task.Run(async () =>
         {
             await workers.WaitAsync();
+            var started = DateTime.UtcNow;
             try
             {
                 var jpeg = await MakeAsync(book);
@@ -70,6 +124,10 @@ public sealed class CoverCache
                     return;
                 }
                 AtomicFile.Write(PathFor(book.BookId), jpeg);
+                // Dated from the start, so a change that landed while it was being made still counts as newer.
+                made[book.BookId] = started;
+                if (outdated.TryGetValue(book.BookId, out var marked) && marked < started)
+                    outdated.TryRemove(new KeyValuePair<string, DateTime>(book.BookId, marked));
                 Ready?.Invoke(book.BookId);
             }
             catch (Exception e)

@@ -26,8 +26,12 @@ public sealed class Library : IDisposable
     public event Action<bool, IReadOnlyCollection<LibraryBook>>? Changed;
 
     readonly DispatcherQueue dispatcher;
-    FileSystemWatcher? recordWatcher, folderWatcher;
+    FileSystemWatcher? recordWatcher, folderWatcher, coverWatcher;
+
+    /// <summary>Raised on a background thread when a synced cover file changes or finishes downloading.</summary>
+    public event Action<string>? CoverFileChanged;
     Timer? debounce;
+    DateTime? firstPending;
     bool rescanFolder;
 
     Library(AppSettings settings, RecordStore store, string folder, string dataRoot, DispatcherQueue dispatcher)
@@ -147,6 +151,20 @@ public sealed class Library : IDisposable
         folderWatcher.Deleted += (_, _) => Schedule(true);
         folderWatcher.Renamed += (_, _) => Schedule(true);
         folderWatcher.EnableRaisingEvents = true;
+        coverWatcher = new FileSystemWatcher(Store.CoversDirectory, "*.jpg")
+        {
+            // Attributes: iCloud clears the placeholder attributes when a download finishes.
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes,
+        };
+        void Cover(string? name)
+        {
+            if (Path.GetFileName(name) is { Length: > 0 } file) CoverFileChanged?.Invoke(file.Split('.')[0]);
+        }
+        coverWatcher.Changed += (_, e) => Cover(e.Name);
+        coverWatcher.Created += (_, e) => Cover(e.Name);
+        coverWatcher.Renamed += (_, e) => Cover(e.Name);
+        coverWatcher.Deleted += (_, e) => Cover(e.Name);
+        coverWatcher.EnableRaisingEvents = true;
     }
 
     /// <summary>Waits for a burst of changes (iCloud writes many files at once) to settle, then reloads.</summary>
@@ -156,12 +174,17 @@ public sealed class Library : IDisposable
         {
             rescanFolder |= scan;
             debounce?.Dispose();
+            // Reload 1.5 s after the last change, but never more than 5 s after the first,
+            // because iCloud can keep touching files for minutes while it downloads.
+            var now = DateTime.UtcNow;
+            firstPending ??= now;
+            var wait = TimeSpan.FromSeconds(Math.Min(1.5, Math.Max(0, 5 - (now - firstPending.Value).TotalSeconds)));
             debounce = new Timer(_ =>
             {
                 bool rescan;
-                lock (this) { rescan = rescanFolder; rescanFolder = false; }
+                lock (this) { rescan = rescanFolder; rescanFolder = false; firstPending = null; }
                 dispatcher.TryEnqueue(async () => await ReloadAsync(rescan));
-            }, null, TimeSpan.FromSeconds(1.5), Timeout.InfiniteTimeSpan);
+            }, null, wait, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -209,6 +232,7 @@ public sealed class Library : IDisposable
         closing.Cancel();
         recordWatcher?.Dispose();
         folderWatcher?.Dispose();
+        coverWatcher?.Dispose();
         debounce?.Dispose();
     }
 }

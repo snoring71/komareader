@@ -157,6 +157,7 @@ public sealed class LibraryWindow : Window
         }
         covers = new CoverCache(library);
         covers.Ready += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
+        covers.Outdated += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
         library.Changed += (structural, changed) => ShowGrid(userAction: false, changed);
         await library.ReloadAsync();
         OpenFromCommandLine();
@@ -341,7 +342,15 @@ public sealed class LibraryWindow : Window
             bitmaps[book.BookId] = (entry.Image, ++uses);
             return entry.Image;
         }
-        var image = new BitmapImage { DecodePixelWidth = width, DecodePixelType = DecodePixelType.Physical, UriSource = new Uri(path) };
+        // IgnoreImageCache: XAML otherwise keeps showing the old picture for a remade thumbnail
+        // at the same path. This class keeps its own cache of decoded covers.
+        var image = new BitmapImage
+        {
+            CreateOptions = BitmapCreateOptions.IgnoreImageCache,
+            DecodePixelWidth = width,
+            DecodePixelType = DecodePixelType.Physical,
+            UriSource = new Uri(path),
+        };
         bitmaps[book.BookId] = (image, ++uses);
         if (bitmaps.Count > 800)
         {
@@ -353,6 +362,9 @@ public sealed class LibraryWindow : Window
     void FillCell(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.InRecycleQueue || args.Item is not LibraryBook book || args.ItemContainer.ContentTemplateRoot is not StackPanel cell) return;
+        // Handling the event means XAML no longer sets the cell's DataContext, which the
+        // click handlers use to find the book.
+        cell.DataContext = book;
         if (args.Phase == 0)
         {
             // Text first; the cover comes in the next phase, which is skipped while the
@@ -391,7 +403,7 @@ public sealed class LibraryWindow : Window
         var bitmap = withCover ? Bitmap(book) : null;
         image.Source = bitmap;
         placeholder.Visibility = bitmap is null ? Visibility.Visible : Visibility.Collapsed;
-        ToolTipService.SetToolTip(cell, book.File.RelativePath);
+        if (!Equals(ToolTipService.GetToolTip(cell), book.File.RelativePath)) ToolTipService.SetToolTip(cell, book.File.RelativePath);
     }
 
     void Zoom(double factor)
