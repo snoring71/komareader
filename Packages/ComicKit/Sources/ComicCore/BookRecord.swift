@@ -83,6 +83,10 @@ public struct BookRecord: Codable, Equatable, Sendable {
         public var ageRating: String?
         public var isbn: String?
         public var web: String?
+        /// Readings in kana, for order and the letter index.
+        public var titleReading: String?
+        public var seriesReading: String?
+        public var authorReading: String?
         public var updatedAt: Date
 
         public init(series: String? = nil, number: String? = nil, title: String? = nil, writers: [String] = [], year: Int? = nil, updatedAt: Date = Date()) {
@@ -127,6 +131,9 @@ public struct BookRecord: Codable, Equatable, Sendable {
                 data.ageRating = ageRating
                 data.isbn = isbn
                 data.web = web
+                data.titleReading = titleReading
+                data.seriesReading = seriesReading
+                data.authorReading = authorReading
                 return data
             }
             set {
@@ -159,6 +166,9 @@ public struct BookRecord: Codable, Equatable, Sendable {
                 ageRating = text(newValue.ageRating)
                 isbn = text(newValue.isbn)
                 web = text(newValue.web)
+                titleReading = text(newValue.titleReading)
+                seriesReading = text(newValue.seriesReading)
+                authorReading = text(newValue.authorReading)
             }
         }
     }

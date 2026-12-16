@@ -11,6 +11,7 @@ struct FolderBrowserView: View {
     @AppStorage("folderSortOrder") private var sort: LibraryGridView.SortOrder = .title
     @AppStorage("coverSize") private var coverSize: Double = LibraryGridView.defaultCoverSize
     @AppStorage(TitleGrid.folders.key) private var showTitles = true
+    @AppStorage(LetterIndex.onLeftKey) private var indexOnLeft = false
     /// Keeps the grid's place for the session, for coming back to it (#105).
     @State private var keeper = ScrollKeeper()
 
@@ -24,7 +25,7 @@ struct FolderBrowserView: View {
             let model = model
             _ = model.searchKeysRevision
             folders = all.values.filter { !$0.path.isEmpty && query.matches(model.searchKey($0.name)) }
-                .naturallySorted(by: \.name)
+                .naturallySorted(by: { model.sortName($0.name) })
         }
         switch sort {
         case .recentlyAdded:
@@ -70,20 +71,15 @@ struct FolderBrowserView: View {
                     }
                     .scrollTargetLayout()
                     .padding()
-                    .padding(.trailing, letters == nil ? 0 : 14)
+                    .padding(indexOnLeft ? .leading : .trailing, letters == nil ? 0 : 14)
                     .liftMenuHost()
                 }
             }
             .remembersScroll(keeper, item: .folders, ids: folders.map(\.id), isFiltered: !search.isEmpty,
                              proxy: proxy, clearSearch: { search = "" })
-            .overlay(alignment: .trailing) {
-                if let letters {
-                    LetterIndex(keys: letters.map(\.key)) { key in
-                        if let anchor = letters.first(where: { $0.key == key }) {
-                            proxy.scrollTo(anchor.id, anchor: .top)
-                        }
-                    }
-                    .padding(.trailing, 2)
+            .letterIndex(letters?.map(\.key), onLeft: indexOnLeft) { key in
+                if let anchor = letters?.first(where: { $0.key == key }) {
+                    proxy.scrollTo(anchor.id, anchor: .top)
                 }
             }
         }
@@ -112,7 +108,7 @@ struct FolderBrowserView: View {
         var seen: Set<String> = []
         var anchors: [LetterAnchor] = []
         for folder in folders {
-            let key = IndexKey.of(folder.name)
+            let key = IndexKey.of(model.sortName(folder.name))
             if seen.insert(key).inserted { anchors.append(LetterAnchor(key: key, id: folder.id)) }
         }
         return anchors.count > 1 ? anchors : nil
@@ -166,6 +162,7 @@ struct FolderCell: View {
     /// Read here rather than from the grid, so folder tiles inside a folder's own page follow
     /// the folder browser's Show Titles too.
     @AppStorage(TitleGrid.folders.key) private var showTitles = true
+    @AppStorage(LetterIndex.onLeftKey) private var indexOnLeft = false
     let folder: FolderInfo
     var showsPath = false
     var liftID: String?

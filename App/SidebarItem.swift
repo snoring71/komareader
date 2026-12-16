@@ -164,7 +164,7 @@ struct FolderInfo: Hashable, Identifiable {
     var id: String { path }
 
     /// All folders in one pass over the books (a big library has hundreds of folders).
-    static func tree(from books: [Book], titleRank: [String: Int]) -> [String: FolderInfo] {
+    static func tree(from books: [Book], titleRank: [String: Int], sortName: (String) -> String = { $0 }) -> [String: FolderInfo] {
         var folders: [String: FolderInfo] = ["": FolderInfo(path: "", name: "")]
         for book in books where !book.isMissing && !book.folder.isEmpty {
             let rank = titleRank[book.id] ?? .max
@@ -186,7 +186,10 @@ struct FolderInfo: Hashable, Identifiable {
             }
         }
         for key in Array(folders.keys) where folders[key]!.children.count > 1 {
-            folders[key]!.children = folders[key]!.children.naturallySorted()
+            // By the folder's own name (the last part of its path), as it sorts.
+            folders[key]!.children = folders[key]!.children.naturallySorted { path in
+                sortName(path.split(separator: "/").last.map(String.init) ?? path)
+            }
         }
         return folders
     }
@@ -198,19 +201,19 @@ struct SeriesGroup: Identifiable, Hashable {
     let books: [Book]
     var id: String { name.lowercased() }
 
-    static func groups(from books: [Book]) -> [SeriesGroup] {
+    static func groups(from books: [Book], sortName: (String) -> String = { $0 }) -> [SeriesGroup] {
         let grouped = Dictionary(grouping: books.filter { !$0.isMissing }) { $0.series.lowercased() }
         return grouped.values.compactMap { members -> SeriesGroup? in
             let sorted = members.sorted(by: SeriesGroup.readingOrder)
             guard let first = sorted.first else { return nil }
             return SeriesGroup(name: first.series, books: sorted)
         }
-        .naturallySorted(by: \.name)
+        .naturallySorted { sortName($0.name) }
     }
 
     /// Books grouped by author (a book with several is under each) or by publisher, for the
     /// Authors and Publishers views (#78). Books with none are in a last group named "".
-    static func groups(from books: [Book], by names: (Book) -> [String]) -> [SeriesGroup] {
+    static func groups(from books: [Book], sortName: (String) -> String = { $0 }, by names: (Book) -> [String]) -> [SeriesGroup] {
         var grouped: [String: [Book]] = [:]
         var spelling: [String: String] = [:]
         for book in books where !book.isMissing {
@@ -229,7 +232,7 @@ struct SeriesGroup: Identifiable, Hashable {
         var result = grouped.map { key, members in
             SeriesGroup(name: spelling[key] ?? key, books: members.sorted(by: Self.bySeries))
         }
-        .naturallySorted(by: \.name)
+        .naturallySorted { sortName($0.name) }
         if let unknown { result.append(SeriesGroup(name: "", books: unknown.sorted(by: Self.bySeries))) }
         return result
     }
@@ -247,24 +250,31 @@ struct SeriesGroup: Identifiable, Hashable {
     }
 }
 
-/// The letter a title is filed under in the library's index: A to Z, a kana row (あ, か, さ…)
-/// for Japanese titles in kana, 漢 for titles that start with a kanji, and # for the rest.
+/// The letter a name is filed under in the library's index: A to Z; for Japanese, its first
+/// kana (あ, い, う… with が under か and ゃ under や), so a big Japanese library has a letter for
+/// each kana rather than ten rows of hundreds of books; 漢 for a kanji whose reading is not known
+/// yet; and # for the rest. Pass the name as it sorts (`AppModel.sortName`), so a kanji title is
+/// filed under the kana of its reading.
 enum IndexKey {
     static func of(_ title: String) -> String {
         guard let first = title.unicodeScalars.first(where: { !CharacterSet.whitespacesAndNewlines.contains($0) }) else { return "#" }
-        let folded = String(first).folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil).uppercased()
-        if let scalar = folded.unicodeScalars.first, folded.unicodeScalars.count == 1, ("A"..."Z").contains(scalar) {
-            return folded
+        // Width folded (Ａ is A, ｶ is カ), then accents and voicing marks dropped (É is E, が is か).
+        let folded = String(first).folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+        guard var value = folded.decomposedStringWithCanonicalMapping.unicodeScalars.first?.value else { return "#" }
+        if (0x61...0x7A).contains(value) || (0x41...0x5A).contains(value) {
+            return String(Character(Unicode.Scalar(value)!)).uppercased()
         }
-        var value = first.value
         if (0x30A1...0x30F6).contains(value) { value -= 0x60 } // katakana to hiragana
-        let rows: [(ClosedRange<UInt32>, String)] = [
-            (0x3041...0x304A, "あ"), (0x304B...0x3054, "か"), (0x3055...0x305E, "さ"), (0x305F...0x3069, "た"),
-            (0x306A...0x306E, "な"), (0x306F...0x307D, "は"), (0x307E...0x3082, "ま"), (0x3083...0x3088, "や"),
-            (0x3089...0x308D, "ら"), (0x308E...0x3093, "わ"), (0x3094...0x3094, "あ"), (0x3095...0x3096, "か"),
-        ]
-        if let row = rows.first(where: { $0.0.contains(value) }) { return row.1 }
-        if (0x4E00...0x9FFF).contains(value) || (0x3400...0x4DBF).contains(value) { return "漢" }
+        if (0x3041...0x3096).contains(value) {
+            let small: [UInt32: UInt32] = [
+                0x3041: 0x3042, 0x3043: 0x3044, 0x3045: 0x3046, 0x3047: 0x3048, 0x3049: 0x304A, 0x3063: 0x3064,
+                0x3083: 0x3084, 0x3085: 0x3086, 0x3087: 0x3088, 0x308E: 0x308F, 0x3095: 0x304B, 0x3096: 0x3051,
+                0x3090: 0x3044, 0x3091: 0x3048, // ゐ and ゑ under い and え
+            ]
+            let large = small[value] ?? value
+            return Unicode.Scalar(large).map { String(Character($0)) } ?? "#"
+        }
+        if SortReading.hasKanji(String(first)) { return "漢" }
         return "#"
     }
 }
