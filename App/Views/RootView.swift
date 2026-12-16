@@ -92,6 +92,12 @@ struct RootView: View {
                 .environment(model)
                 .id(open.id)
         }
+        // Reading history and stats (#181).
+        .fullScreenCover(isPresented: $model.statsShown) {
+            ReadingStatsView()
+                .toggleStyle(MonoToggleStyle())
+                .environment(model)
+        }
         .sheet(item: $model.bookInfo) { ref in
             BookInfoView(bookId: ref.id)
                 .toggleStyle(MonoToggleStyle())

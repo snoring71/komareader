@@ -32,6 +32,8 @@ final class SettingsSync {
                           Key(name: TitleGrid.series.key), Key(name: TitleGrid.folders.key)],
         "reading": [Key(name: CoverIntro.settingKey), Key(name: PageTurnFeedback.soundKey), Key(name: PageTurnFeedback.hapticKey),
                     Key(name: PageLoupe.enabledKey), Key(name: PageLoupe.zoomKey)],
+        // Its own group, so devices on an older build leave it alone (#181).
+        "readingGoals": [Key(name: ReadingGoals.yearlyBooksKey), Key(name: ReadingGoals.dailyMinutesKey)],
     ]
 
     /// Told which groups came in from another device, after they were put into UserDefaults.

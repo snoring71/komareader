@@ -10,7 +10,8 @@ import Observation
 /// - Reports files that changed or arrived, so the app applies them while it is open (#138).
 /// - Counts what is still uploading or downloading, and the last error, for Settings (#139).
 ///
-/// Comics in the app's own `Books` folder and other libraries' data are left alone.
+/// Reading history (`History/`, #181) is fetched too, for every library's stats. Comics in the
+/// app's own `Books` folder and other libraries' data are left alone.
 ///
 /// The query and everything it reports are handled on a background queue (`CloudSyncWatcher`):
 /// a big library has tens of thousands of files, and going over them on the main thread while
@@ -35,8 +36,10 @@ final class CloudSync {
         var tags = false
         var lists = false
         var settings = false
+        /// Reading history (#181), from any device.
+        var history = false
 
-        var isEmpty: Bool { bookIds.isEmpty && coverIds.isEmpty && !tags && !lists && !settings }
+        var isEmpty: Bool { bookIds.isEmpty && coverIds.isEmpty && !tags && !lists && !settings && !history }
     }
 
     /// What the watcher reports.
@@ -313,11 +316,12 @@ final class CloudSyncWatcher: @unchecked Sendable {
         case .tags: pending.tags = true
         case .lists: pending.lists = true
         case .settings: pending.settings = true
+        case .history: pending.history = true
         }
     }
 
     private enum Kind {
-        case record(String), cover(String), tags, lists, settings
+        case record(String), cover(String), tags, lists, settings, history
     }
 
     /// The path inside the data folder (`Libraries/<id>/books/<bookId>.json`): the part after
@@ -330,6 +334,8 @@ final class CloudSyncWatcher: @unchecked Sendable {
     private func kind(of path: String) -> Kind? {
         if path == SyncedSettings.fileName { return .settings }
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        // Every device's reading history, whichever library is open (#181).
+        if parts.count == 3, parts[0] == "History", parts[2].hasSuffix(".json") { return .history }
         guard parts.count >= 3, parts[0] == "Libraries", parts[1] == libraryId else { return nil }
         switch (parts.count, parts[2]) {
         case (3, "tags.json"): return .tags

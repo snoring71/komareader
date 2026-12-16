@@ -7,6 +7,7 @@ import Foundation
 ///       settings.json                the settings, as `SyncedSettings`
 ///       Libraries/<libraryId>/       library.json, tags.json, lists.json,
 ///                                    books/<bookId>.json, covers/<bookId>.custom.jpg
+///       History/<deviceId>/<yyyy-MM>.json   reading history (#181)
 ///
 /// Covers the app made itself (`covers/<bookId>.jpg`) are left out: they are made again from
 /// the books, and they are most of the data folder's size.
@@ -80,6 +81,7 @@ public enum DataBackup {
                 }
                 manifest.libraries.append(.init(libraryId: info.libraryId, folderName: info.folderName, books: books))
             }
+            try ReadingHistoryStore(dataRoot: dataRoot).copy(into: staging)
             if let settings { try settings.write(to: staging.appendingPathComponent(settingsName)) }
             try RecordCoding.encoder().encode(manifest).write(to: staging.appendingPathComponent(manifestName))
             try fm.moveItem(at: staging, to: folder)
@@ -111,11 +113,13 @@ public enum DataBackup {
     /// Puts the backup in `folder` back into `dataRoot`. Each book's data takes the backup's
     /// values dated `date` (see `BookRecord.restoring`), so the restore wins on every device;
     /// reading progress reached since the backup is kept. Books added since the backup are
-    /// left as they are. Tag and list files are replaced by the backup's.
+    /// left as they are. Tag and list files are replaced by the backup's. Reading history is
+    /// merged: sessions since the backup are kept.
     public static func restore(from folder: URL, into dataRoot: URL, at date: Date = Date()) throws -> RestoreResult {
         let fm = FileManager()
         let decoder = RecordCoding.decoder()
         var result = RestoreResult()
+        try ReadingHistoryStore(dataRoot: dataRoot).restore(from: folder)
         let libraries = folder.appendingPathComponent("Libraries", isDirectory: true)
         let dirs = (try? fm.contentsOfDirectory(at: libraries, includingPropertiesForKeys: nil)) ?? []
         for dir in dirs {
