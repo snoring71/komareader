@@ -419,6 +419,21 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         save(app, "21-library-select-mode")
         XCTAssertTrue(done.exists, "Select mode ended by itself")
+
+        // Drag to select, as in Photos: a sideways drag from a book picks the books it crosses,
+        // and the same drag from a picked book unpicks them.
+        let toward: CGFloat = book.frame.midX > app.frame.midX ? -1 : 1
+        let from = book.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let to = from.withOffset(CGVector(dx: toward * book.frame.width * 2.5, dy: 0))
+        let many = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "Books Selected")).firstMatch
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(many.waitForExistence(timeout: 5), "A sideways drag did not select several books")
+        sleep(1)
+        save(app, "21b-library-drag-select")
+        XCTAssertFalse(app.otherElements["reader-page"].firstMatch.exists, "A drag in Select mode opened a book")
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(many.waitForNonExistence(timeout: 5), "Dragging from a selected book did not deselect")
+
         book.tap()
         let other = app.buttons["book-Starfall 1"].firstMatch
         if other.waitForExistence(timeout: 2) { other.tap() }
