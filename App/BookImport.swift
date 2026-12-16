@@ -112,7 +112,7 @@ extension AppModel {
         }
         guard let root = libraryURL else { return }
         guard currentLibrary?.source.isWritable != false else {
-            errorMessage = "Books can't be added to “\(libraryName)”, which is read from a server. Open a library on this \(DeviceKind.isPhone ? "iPhone" : "iPad") or a Files folder first."
+            errorMessage = "Books can't be added to “\(libraryName)”, which is read from a server. Open a library on this \(DeviceKind.name) or a Files folder first."
             return
         }
         let path = importFolderPath

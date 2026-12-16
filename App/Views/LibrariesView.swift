@@ -47,7 +47,7 @@ struct LibrariesView: View {
             Section {
                 Button("Folder from Files…", systemImage: "folder.badge.plus") { showFolderPicker = true }
                     .accessibilityIdentifier("add-library-files")
-                Button(DeviceKind.isPhone ? "On This iPhone…" : "On This iPad…", systemImage: DeviceKind.isPhone ? "iphone" : "ipad") {
+                Button("On This \(DeviceKind.name)…", systemImage: DeviceKind.symbol) {
                     newName = "Comics"
                     askDeviceName = true
                 }
@@ -63,7 +63,7 @@ struct LibrariesView: View {
             } header: {
                 Text("Add Library")
             } footer: {
-                Text("A folder from Files can be in iCloud Drive, On My iPad, on a USB drive, on a server connected in Files, or in the Dropbox, Google Drive or OneDrive apps. A library on this device is a folder in Files › On My iPad › Comic Reader, where you can add books. WebDAV and SMB libraries list books from a NAS or computer and download them as you read.")
+                Text("A folder from Files can be in iCloud Drive, On My \(DeviceKind.name), on a USB drive, on a server connected in Files, or in the Dropbox, Google Drive or OneDrive apps. A library on this device is a folder in Files › On My \(DeviceKind.name) › Comic Reader, where you can add books. WebDAV and SMB libraries list books from a NAS or computer and download them as you read.")
             }
 
             Section {
@@ -94,7 +94,7 @@ struct LibrariesView: View {
             Button("Cancel", role: .cancel) {}
             Button("Add") { Task { await model.addDeviceLibrary(named: newName) } }
         } message: {
-            Text("The library's folder appears in Files under On My \(DeviceKind.isPhone ? "iPhone" : "iPad") › Comic Reader.")
+            Text("The library's folder appears in Files under On My \(DeviceKind.name) › Comic Reader.")
         }
         .alert("Rename Library", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)

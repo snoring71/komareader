@@ -32,6 +32,8 @@ public struct BookRecord: Codable, Equatable, Sendable {
     /// Book data matched from an online source (#173). Shown under the user's own edits and
     /// over the file's data.
     public var online: Online?
+    /// Pages hidden, joined into spreads or shown on their own in the reader (#165).
+    public var pageTable: PageTable?
 
     public init(bookId: String, file: FileInfo) {
         self.schema = Self.currentSchema
@@ -204,6 +206,51 @@ public struct BookRecord: Codable, Equatable, Sendable {
         public var isMatched: Bool { source != nil }
     }
 
+    /// The book's page table (#165): how its images are laid out in the reader, beyond the
+    /// reader settings. Page numbers are zero-based image indexes, sorted, no duplicates. The
+    /// whole table is one group, so the newest table wins.
+    public struct PageTable: Codable, Equatable, Sendable {
+        /// Images the reader skips (ads, scanner test pages, duplicates).
+        public var hidden: [Int]
+        /// Images shown on one screen with the next shown image, as a spread, in any layout.
+        public var joined: [Int]
+        /// Images that stand on their own in two-page layout, so the pairs after them move on by one.
+        public var alone: [Int]
+        /// In two-page layout, the first page after the cover stands on its own: every pair in
+        /// the book moves on by one.
+        public var shift: Bool
+        public var updatedAt: Date
+
+        public init(hidden: [Int] = [], joined: [Int] = [], alone: [Int] = [], shift: Bool = false, updatedAt: Date = Date()) {
+            self.hidden = Self.clean(hidden)
+            self.joined = Self.clean(joined)
+            self.alone = Self.clean(alone)
+            self.shift = shift
+            self.updatedAt = updatedAt
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(hidden: try c.decodeIfPresent([Int].self, forKey: .hidden) ?? [],
+                      joined: try c.decodeIfPresent([Int].self, forKey: .joined) ?? [],
+                      alone: try c.decodeIfPresent([Int].self, forKey: .alone) ?? [],
+                      shift: try c.decodeIfPresent(Bool.self, forKey: .shift) ?? false,
+                      updatedAt: try c.decode(Date.self, forKey: .updatedAt))
+        }
+
+        private static func clean(_ pages: [Int]) -> [Int] { Array(Set(pages.filter { $0 >= 0 })).sorted() }
+
+        /// Nothing set: the book lays out as it would without a table.
+        public var isEmpty: Bool { hidden.isEmpty && joined.isEmpty && alone.isEmpty && !shift }
+
+        /// Turns `page` on or off in one of the lists.
+        public mutating func toggle(_ list: WritableKeyPath<PageTable, [Int]>, _ page: Int) {
+            var pages = self[keyPath: list]
+            if let at = pages.firstIndex(of: page) { pages.remove(at: at) } else { pages.append(page) }
+            self[keyPath: list] = Self.clean(pages)
+        }
+    }
+
     /// The book was deleted from the library (only offered once its file is missing).
     public struct Removed: Codable, Equatable, Sendable {
         public var updatedAt: Date
@@ -217,7 +264,7 @@ public struct BookRecord: Codable, Equatable, Sendable {
         let others: [Date?] = [
             metadata?.updatedAt, tags?.updatedAt, cover?.updatedAt, flags?.updatedAt,
             readerSettings?.updatedAt, readerOptions?.updatedAt, latestProgress?.progress.updatedAt,
-            progressReset?.updatedAt, pageBookmarks?.updatedAt, rating?.updatedAt, online?.updatedAt,
+            progressReset?.updatedAt, pageBookmarks?.updatedAt, rating?.updatedAt, online?.updatedAt, pageTable?.updatedAt,
         ]
         return others.allSatisfy { ($0 ?? .distantPast) <= removed.updatedAt }
     }
@@ -368,6 +415,7 @@ public extension BookRecord {
         result.removed = Self.newer(removed, other.removed) { $0.updatedAt }
         result.rating = Self.newer(rating, other.rating) { $0.updatedAt }
         result.online = Self.newer(online, other.online) { $0.updatedAt }
+        result.pageTable = Self.newer(pageTable, other.pageTable) { $0.updatedAt }
         if result.file.fingerprint == nil { result.file.fingerprint = other.file.fingerprint }
         for (device, theirs) in other.progress {
             if let mine = result.progress[device], mine.updatedAt >= theirs.updatedAt { continue }
@@ -426,4 +474,52 @@ public enum RecordCoding {
         f.formatOptions = [.withInternetDateTime]
         return f
     }()
+}
+
+// MARK: - Restore (#167)
+
+public extension BookRecord {
+    /// This record with `backup`'s data put back: each group that differs from the backup takes
+    /// the backup's value (or none, where the backup had none) dated `date`, so the restore wins
+    /// the merge on every device. Reading progress is merged rather than rolled back: a
+    /// position reached after the backup is kept. `file` stays as it is now.
+    func restoring(_ backup: BookRecord, at date: Date = Date()) -> BookRecord {
+        var result = self
+        func restore<T: Equatable>(_ path: WritableKeyPath<BookRecord, T?>, _ updatedAt: WritableKeyPath<T, Date>, empty: T?) {
+            func undated(_ value: T?) -> T? {
+                guard var value else { return nil }
+                value[keyPath: updatedAt] = .distantPast
+                return value
+            }
+            let wanted = backup[keyPath: path]
+            guard undated(wanted) != undated(result[keyPath: path]) else { return }
+            // Nothing in the backup and nothing to undo now: leave the group out.
+            guard var value = wanted ?? (result[keyPath: path] == nil ? nil : empty) else { return }
+            value[keyPath: updatedAt] = date
+            result[keyPath: path] = value
+        }
+        restore(\.metadata, \.updatedAt, empty: Metadata(updatedAt: date))
+        restore(\.tags, \.updatedAt, empty: Tags(value: [], updatedAt: date))
+        restore(\.cover, \.updatedAt, empty: CoverEdit(page: 0, updatedAt: date))
+        restore(\.flags, \.updatedAt, empty: Flags(updatedAt: date))
+        restore(\.readerOptions, \.updatedAt, empty: ReaderOptions(updatedAt: date))
+        restore(\.readerSettings, \.updatedAt, empty: nil)
+        restore(\.pageBookmarks, \.updatedAt, empty: PageBookmarks(pages: [], updatedAt: date))
+        restore(\.rating, \.updatedAt, empty: Rating(value: nil, updatedAt: date))
+        restore(\.pageTable, \.updatedAt, empty: PageTable(updatedAt: date))
+        restore(\.online, \.updatedAt, empty: Online.removed(at: date))
+        // Progress: every device's newest position, from either copy.
+        for (device, theirs) in backup.progress {
+            if let mine = result.progress[device], mine.updatedAt >= theirs.updatedAt { continue }
+            result.progress[device] = theirs
+        }
+        // Deleted since the backup: the restore brings the book back.
+        if result.removed != nil, backup.removed == nil {
+            var flags = result.flags ?? Flags()
+            flags.updatedAt = date
+            result.flags = flags
+        }
+        result.schema = max(schema, backup.schema)
+        return result
+    }
 }

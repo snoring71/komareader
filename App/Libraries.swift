@@ -29,7 +29,7 @@ enum LibrarySource: Codable, Hashable, Sendable {
     @MainActor var kindName: String {
         switch self {
         case .files: "Files Folder"
-        case .onDevice: DeviceKind.isPhone ? "On This iPhone" : "On This iPad"
+        case .onDevice: "On This \(DeviceKind.name)"
         case .webdav(let url, _): "WebDAV · \(URL(string: url)?.host() ?? url)"
         case .smb(let host, let share, _, _): "SMB · \(host)/\(share)"
         case .komga(let url, _): "Komga · \(URL(string: url)?.host() ?? url)"
@@ -40,7 +40,7 @@ enum LibrarySource: Codable, Hashable, Sendable {
     @MainActor var systemImage: String {
         switch self {
         case .files: "folder"
-        case .onDevice: DeviceKind.isPhone ? "iphone" : "ipad"
+        case .onDevice: DeviceKind.symbol
         case .webdav, .smb, .komga, .kavita: "server.rack"
         }
     }

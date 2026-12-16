@@ -431,7 +431,7 @@ struct LibraryGridView: View {
                 } else if item == .favorites {
                     ContentUnavailableView("No Favorites", systemImage: "heart", description: Text("Books you mark as Favorite appear here."))
                 } else if item == .downloaded {
-                    ContentUnavailableView("No Downloaded Books", systemImage: "arrow.down.circle", description: Text("Books that are downloaded to this iPad appear here. Long-press a book and choose Download to keep it on this iPad."))
+                    ContentUnavailableView("No Downloaded Books", systemImage: "arrow.down.circle", description: Text("Books that are downloaded to this \(DeviceKind.name) appear here. Long-press a book and choose Download to keep it on this \(DeviceKind.name)."))
                 } else if case .tag(let name) = item {
                     ContentUnavailableView("No Books Tagged “\(name)”", systemImage: "tag", description: Text("Long-press a book and choose Tags… to add this tag. The tag stays until you delete it from the sidebar."))
                 } else if case .readingList = item {
@@ -1148,7 +1148,7 @@ enum BookMenu {
         }
         let file: UIMenuElement
         if book.isDownloaded {
-            file = model.canRemoveDownload(of: book) ? Item.action("Remove from iPad", "icloud.and.arrow.up") { model.removeDownload(book) } : UIMenu(title: "", children: [])
+            file = model.canRemoveDownload(of: book) ? Item.action("Remove from \(DeviceKind.name)", "icloud.and.arrow.up") { model.removeDownload(book) } : UIMenu(title: "", children: [])
         } else {
             file = Item.action("Download", "icloud.and.arrow.down") { Task { await model.download(book) } }
         }
@@ -1541,7 +1541,7 @@ struct SelectionToolbar: ToolbarContent {
                     Button("Download", systemImage: "icloud.and.arrow.down") { finish { model.download(ids) } }
                 }
                 if model.canRemoveDownloads, books.contains(where: \.isDownloaded) {
-                    Button("Remove from iPad", systemImage: "icloud.and.arrow.up") { finish { model.removeDownloads(ids) } }
+                    Button("Remove from \(DeviceKind.name)", systemImage: "icloud.and.arrow.up") { finish { model.removeDownloads(ids) } }
                 }
             }
             Section {

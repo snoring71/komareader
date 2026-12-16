@@ -165,11 +165,54 @@ struct PageViewer: UIViewControllerRepresentable {
                 crossFade(in: controller, to: page, direction: direction)
             case (true, .instant):
                 controller.setViewControllers([page], direction: direction, animated: false)
+            case (true, .slide):
+                quickSlide(in: controller, to: page, direction: direction)
             default:
                 controller.setViewControllers([page], direction: direction, animated: animated)
             }
             followBackground(of: page)
             becameCurrent(page)
+        }
+
+        /// The old page as it was, laid over the pager while a tap's slide or fade runs.
+        private weak var turnSnapshot: UIView?
+
+        /// How long a page turned by a tap or a key takes (#171). The pager's own animated turn
+        /// takes about a third of a second and can't be changed, so taps slide the pages here.
+        static let tapTurnDuration: TimeInterval = 0.2
+
+        /// Turning the page by a tap: the old page (a snapshot) slides out as the new one slides
+        /// in. The new page is moved with an additive layer animation only, so the pager's own
+        /// layout of it is never touched. A tap while a turn runs starts the next one at once.
+        private func quickSlide(in controller: UIPageViewController, to page: SpreadViewController,
+                                direction: UIPageViewController.NavigationDirection) {
+            guard let container = controller.view else { return }
+            let snapshot = container.snapshotView(afterScreenUpdates: false)
+            turnSnapshot?.removeFromSuperview()
+            controller.setViewControllers([page], direction: direction, animated: false)
+            guard let snapshot, container.bounds.width > 0 else { return }
+            // The new page comes in from the right going forward (from the left in manga, whose
+            // direction is already reversed), with the pager's gap between the pages.
+            let distance = container.bounds.width + 12
+            let sign: CGFloat = direction == .forward ? 1 : -1
+            snapshot.frame = container.bounds
+            snapshot.isUserInteractionEnabled = false
+            container.addSubview(snapshot)
+            turnSnapshot = snapshot
+
+            let slideIn = CABasicAnimation(keyPath: "position.x")
+            slideIn.fromValue = sign * distance
+            slideIn.toValue = 0
+            slideIn.isAdditive = true
+            slideIn.duration = Self.tapTurnDuration
+            slideIn.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            page.view.layer.add(slideIn, forKey: "tapTurn")
+
+            UIView.animate(withDuration: Self.tapTurnDuration, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                snapshot.transform = CGAffineTransform(translationX: -sign * distance, y: 0)
+            } completion: { _ in
+                snapshot.removeFromSuperview()
+            }
         }
 
         /// Turning the page by fading: the new page shows through the old one. The old page
@@ -178,11 +221,13 @@ struct PageViewer: UIViewControllerRepresentable {
         private func crossFade(in controller: UIPageViewController, to page: SpreadViewController,
                                direction: UIPageViewController.NavigationDirection) {
             let snapshot = controller.view.snapshotView(afterScreenUpdates: false)
+            turnSnapshot?.removeFromSuperview()
             controller.setViewControllers([page], direction: direction, animated: false)
             guard let snapshot else { return }
             snapshot.frame = controller.view.bounds
             snapshot.isUserInteractionEnabled = false
             controller.view.addSubview(snapshot)
+            turnSnapshot = snapshot
             // The old page stays until the new one has its image (a moment, as the pages beside
             // are decoded ahead), so the fade never passes through an empty page.
             func fade(waited: Int) {
@@ -190,7 +235,7 @@ struct PageViewer: UIViewControllerRepresentable {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { fade(waited: waited + 1) }
                     return
                 }
-                UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
                     snapshot.alpha = 0
                 } completion: { _ in
                     snapshot.removeFromSuperview()
@@ -398,7 +443,17 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
     var onTextStatus: ((Int, ReaderState.TextStatus) -> Void)?
     /// Select Text mode: find the text on the pages and let it be selected.
     var selectingText = false {
-        didSet { if selectingText != oldValue, isViewLoaded { updateTextSelection() } }
+        didSet {
+            guard selectingText != oldValue, isViewLoaded else { return }
+            // Not now: this is set from SwiftUI's view update, and switching Live Text off makes a
+            // selected word give up first responder, which asks SwiftUI's hosting view a question
+            // in the middle of that update. SwiftUI found a cycle there and the app hung until iOS
+            // ended it (crash report of 2026-12-12). On the next turn of the run loop it's safe.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isViewLoaded else { return }
+                self.updateTextSelection()
+            }
+        }
     }
     /// Contrast, sharpness and paper. Changing it redraws the pages showing.
     var look = PageLook() {
@@ -434,6 +489,8 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
     /// The look changed again while the pages were being redrawn.
     private var lookPending = false
     private var swipeToClose: UIPanGestureRecognizer?
+    private var holdToMagnify: UILongPressGestureRecognizer?
+    private var loupe: PageLoupe?
     private var spinners: [UIActivityIndicatorView] = []
     private var bindingShadow: BindingShadowView?
     private var pageEdges: (left: PageEdgesView, right: PageEdgesView)?
@@ -547,9 +604,16 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
         scrollView.addGestureRecognizer(doubleTap)
+        // A tap on either side turns the page at once (#171): it doesn't wait to see whether a
+        // second tap follows, so double-tap zoom is for the middle of the page.
         let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-        singleTap.require(toFail: doubleTap)
         scrollView.addGestureRecognizer(singleTap)
+        // Touch and hold: the magnifier (#166).
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.3
+        hold.delegate = self
+        scrollView.addGestureRecognizer(hold)
+        holdToMagnify = hold
         let swipe = UIPanGestureRecognizer(target: self, action: #selector(handleSwipeUp(_:)))
         swipe.delegate = self
         view.addGestureRecognizer(swipe)
@@ -723,9 +787,14 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
     // MARK: Swipe up to close
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === holdToMagnify {
+            // Selecting text, a long press selects words.
+            return !selectingText && PageLoupe.isEnabled && imageViews.contains { $0.image != nil }
+        }
         guard let swipe = swipeToClose, gestureRecognizer === swipe else { return true }
-        // Zoomed in, a drag moves around the page; selecting text, it selects.
-        guard !selectingText, scrollView.zoomScale <= 1.01 else { return false }
+        // Zoomed in, a drag moves around the page; selecting text, it selects; magnifying,
+        // it moves the loupe.
+        guard !selectingText, loupe?.isShowing != true, scrollView.zoomScale <= 1.01 else { return false }
         let velocity = swipe.velocity(in: view)
         guard velocity.y < 0, abs(velocity.y) > abs(velocity.x) * 1.5 else { return false }
         // A page taller than the screen (Fit Width) scrolls first; at its bottom, a swipe up closes.
@@ -765,6 +834,37 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
         default:
             springBack()
         }
+    }
+
+    // MARK: Magnifier (#166)
+
+    @objc private func handleHold(_ gesture: UILongPressGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            // The page and the pager stop following the finger while the loupe does.
+            for scroller in enclosingScrollViews() {
+                scroller.panGestureRecognizer.isEnabled = false
+                scroller.panGestureRecognizer.isEnabled = true
+            }
+            // A tap waiting to show the controls is dropped: this was a hold, not a tap.
+            pendingTap?.cancel()
+            pendingTap = nil
+            let loupe = self.loupe ?? PageLoupe(diameter: min(190, max(130, min(view.bounds.width, view.bounds.height) * 0.3)))
+            self.loupe = loupe
+            loupe.show(in: view, content: contentView, pages: imageViews, background: view.backgroundColor)
+            // Sharper pages for the loupe, as for zooming in.
+            load(size: min(PageImageCache.screenPixelSize * min(PageLoupe.zoom * scrollView.zoomScale, 3), 8000))
+            moveLoupe(gesture)
+        case .changed:
+            moveLoupe(gesture)
+        default:
+            loupe?.hide()
+        }
+    }
+
+    private func moveLoupe(_ gesture: UILongPressGestureRecognizer) {
+        loupe?.move(to: gesture.location(in: view), contentPoint: gesture.location(in: contentView),
+                    scale: scrollView.zoomScale, pages: imageViews)
     }
 
     private func springBack() {
@@ -1062,6 +1162,10 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
     }
 
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        // The first tap of the two only waited to show the controls.
+        pendingTap?.cancel()
+        pendingTap = nil
+        lastDoubleTap = CACurrentMediaTime()
         if scrollView.zoomScale > 1.01 {
             scrollView.setZoomScale(1, animated: true)
         } else {
@@ -1072,12 +1176,31 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
         }
     }
 
+    /// A tap in the middle (or anywhere while zoomed in), waiting to see whether it is the
+    /// first of a double tap before it shows or hides the controls.
+    private var pendingTap: DispatchWorkItem?
+    private var lastDoubleTap: CFTimeInterval = 0
+
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        guard scrollView.zoomScale <= 1.01 else {
-            onTap?(0.5) // When zoomed in, a tap only toggles the controls.
+        // The second tap of a double tap, which zoomed.
+        guard CACurrentMediaTime() - lastDoubleTap > 0.15 else { return }
+        let x = gesture.location(in: view).x / max(view.bounds.width, 1)
+        let zoomed = scrollView.zoomScale > 1.01
+        if !zoomed, x < 0.3 || x > 0.7 {
+            // The sides turn the page straight away.
+            pendingTap?.cancel()
+            pendingTap = nil
+            onTap?(x)
             return
         }
-        onTap?(gesture.location(in: view).x / max(view.bounds.width, 1))
+        // When zoomed in, a tap only toggles the controls.
+        pendingTap?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.pendingTap = nil
+            self?.onTap?(zoomed ? 0.5 : x)
+        }
+        pendingTap = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 }
 

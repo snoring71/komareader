@@ -23,7 +23,15 @@ final class SettingsSync {
         "fileNames": [Key(name: "fileNameRules", isJSONData: true)],
         "libraryAppearance": [Key(name: SettingsKeys.coverShape), Key(name: SettingsKeys.coverShadow),
                               Key(name: SettingsKeys.coverShadowDirection), Key(name: SettingsKeys.roundedCorners)],
-        "reading": [Key(name: CoverIntro.settingKey), Key(name: PageTurnFeedback.soundKey), Key(name: PageTurnFeedback.hapticKey)],
+        // What shows under the covers (#169): its own group, so devices on an older build
+        // keep their cover shape and shadow.
+        "libraryLabels": [Key(name: SettingsKeys.coverInfo), Key(name: SettingsKeys.coverInfoName),
+                          Key(name: SettingsKeys.coverInfoPages), Key(name: SettingsKeys.coverInfoSize),
+                          Key(name: SettingsKeys.coverInfoFormat), Key(name: SettingsKeys.coverInfoLocation),
+                          Key(name: SettingsKeys.coverInfoRating), Key(name: TitleGrid.books.key),
+                          Key(name: TitleGrid.series.key), Key(name: TitleGrid.folders.key)],
+        "reading": [Key(name: CoverIntro.settingKey), Key(name: PageTurnFeedback.soundKey), Key(name: PageTurnFeedback.hapticKey),
+                    Key(name: PageLoupe.enabledKey), Key(name: PageLoupe.zoomKey)],
     ]
 
     /// Told which groups came in from another device, after they were put into UserDefaults.
@@ -140,6 +148,48 @@ final class SettingsSync {
             // Another device's newer group may have been in the file.
             if let merged { self.apply(merged) }
         }
+    }
+
+    // MARK: Export and import (#169)
+
+    /// Every synced setting as it is now, as a settings file (the same format as settings.json).
+    func exportData() throws -> Data {
+        let now = Date()
+        var groups: [String: SyncedSettings.Group] = [:]
+        for name in Self.groups.keys {
+            groups[name] = SyncedSettings.Group(values: snapshot(name), updatedAt: state[name]?.updatedAt ?? now)
+        }
+        return try RecordCoding.encoder().encode(SyncedSettings(groups: groups))
+    }
+
+    /// Takes every group in a settings file (an export, or a backup's), whatever its date. The
+    /// groups then count as changed now, so they go to the other devices too. Returns the
+    /// groups taken.
+    @discardableResult
+    func importData(_ data: Data) throws -> Set<String> {
+        let settings = try RecordCoding.decoder().decode(SyncedSettings.self, from: data)
+        var applied: Set<String> = []
+        applying = true
+        for (name, group) in settings.groups {
+            guard let keys = Self.groups[name] else { continue }
+            for key in keys {
+                if let value = group.values[key.name], let object = Self.object(from: value, key: key) {
+                    defaults.set(object, forKey: key.name)
+                } else {
+                    defaults.removeObject(forKey: key.name)
+                }
+            }
+            applied.insert(name)
+        }
+        applying = false
+        guard !applied.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        let now = Date()
+        for name in applied { state[name] = GroupState(values: snapshot(name), updatedAt: now) }
+        saveState()
+        needsWrite = true
+        push()
+        onApplied?(applied)
+        return applied
     }
 
     private func saveState() {

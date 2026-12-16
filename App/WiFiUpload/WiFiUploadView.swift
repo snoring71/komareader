@@ -21,7 +21,7 @@ struct WiFiUploadView: View {
                         HStack { ProgressView(); Text("Starting…").foregroundStyle(.secondary) }
                     case .running(let port):
                         if addresses.isEmpty {
-                            Text("Connect this \(DeviceKind.isPhone ? "iPhone" : "iPad") to Wi-Fi to upload from a computer.")
+                            Text("Connect this \(DeviceKind.name) to Wi-Fi to upload from a computer.")
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(addresses, id: \.self) { address in

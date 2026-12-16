@@ -201,6 +201,7 @@ public actor CoverService {
 
     private static func makeCover(book: Book, fileURL: URL, store: RecordStore, thumbnailDirectory: URL, fetcher: Fetcher?) async -> (URL?, BookData?) {
         let thumbURL = thumbnailDirectory.appendingPathComponent("\(book.id).jpg")
+        ActivityLog.note("cover for \(book.relativePath)")
         do {
             // 1. A cover made by another device (or the Windows app) is already synced.
             if let shared = store.existingCoverURL(bookId: book.id) {

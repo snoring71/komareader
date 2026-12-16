@@ -1,3 +1,4 @@
+import ComicCore
 import SwiftUI
 import UIKit
 
@@ -246,6 +247,7 @@ private struct LiftMenuHostView: UIViewRepresentable {
             guard let registry else { return nil }
             let point = interaction.location(in: self)
             guard let id = registry.id(at: point), let entry = registry.entries[id], let menu = entry.menu?() else { return nil }
+            ActivityLog.note("long-press menu: \(id)")
             // The lifted tile grows into a large view of its cover beside the menu.
             var large: UIContextMenuContentPreviewProvider?
             if Self.liftsTile, let image = entry.coverImage?() {
@@ -326,6 +328,7 @@ private struct LiftMenuHostView: UIViewRepresentable {
                                     willEndFor configuration: UIContextMenuConfiguration,
                                     animator: UIContextMenuInteractionAnimating?) {
             let id = configuration.identifier as? String
+            ActivityLog.note("long-press menu closed")
             if let id { registry?.menuEnded(id) }
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.landing) { [weak self] in
                 self?.showTile(id)
@@ -435,7 +438,7 @@ enum LiftMenuItems {
             file.append(action("Download All", "icloud.and.arrow.down", identifier: "group-download") { model.download(ids) })
         }
         if books.contains(where: \.isDownloaded) {
-            file.append(action("Remove All from iPad", "icloud.and.arrow.up") { model.removeDownloads(ids) })
+            file.append(action("Remove All from \(DeviceKind.name)", "icloud.and.arrow.up") { model.removeDownloads(ids) })
         }
         var top: [UIMenuElement] = [pin]
         if case .seriesNamed(let name) = item {

@@ -57,18 +57,42 @@ public enum SpreadLayout {
     /// Groups display pages into screens, in reading order. In two-page mode the first page
     /// stands alone, the two halves of a split image share a screen (so the spread reads as
     /// it was drawn), unsplit wide images stand alone, and other pages pair up.
-    public static func spreads(_ pages: [DisplayPage], twoPage: Bool, isWide: (Int) -> Bool) -> [[DisplayPage]] {
+    ///
+    /// The page table (#165) adds to that: an image in `joined` shares a screen with the next
+    /// page in any layout (two pages that make one drawing), and an image in `alone` stands on
+    /// its own in two-page mode, so the pairs after it move on by one.
+    public static func spreads(_ pages: [DisplayPage], twoPage: Bool, isWide: (Int) -> Bool,
+                               joined: Set<Int> = [], alone: Set<Int> = []) -> [[DisplayPage]] {
         guard !pages.isEmpty else { return [] }
-        guard twoPage else { return pages.map { [$0] } }
+        func joinsNext(_ i: Int) -> Bool {
+            i + 1 < pages.count && !pages[i].isHalf && !pages[i + 1].isHalf && joined.contains(pages[i].page)
+        }
+        guard twoPage else {
+            var result: [[DisplayPage]] = []
+            var index = 0
+            while index < pages.count {
+                if joinsNext(index) {
+                    result.append([pages[index], pages[index + 1]])
+                    index += 2
+                } else {
+                    result.append([pages[index]])
+                    index += 1
+                }
+            }
+            return result
+        }
         func halvesStart(at i: Int) -> Bool {
             i + 1 < pages.count && pages[i].isHalf && pages[i + 1].isHalf && pages[i].page == pages[i + 1].page
         }
         func pairable(_ i: Int) -> Bool {
-            i < pages.count && !pages[i].isHalf && !isWide(pages[i].page)
+            i < pages.count && !pages[i].isHalf && !isWide(pages[i].page) && !alone.contains(pages[i].page)
         }
         var result: [[DisplayPage]] = []
         var index = 0
-        if halvesStart(at: 0) {
+        if joinsNext(0) {
+            result.append([pages[0], pages[1]])
+            index = 2
+        } else if halvesStart(at: 0) {
             result.append([pages[0], pages[1]])
             index = 2
         } else {
@@ -76,10 +100,14 @@ public enum SpreadLayout {
             index = 1
         }
         while index < pages.count {
-            if halvesStart(at: index) {
+            if joinsNext(index) {
                 result.append([pages[index], pages[index + 1]])
                 index += 2
-            } else if pairable(index) && pairable(index + 1) {
+            } else if halvesStart(at: index) {
+                result.append([pages[index], pages[index + 1]])
+                index += 2
+            } else if pairable(index) && pairable(index + 1) && !joinsNext(index + 1) {
+                // (A page joined with the one after it goes with that one, not this one.)
                 result.append([pages[index], pages[index + 1]])
                 index += 2
             } else {
@@ -94,11 +122,16 @@ public enum SpreadLayout {
     /// page in reading order on the left (on the right in right-to-left books), the cover
     /// sits on the right (left), wide images hold both sides, and any other page left on its
     /// own sits where the first page of a pair would.
-    public static func pageSides(pageCount: Int, rightToLeft: Bool, isWide: (Int) -> Bool) -> [PageSide] {
+    /// With a page table (#165), hidden images are left out of the pairs (they keep the first
+    /// side), and joined and lone pages pair as the reader shows them.
+    public static func pageSides(pageCount: Int, rightToLeft: Bool, isWide: (Int) -> Bool,
+                                 hidden: Set<Int> = [], joined: Set<Int> = [], alone: Set<Int> = []) -> [PageSide] {
         let first: PageSide = rightToLeft ? .right : .left
         let second: PageSide = rightToLeft ? .left : .right
         var sides = [PageSide](repeating: first, count: max(0, pageCount))
-        for (index, spread) in spreads(pageCount: pageCount, twoPage: true, isWide: isWide).enumerated() {
+        let shown = (0..<max(0, pageCount)).filter { !hidden.contains($0) }.map { DisplayPage(page: $0) }
+        let pairs = spreads(shown, twoPage: true, isWide: isWide, joined: joined, alone: alone).map { $0.map(\.page) }
+        for (index, spread) in pairs.enumerated() {
             if spread.count == 2 {
                 sides[spread[0]] = first
                 sides[spread[1]] = second
