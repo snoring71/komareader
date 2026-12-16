@@ -885,7 +885,10 @@ extension View {
     func letterIndex(_ keys: [String]?, onLeft: Bool, onSelect: @escaping (String) -> Void) -> some View {
         overlay(alignment: onLeft ? .leading : .trailing) {
             if let keys {
-                LetterIndex(keys: keys, onLeft: onLeft, onSelect: onSelect)
+                LetterIndex(keys: keys, onLeft: onLeft) { key in
+                    NoSidewaysScroll.lastJump = Date()
+                    onSelect(key)
+                }
                     // Clear of the left-edge swipes (the sidebar's, and Back's), which take
                     // touches at the very edge before the index could.
                     .padding(.leading, onLeft ? LetterIndex.leftInset : 0)
