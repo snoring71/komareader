@@ -228,6 +228,11 @@ struct LibraryGridView: View {
         }
     }
 
+    /// Room before the section headings for an index on the left, so they line up with the grid.
+    private func headingRoom(_ hasIndex: Bool) -> CGFloat {
+        hasIndex && indexOnLeft ? LetterIndex.gridRoom(onLeft: true) : 0
+    }
+
     /// A letter of the index and the first book filed under it, which the index scrolls to.
     struct LetterAnchor {
         let key: String
@@ -292,6 +297,7 @@ struct LibraryGridView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Continue Reading").font(.title3.bold())
                             .padding(.horizontal)
+                            .padding(.leading, headingRoom(letters != nil))
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
                                 ForEach(continueReading.prefix(12)) { book in
@@ -315,7 +321,7 @@ struct LibraryGridView: View {
                         }
                         // Full width, with the usual 16 pt inset as a content margin, so the fade
                         // below can reach the screen edge where the letter index sits (#65).
-                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.trailingRoom + LetterIndex.leftInset : 16, for: .scrollContent)
+                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.leftRoom : 16, for: .scrollContent)
                         .contentMargins(.trailing, letters != nil && !indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
@@ -327,6 +333,7 @@ struct LibraryGridView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Up Next").font(.title3.bold())
                             .padding(.horizontal)
+                            .padding(.leading, headingRoom(letters != nil))
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
                                 ForEach(upNext.prefix(12)) { book in
@@ -338,7 +345,7 @@ struct LibraryGridView: View {
                             }
                             .padding(.bottom, 14)
                         }
-                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.trailingRoom + LetterIndex.leftInset : 16, for: .scrollContent)
+                        .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.leftRoom : 16, for: .scrollContent)
                         .contentMargins(.trailing, letters != nil && !indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
@@ -358,6 +365,7 @@ struct LibraryGridView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
+                    .padding(.leading, headingRoom(letters != nil))
                 }
 
                 if !subfolders.isEmpty {
@@ -755,14 +763,20 @@ struct EdgeFade: ViewModifier {
     static let fadeWidth: CGFloat = 40
     /// Content margin on the index's side, so the last cover scrolls fully clear of the fade.
     static let trailingRoom: CGFloat = clearWidth + fadeWidth + 2
+    /// With the index on the left the rows start where the grid does (its 16 pt inset plus the
+    /// room for the index), and the fade fits inside that margin, so the first cover at rest
+    /// is not dimmed.
+    static let leftRoom: CGFloat = 16 + LetterIndex.gridRoom(onLeft: true)
+    static let leftFade: CGFloat = 16
+    static let leftClear: CGFloat = leftRoom - leftFade
 
     func body(content: Content) -> some View {
         content.mask {
             HStack(spacing: 0) {
                 Color.clear
-                    .frame(width: isOn && onLeft ? Self.clearWidth + LetterIndex.leftInset : 0)
+                    .frame(width: isOn && onLeft ? Self.leftClear : 0)
                 LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: isOn && onLeft ? Self.fadeWidth : 0)
+                    .frame(width: isOn && onLeft ? Self.leftFade : 0)
                 Rectangle()
                 LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
                     .frame(width: isOn && !onLeft ? Self.fadeWidth : 0)
