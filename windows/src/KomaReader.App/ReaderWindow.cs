@@ -86,6 +86,7 @@ public sealed partial class ReaderWindow : Window
         root.Children.Add(lookOverlay);
         BuildChrome();
         BuildOverlays();
+        PaintChrome();
         Content = root;
 
         root.KeyDown += OnKey;

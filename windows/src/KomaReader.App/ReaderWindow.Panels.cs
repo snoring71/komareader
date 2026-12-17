@@ -145,8 +145,9 @@ public sealed partial class ReaderWindow
         return btn;
     }
 
-    void RepaintActionButton(Button btn)
+    void RepaintActionButton(Button? btn)
     {
+        if (btn is null) return;
         var p = chromePalette;
         var primary = Equals(btn.Tag, "primary");
         btn.Background = Look.Brush(primary ? p.Text : p.Hover);

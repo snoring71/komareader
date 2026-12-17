@@ -328,7 +328,6 @@ public sealed partial class ReaderWindow
             PaintChrome();
             UpdateChromePassThrough();
         };
-        PaintChrome();
     }
 
     Border MakeGlassPill(UIElement child, double height, double horizontalPadding)
