@@ -791,10 +791,10 @@ struct EdgeFade: ViewModifier {
                     .frame(width: isOn && !onLeft ? Self.clearWidth : 0)
             }
             // Reach past the row above and below, so the icon row and the cover shadows that
-            // scrollClipDisabled() lets through are not cut off; and past the edge away from
-            // the index.
+            // scrollClipDisabled() lets through are not cut off; and past the leading edge when
+            // the index is on the right (on the left, that edge is the index's clear strip).
             .padding(.vertical, -24)
-            .padding(onLeft ? .trailing : .leading, -24)
+            .padding(.leading, onLeft ? 0 : -24)
         }
     }
 }
