@@ -126,8 +126,8 @@ public sealed partial class ReaderWindow
         chrome.Children.Add(dragArea);
         root.Children.Add(chrome);
         Look.UseOwnTitleBar(this, dragArea);
-        closePill.SizeChanged += (_, _) => Look.PassThrough(this, [closePill]);
-        root.SizeChanged += (_, _) => Look.PassThrough(this, [closePill]);
+        closePill.SizeChanged += (_, _) => Look.PassThrough(this, new[] { closePill });
+        root.SizeChanged += (_, _) => Look.PassThrough(this, new[] { closePill });
 
         var stack = new StackPanel();
         stack.Children.Add(previewImage);

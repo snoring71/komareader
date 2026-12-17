@@ -230,7 +230,7 @@ public sealed class LibraryWindow : Window
         topBar.Children.Add(row);
     }
 
-    void UpdatePassThrough() => Look.PassThrough(this, [leftPill, menuPill, searchPill]);
+    void UpdatePassThrough() => Look.PassThrough(this, new[] { leftPill, menuPill, searchPill });
 
     /// <summary>The large title scrolls away; once it's gone the bar turns solid and shows a small title, like the iPad.</summary>
     void UpdateBar(double offset)
