@@ -1,0 +1,28 @@
+{
+  "tags": {
+    "a": { "schema": 1, "tags": {
+      "x": { "name": "X", "deleted": false, "updatedAt": "2026-12-01T00:00:10.000Z" },
+      "y": { "name": "Y", "deleted": false, "updatedAt": "2026-12-01T00:00:20.000Z" } } },
+    "b": { "schema": 1, "tags": {
+      "x": { "name": "X", "deleted": true, "updatedAt": "2026-12-01T00:00:20.000Z" },
+      "y": { "name": "y", "deleted": false, "updatedAt": "2026-12-01T00:00:20.000Z" },
+      "z": { "name": "Z", "deleted": false, "updatedAt": "2026-12-01T00:00:05.000Z" } } },
+    "merged": { "schema": 1, "tags": {
+      "x": { "name": "X", "deleted": true, "updatedAt": "2026-12-01T00:00:20.000Z" },
+      "y": { "name": "Y", "deleted": false, "updatedAt": "2026-12-01T00:00:20.000Z" },
+      "z": { "name": "Z", "deleted": false, "updatedAt": "2026-12-01T00:00:05.000Z" } } }
+  },
+  "settings": {
+    "a": { "schema": 1, "groups": {
+      "libraryAppearance": { "updatedAt": "2026-12-01T00:00:20.000Z", "values": { "library.coverShape": "manga" } },
+      "reading": { "updatedAt": "2026-12-01T00:00:10.000Z", "values": { "showCoverIntro": true } } } },
+    "b": { "schema": 1, "groups": {
+      "libraryAppearance": { "updatedAt": "2026-12-01T00:00:10.000Z", "values": { "library.coverShape": "comic" } },
+      "reading": { "updatedAt": "2026-12-01T00:00:20.000Z", "values": { "showCoverIntro": false } },
+      "future": { "updatedAt": "2026-12-01T00:00:01.000Z", "values": { "x": 1 } } } },
+    "merged": { "schema": 1, "groups": {
+      "libraryAppearance": { "updatedAt": "2026-12-01T00:00:20.000Z", "values": { "library.coverShape": "manga" } },
+      "reading": { "updatedAt": "2026-12-01T00:00:20.000Z", "values": { "showCoverIntro": false } },
+      "future": { "updatedAt": "2026-12-01T00:00:01.000Z", "values": { "x": 1 } } } }
+  }
+}
