@@ -6,6 +6,14 @@ name: TestFlight
 #   ASC_KEY_ID            App Store Connect API key id
 #   ASC_ISSUER_ID         App Store Connect API issuer id
 #   ASC_KEY_P8_BASE64     the .p8 key file, base64 encoded
+#   SIGNING_CERT_P12_BASE64   one Apple Development certificate with its private key (.p12),
+#                             base64 encoded. Every run signs with this same certificate.
+#   SIGNING_CERT_PASSWORD     the password the .p12 was exported with
+#
+# Without a certificate of its own, each fresh runner asked Apple for a new Apple Development
+# certificate, and after about a dozen builds the account hit Apple's limit ("Your account has
+# reached the maximum number of certificates"). The upload step still signs for the App Store
+# with Apple's cloud-managed distribution certificate, which makes no new certificates.
 on:
   workflow_dispatch:
   push:
@@ -24,6 +32,8 @@ jobs:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+      SIGNING_CERT_P12_BASE64: ${{ secrets.SIGNING_CERT_P12_BASE64 }}
+      SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
     steps:
       - name: Check secrets
         id: secrets
@@ -31,6 +41,10 @@ jobs:
           if [ -z "$APPLE_TEAM_ID" ] || [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8_BASE64" ]; then
             echo "::notice::TestFlight secrets are not set yet; skipping upload."
             echo "ready=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$SIGNING_CERT_P12_BASE64" ] || [ -z "$SIGNING_CERT_PASSWORD" ]; then
+            # Fail rather than let Xcode make yet another certificate on this runner.
+            echo "::error::Add the SIGNING_CERT_P12_BASE64 and SIGNING_CERT_PASSWORD secrets (see README › Setting up TestFlight)."
+            exit 1
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
@@ -48,6 +62,23 @@ jobs:
           brew install xcodegen
           mkdir -p "$RUNNER_TEMP/keys"
           echo "$ASC_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
+
+      # Puts the stored certificate in a keychain of its own, so automatic signing finds it and
+      # only fetches provisioning profiles instead of creating a certificate.
+      - name: Install signing certificate
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$SIGNING_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/signing.p12" -P "$SIGNING_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/signing.p12"
+          security find-identity -v -p codesigning "$KEYCHAIN" | sed -E 's/[0-9A-F]{40}/<hash>/'
 
       - name: Archive
         if: steps.secrets.outputs.ready == 'true'
@@ -90,3 +121,7 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Remove signing keychain
+        if: always() && steps.secrets.outputs.ready == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
