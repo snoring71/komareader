@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Shapes;
 using System.Runtime.InteropServices.WindowsRuntime;
 
 namespace KomaReader.App;
@@ -18,52 +19,115 @@ public sealed partial class ReaderWindow
     // The iPad's bookmark orange.
     static readonly SolidColorBrush Orange = new(Windows.UI.Color.FromArgb(255, 0xFF, 0x95, 0x00));
 
-    readonly Grid pageBar = new() { VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(16, 8, 16, 12), Opacity = 0 };
-    readonly Slider slider = new() { Minimum = 1, StepFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock pageLabel = new() { Foreground = White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 8, 0) };
-    readonly Button bookmarkButton = new();
-    readonly FontIcon bookmarkIcon = new() { Glyph = "\uE8A4", FontSize = 16 };
+    // The controls over the page, like the iPad's: a close button, the title, a toolbar of
+    // rounded buttons and a page bar at the bottom. They show while the mouse moves and fade
+    // after a moment; right-click keeps them up (or hides them).
+    readonly Grid chrome = new() { Opacity = 0, IsHitTestVisible = false };
+    readonly Grid pageBar = new() { VerticalAlignment = VerticalAlignment.Center };
+    readonly Slider slider = new() { Minimum = 1, StepFrequency = 1, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 8, 0) };
+    readonly TextBlock pageLabel = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 15, Margin = new Thickness(14, 0, 0, 0), MinWidth = 120 };
+    readonly TextBlock titleText = new() { FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 18, 0), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 560 };
+    readonly ContentControl heartSlot = new() { IsTabStop = false }, bookmarkSlot = new() { IsTabStop = false }, layoutSlot = new() { IsTabStop = false };
+    readonly Ellipse backgroundDot = new() { Width = 20, Height = 20, StrokeThickness = 1 };
+    readonly Border dragArea = new() { Background = new SolidColorBrush(Colors.Transparent), Height = 48, VerticalAlignment = VerticalAlignment.Top };
     readonly DispatcherTimer hideBar = new() { Interval = TimeSpan.FromSeconds(2.5) };
-    bool updatingSlider;
+    readonly List<Border> pills = [];
+    Border closePill = null!;
+    Button bookmarkButton = null!, heartButton = null!, layoutButton = null!;
+    Palette chromePalette = new(false);
+    bool updatingSlider, overChrome, chromePinned;
+    int openFlyouts;
 
     // The page under the pointer while it is over the slider.
     readonly Canvas previewLayer = new() { IsHitTestVisible = false };
     readonly Border preview = new()
     {
-        Background = Dim, Padding = new Thickness(6), CornerRadius = new CornerRadius(6), Visibility = Visibility.Collapsed,
+        Background = Dim, Padding = new Thickness(6), CornerRadius = new CornerRadius(8), Visibility = Visibility.Collapsed,
     };
     readonly Image previewImage = new() { Height = 180, Stretch = Stretch.Uniform };
     readonly TextBlock previewLabel = new() { Foreground = White, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
 
     void BuildPageBar()
     {
-        foreach (var key in new[] { "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
-                     "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed" })
-            slider.Resources[key] = White;
-        pageBar.Background = Dim;
-        pageBar.ColumnDefinitions.Add(new ColumnDefinition());
-        pageBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        pageBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        pageBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        pageBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(pageLabel, 1);
-        pageBar.Children.Add(slider);
-        pageBar.Children.Add(pageLabel);
+        var p = chromePalette = Palette.For(root);
 
-        bookmarkButton.Content = bookmarkIcon;
-        var table = BarButton("\uE8A9", "Page table (T)", (_, _) => ShowPageTable());
-        var more = BarButton("\uE712", "Reader menu", (_, _) => { });
-        more.Flyout = null;
-        more.Click += (_, _) => Menu().ShowAt(more, new FlyoutShowOptions { Placement = FlyoutPlacementMode.TopEdgeAlignedRight });
-        StyleBarButton(bookmarkButton, "Bookmark this page (B)");
-        bookmarkButton.Click += (_, _) => ToggleBookmark();
-        Grid.SetColumn(bookmarkButton, 2);
-        Grid.SetColumn(table, 3);
-        Grid.SetColumn(more, 4);
-        pageBar.Children.Add(bookmarkButton);
-        pageBar.Children.Add(table);
-        pageBar.Children.Add(more);
-        root.Children.Add(pageBar);
+        // Close, top left.
+        var close = Look.IconButton(Look.Glyph("\uE711", 16), "Close (Esc)", p, 44);
+        close.Click += (_, _) => Close();
+        closePill = Pill(close, 48);
+        closePill.HorizontalAlignment = HorizontalAlignment.Left;
+        closePill.VerticalAlignment = VerticalAlignment.Top;
+        closePill.Margin = new Thickness(16, 10, 0, 0);
+        closePill.Padding = new Thickness(1);
+        chrome.Children.Add(closePill);
+
+        // The title, top centre.
+        titleText.Text = book.Title;
+        var title = Pill(titleText, 44);
+        title.HorizontalAlignment = HorizontalAlignment.Center;
+        title.VerticalAlignment = VerticalAlignment.Top;
+        title.Margin = new Thickness(0, 12, 0, 0);
+        title.IsHitTestVisible = false;
+        chrome.Children.Add(title);
+
+        // The toolbar under it.
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        heartButton = Tool(heartSlot, "Favorite", () =>
+        {
+            Save(() => library.SetFavorite(book, !book.IsFavorite));
+            UpdateBar();
+        });
+        bookmarkButton = Tool(bookmarkSlot, "Bookmark this page (B)", ToggleBookmark);
+        var list = Tool(Look.Glyph("\uE8FD"), "Bookmarks", () => { });
+        list.Click += (_, _) => FlyoutAt(BookmarksMenu(), list);
+        var table = Tool(Look.Glyph("\uF0E2"), "Page table (T)", ShowPageTable);
+        layoutButton = Tool(layoutSlot, "Single or two pages", () =>
+            SetOption(o => { var next = TwoPage ? "single" : "double"; o.PortraitLayout = next; o.LandscapeLayout = next; }));
+        var fit = Tool(Look.Glyph("\uE9A6"), "Fit", () => { });
+        fit.Click += (_, _) => FlyoutAt(ChoiceMenu([("Fit to Screen", "screen"), ("Fit Width", "width"), ("Fit Height", "height")], Fit, v => SetOption(o => o.Fit = v)), fit);
+        var crop = Tool(Look.Glyph("\uE7A8"), "Crop margins", ShowCrop);
+        var direction = Tool(Look.Glyph("\uE8AB"), "Reading direction", () => { });
+        direction.Click += (_, _) => FlyoutAt(ChoiceMenu([("Left to Right", "ltr"), ("Right to Left", "rtl")], Direction, v => SetOption(o => o.Direction = v)), direction);
+        var background = Tool(backgroundDot, "Background", () => { });
+        background.Click += (_, _) => FlyoutAt(ChoiceMenu([("Black", "black"), ("Gray", "gray"), ("White", "white"), ("Page Edge Colour", "dynamic")], Background, v =>
+        {
+            if (v == "dynamic") cache.Clear();
+            SetOption(o => o.Background = v);
+        }), background);
+        var more = Tool(Look.Glyph("\uE712"), "More", () => { });
+        more.Click += (_, _) => FlyoutAt(Menu(), more);
+        foreach (var item in new UIElement[]
+                 {
+                     heartButton, bookmarkButton, list, table, Look.Separator(p), layoutButton, fit, crop, Look.Separator(p),
+                     direction, Look.Separator(p), background, Look.Separator(p), more,
+                 })
+            tools.Children.Add(item);
+        var toolbar = Pill(tools, 52);
+        toolbar.HorizontalAlignment = HorizontalAlignment.Center;
+        toolbar.VerticalAlignment = VerticalAlignment.Top;
+        toolbar.Margin = new Thickness(0, 68, 0, 0);
+        toolbar.Padding = new Thickness(8, 0, 8, 0);
+        chrome.Children.Add(toolbar);
+
+        // The page bar, bottom centre.
+        pageBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        pageBar.ColumnDefinitions.Add(new ColumnDefinition());
+        pageBar.Children.Add(pageLabel);
+        Grid.SetColumn(slider, 1);
+        pageBar.Children.Add(slider);
+        var bottom = Pill(pageBar, 56);
+        bottom.VerticalAlignment = VerticalAlignment.Bottom;
+        bottom.HorizontalAlignment = HorizontalAlignment.Stretch;
+        bottom.MaxWidth = 900;
+        bottom.Margin = new Thickness(80, 0, 80, 24);
+        bottom.Padding = new Thickness(12, 0, 16, 0);
+        chrome.Children.Add(bottom);
+
+        chrome.Children.Add(dragArea);
+        root.Children.Add(chrome);
+        Look.UseOwnTitleBar(this, dragArea);
+        closePill.SizeChanged += (_, _) => Look.PassThrough(this, [closePill]);
+        root.SizeChanged += (_, _) => Look.PassThrough(this, [closePill]);
 
         var stack = new StackPanel();
         stack.Children.Add(previewImage);
@@ -82,28 +146,120 @@ public sealed partial class ReaderWindow
         hideBar.Tick += (_, _) =>
         {
             hideBar.Stop();
-            if (pageBar.FocusState != FocusState.Unfocused) return;
-            pageBar.Opacity = 0;
-            preview.Visibility = Visibility.Collapsed;
+            if (overChrome || chromePinned || openFlyouts > 0) return;
+            SetChrome(false);
         };
+        root.ActualThemeChanged += (_, _) => PaintChrome();
+        root.Loaded += (_, _) => PaintChrome();
     }
 
-    Button BarButton(string glyph, string tip, RoutedEventHandler click)
+    Border Pill(UIElement child, double height)
     {
-        var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 16 } };
-        StyleBarButton(button, tip);
-        button.Click += click;
+        var pill = Look.Pill(child, chromePalette, height, glass: true);
+        pill.PointerEntered += (_, _) => overChrome = true;
+        pill.PointerExited += (_, _) => overChrome = false;
+        pills.Add(pill);
+        return pill;
+    }
+
+    Button Tool(UIElement icon, string tip, Action action)
+    {
+        var button = Look.IconButton(icon, tip, chromePalette, 42);
+        button.Margin = new Thickness(1, 0, 1, 0);
+        button.Click += (_, _) => action();
         return button;
     }
 
-    static void StyleBarButton(Button button, string tip)
+    void FlyoutAt(MenuFlyout menu, FrameworkElement anchor)
     {
-        button.Background = new SolidColorBrush(Colors.Transparent);
-        button.BorderThickness = new Thickness(0);
-        button.Foreground = White;
-        button.Margin = new Thickness(4, 0, 0, 0);
-        button.IsTabStop = false;
-        ToolTipService.SetToolTip(button, tip);
+        openFlyouts++;
+        menu.Closed += (_, _) => { openFlyouts--; ShowBar(); };
+        menu.ShowAt(anchor, new FlyoutShowOptions { Placement = FlyoutPlacementMode.Bottom });
+    }
+
+    MenuFlyout ChoiceMenu((string Label, string Value)[] choices, string now, Action<string> pick)
+    {
+        var menu = new MenuFlyout();
+        foreach (var (label, value) in choices)
+        {
+            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "choice", IsChecked = value == now };
+            item.Click += (_, _) => pick(value);
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
+
+    MenuFlyout BookmarksMenu()
+    {
+        var menu = new MenuFlyout();
+        if (Bookmarks.Count == 0) menu.Items.Add(new MenuFlyoutItem { Text = "No bookmarks yet. Press B to add one.", IsEnabled = false });
+        foreach (var page in Bookmarks)
+        {
+            var item = new MenuFlyoutItem { Text = $"Page {page + 1}" };
+            item.Click += (_, _) => GoTo(SpreadLayout.SpreadIndex(page, spreads));
+            menu.Items.Add(item);
+        }
+        var bookmarked = book.Record?.Flags?.Bookmarked == true;
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var whole = new MenuFlyoutItem { Text = bookmarked ? "Remove Book Bookmark" : "Bookmark Book" };
+        whole.Click += (_, _) => Save(() => library.SetBookmarked(book, !bookmarked));
+        menu.Items.Add(whole);
+        return menu;
+    }
+
+    void PaintChrome()
+    {
+        var p = chromePalette = Palette.For(root);
+        foreach (var pill in pills)
+        {
+            Look.Paint(pill, p, glass: true);
+            foreach (var button in Descendants<Button>(pill)) Look.StyleButton(button, p);
+            foreach (var icon in Descendants<FontIcon>(pill)) icon.Foreground = Look.Brush(p.Text);
+            foreach (var line in Descendants<Rectangle>(pill)) line.Fill = Look.Brush(p.Divider);
+        }
+        titleText.Foreground = Look.Brush(p.Text);
+        pageLabel.Foreground = Look.Brush(p.Text);
+        foreach (var key in new[] { "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed" })
+            slider.Resources[key] = Look.Brush(p.Text);
+        foreach (var key in new[] { "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed" })
+            slider.Resources[key] = Look.Brush(p.Dark ? Windows.UI.Color.FromArgb(255, 0xE5, 0xE5, 0xEA) : Colors.White);
+        foreach (var key in new[] { "SliderTrackFill", "SliderTrackFillPointerOver", "SliderTrackFillPressed" })
+            slider.Resources[key] = Look.Brush(p.Divider);
+        if (AppWindow.TitleBar is { } bar)
+        {
+            bar.ButtonBackgroundColor = Colors.Transparent;
+            bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            bar.ButtonForegroundColor = Windows.UI.Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF);
+            bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF);
+            bar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF);
+            bar.ButtonHoverForegroundColor = Colors.White;
+        }
+        UpdateBar();
+    }
+
+    static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match) yield return match;
+            foreach (var deeper in Descendants<T>(child)) yield return deeper;
+        }
+    }
+
+    void SetChrome(bool shown)
+    {
+        chrome.Opacity = shown ? 1 : 0;
+        chrome.IsHitTestVisible = shown;
+        if (!shown) preview.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>Right-click: keep the controls up, or put them away.</summary>
+    void ToggleChrome()
+    {
+        chromePinned = !(chromePinned || chrome.Opacity > 0 && !hideBar.IsEnabled);
+        if (chromePinned) { SetChrome(true); hideBar.Stop(); }
+        else SetChrome(chrome.Opacity == 0);
     }
 
     /// <summary>The image a slider value stands for (the slider runs right to left in right-to-left books).</summary>
@@ -161,6 +317,11 @@ public sealed partial class ReaderWindow
 
     void UpdateBar()
     {
+        var p = chromePalette;
+        heartSlot.Content = Look.Heart(20, book.IsFavorite, p.Text);
+        layoutSlot.Content = Look.PagesIcon(22, p.Text, two: !TwoPage);
+        backgroundDot.Fill = Look.Brush(BackgroundColor(CurrentPage));
+        backgroundDot.Stroke = Look.Brush(p.Divider);
         if (source is null || spreads.Count == 0) return;
         var first = spreads[current].Min(p => p.Page);
         var last = spreads[current].Max(p => p.Page);
@@ -169,23 +330,22 @@ public sealed partial class ReaderWindow
         updatingSlider = false;
         pageLabel.Text = first == last ? $"{first + 1} of {source.PageCount}" : $"{first + 1}–{last + 1} of {source.PageCount}";
         var marked = Bookmarks.Contains(CurrentPage);
-        bookmarkIcon.Glyph = marked ? "\uE8A3" : "\uE8A4";
-        bookmarkIcon.Foreground = marked ? Orange : White;
+        bookmarkSlot.Content = Look.BookmarkIcon(19, marked, chromePalette.Text);
         ToolTipService.SetToolTip(bookmarkButton, marked ? "Remove bookmark (B)" : "Bookmark this page (B)");
     }
 
     void ShowBar()
     {
-        pageBar.Opacity = 1;
+        SetChrome(true);
         hideBar.Stop();
-        hideBar.Start();
+        if (!chromePinned) hideBar.Start();
     }
 
     /// <summary>True for the page bar, panels and other controls, where a click is not a page turn.</summary>
     bool IsInChrome(DependencyObject d)
     {
         for (var node = d; node is not null; node = VisualTreeHelper.GetParent(node))
-            if (node == pageBar || node == handOffBar || node == endPanel || node == pageTablePanel || node == cropPanel) return true;
+            if (node == chrome || node == handOffBar || node == endPanel || node == pageTablePanel || node == cropPanel) return true;
         return false;
     }
 

@@ -73,14 +73,6 @@ public sealed partial class ReaderWindow : Window
         this.book = book;
         Title = book.Title;
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1400, 1000));
-        if (AppWindow.TitleBar is { } bar)
-        {
-            bar.BackgroundColor = Colors.Black;
-            bar.ButtonBackgroundColor = Colors.Black;
-            bar.ForegroundColor = Colors.White;
-            bar.ButtonForegroundColor = Colors.White;
-        }
-
         canvas.Children.Add(stage);
         root.Children.Add(canvas);
         BuildPageBar();
@@ -127,7 +119,7 @@ public sealed partial class ReaderWindow : Window
         root.RightTapped += (_, e) =>
         {
             if (PanelOpen || e.OriginalSource is DependencyObject d && IsInChrome(d)) return;
-            Menu().ShowAt(root, e.GetPosition(root));
+            ToggleChrome();
             e.Handled = true;
         };
         root.SizeChanged += (_, _) => Relayout();

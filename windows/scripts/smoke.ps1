@@ -68,11 +68,24 @@ Start-Sleep -Seconds 15
 Shot "01-library.png"
 if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
+
+# The library again in dark mode.
+Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" -Name AppsUseLightTheme -Value 0 -Type DWord -Force
+$app = Start-Process -FilePath $Exe -PassThru
+Start-Sleep -Seconds 12
+Shot "06-library-dark.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
 Start-Sleep -Seconds 2
 
 # Open a book (as double-clicking it in File Explorer would) and turn a page.
 $app = Start-Process -FilePath $Exe -ArgumentList "`"$comics\Saga\Saga 002.cbz`"" -PassThru
 Start-Sleep -Seconds 15
+# Move the mouse over the page so the reader's controls show.
+[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(600, 500)
+Start-Sleep -Milliseconds 300
+[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(640, 520)
+Start-Sleep -Seconds 1
 Shot "02-reader.png"
 [System.Windows.Forms.SendKeys]::SendWait("{RIGHT}")
 Start-Sleep -Seconds 3

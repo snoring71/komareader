@@ -272,7 +272,7 @@ public sealed partial class ReaderWindow
         updatingShift = false;
         pageGrid.ItemsSource = Enumerable.Range(0, source.PageCount).ToList();
         pageTablePanel.Visibility = Visibility.Visible;
-        pageBar.Visibility = Visibility.Collapsed;
+        chrome.Visibility = Visibility.Collapsed;
         // Start near the page on screen.
         var page = CurrentPage;
         pageGrid.Loaded += Scroll;
@@ -297,7 +297,7 @@ public sealed partial class ReaderWindow
     {
         pageTablePanel.Visibility = Visibility.Collapsed;
         pageGrid.ItemsSource = null;
-        pageBar.Visibility = Visibility.Visible;
+        chrome.Visibility = Visibility.Visible;
         root.Focus(FocusState.Programmatic);
     }
 
