@@ -151,6 +151,8 @@ public sealed partial class ReaderWindow
         };
         root.ActualThemeChanged += (_, _) => PaintChrome();
         root.Loaded += (_, _) => PaintChrome();
+        // Before the slider's template is applied, so its colours take.
+        PaintChrome();
     }
 
     Border Pill(UIElement child, double height)
