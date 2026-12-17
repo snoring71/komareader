@@ -1299,7 +1299,7 @@ final class AppModel {
     }
 
     /// Puts back on a rescan's result what changed while it ran (see `scansRunning`): this
-    /// device's own reading changes as they are in `books`, then records that arrived from
+    /// device's own reading changes and finished downloads as they are in `books`, then records that arrived from
     /// other devices (applied by date, so they don't undo a newer change made here).
     private func keepChangesMadeDuringScan(_ updated: inout [Book], rules: FileNameRules) {
         guard !changedDuringScan.isEmpty || !syncedDuringScan.isEmpty else { return }
@@ -1311,6 +1311,9 @@ final class AppModel {
                 updated[i].pageCount = now.pageCount
                 updated[i].finished = now.finished
                 updated[i].lastReadAt = now.lastReadAt
+                // A download that finished while the scan listed the folder: the scan saw
+                // the file still in iCloud, and the cloud badge stayed until another tap.
+                if now.isDownloaded { updated[i].isDownloaded = true }
             }
             if let record = syncedDuringScan[id], !record.isRemoved {
                 LibraryIndex.applyRecord(record, to: &updated[i])
