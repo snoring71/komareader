@@ -162,6 +162,15 @@ public sealed class Progress : SyncGroup
     public int PageCount { get; set; }
     public bool Finished { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+    /// <summary>
+    /// The newest <c>updatedAt</c> among the other devices' entries that the writing device had
+    /// (1970 when it had none). A finish on another device after this date was unknown to it,
+    /// so this entry, if unfinished, does not undo it. Null in entries written before this rule:
+    /// those count as knowing everything up to <see cref="UpdatedAt"/>.
+    /// </summary>
+    public DateTimeOffset? Seen { get; set; }
+
+    public static readonly DateTimeOffset NothingSeen = DateTimeOffset.UnixEpoch;
 }
 
 public sealed class PageBookmarks : SyncGroup

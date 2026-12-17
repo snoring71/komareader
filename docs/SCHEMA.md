@@ -113,7 +113,7 @@ device does not bring it back.
     "updatedAt": "..."
   },
   "progress": {
-    "apple-7a2c91d0": { "page": 14, "pageCount": 24, "finished": false, "updatedAt": "..." }
+    "apple-7a2c91d0": { "page": 14, "pageCount": 24, "finished": false, "updatedAt": "...", "seen": "..." }
   },
   "progressReset": { "updatedAt": "..." },
   "pageBookmarks": { "pages": [3, 17], "updatedAt": "..." },
@@ -163,6 +163,17 @@ device does not bring it back.
   and every `progress` entry's. An app that lists the book as missing should then drop it. If a
   file turns up at `file.path` again, show it as a new book. The app that deletes a book
   replaces the record with one holding only `file` and `removed`, and deletes its covers.
+- A `progress` entry's `seen` is the latest `updatedAt` among the other devices' entries in
+  the writer's copy of the record when it wrote the entry (`1970-01-01T00:00:00.000Z` when it
+  had none). It tells a position read on a stale copy (a device reopening a book at the page it
+  was left on yesterday, before the newer record has arrived) from one read knowing the book
+  was finished elsewhere. Entries without `seen`, written by older apps, count as having seen
+  everything up to their own `updatedAt`. When writing its entry, an app sets `seen` (keeping
+  it no earlier than its previous entry's `seen`); if another device's entry is finished and
+  newer than this device's previous `seen` (or its previous `updatedAt` for an entry without
+  one; any finish when it had no entry), the book was finished without this device knowing,
+  and an unfinished position is written with `finished: true`. When the user chooses to
+  read a Read book again, the entry is written unfinished with `seen` set to its `updatedAt`.
 - `progressReset` is set when the user resets a book's reading progress (marks it unread).
   Every `progress` entry with an `updatedAt` at or before it is
   ignored, on every device: the book shows as never opened until someone reads it again. An
@@ -271,7 +282,11 @@ Two devices may change the same record at the same time. When two copies differ
 3. Write files atomically (write a temporary file, then rename over the original).
 
 When opening a book, resume from the `progress` entry with the latest `updatedAt` (leaving out
-entries no newer than `progressReset`). A finished book opens on its last page.
+entries no newer than `progressReset`), unless that entry is unfinished and another device's
+entry is finished with an `updatedAt` later than its `seen`: that finish was unknown to the
+writer, so the newest such finished entry counts instead and the book is Read. A finished book
+opens on its last page. For `removed` and for when the book was last read, use the latest
+`updatedAt` of all the entries.
 
 ## Versioning
 

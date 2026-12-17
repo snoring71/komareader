@@ -1290,7 +1290,7 @@ final class AppModel {
         let scannedByPath = Dictionary(scanned.map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a })
         for (path, server) in progress {
             let existing = indexByPath[path].map { result[$0] }
-            if let latest = existing?.latestProgress?.progress, latest.updatedAt >= server.updatedAt { continue }
+            if let date = existing?.progressDate, date >= server.updatedAt { continue }
             if let reset = existing?.progressReset?.updatedAt, reset >= server.updatedAt { continue }
             let entry = BookRecord.Progress(page: server.page, pageCount: server.pageCount, finished: server.finished, updatedAt: server.updatedAt)
             let book = scannedByPath[path]
@@ -1459,23 +1459,21 @@ final class AppModel {
         guard let source = await source(for: book, quiet: restoring) else { return }
         var current = self.book(id: book.id) ?? book
         let record = await record(for: book.id)
-        // The newest position wins on open, even if it arrived from another device since the last scan.
-        if let latest = record?.latestProgress?.progress, latest.updatedAt > (current.lastReadAt ?? .distantPast) {
-            updateBook(book.id) {
-                $0.currentPage = latest.page
-                $0.pageCount = latest.pageCount
-                $0.finished = latest.finished
-                $0.lastReadAt = latest.updatedAt
+        // The newest position wins on open, even if it arrived from another device since the
+        // last scan; so does a reset made on another device (a first open again).
+        if let record {
+            var synced = current
+            LibraryIndex.applyProgress(record, to: &synced)
+            if synced.currentPage != current.currentPage || synced.pageCount != current.pageCount
+                || synced.finished != current.finished || synced.lastReadAt != current.lastReadAt {
+                updateBook(book.id) {
+                    $0.currentPage = synced.currentPage
+                    $0.pageCount = synced.pageCount
+                    $0.finished = synced.finished
+                    $0.lastReadAt = synced.lastReadAt
+                }
+                current = self.book(id: book.id) ?? current
             }
-            current = self.book(id: book.id) ?? current
-        } else if let record, record.wasReset(after: current.lastReadAt), current.lastReadAt != nil || current.finished {
-            // Reset on another device since the last scan: a first open again.
-            updateBook(book.id) {
-                $0.currentPage = nil
-                $0.finished = false
-                $0.lastReadAt = nil
-            }
-            current = self.book(id: book.id) ?? current
         }
         // Where the reader will start, to compare with other devices.
         let start = ReaderState.startPage(for: current, pageCount: source.pageCount)
@@ -1560,7 +1558,7 @@ final class AppModel {
         let deviceId = deviceId
         updateRecords(changed) { record, book in
             record.file = .init(path: book.relativePath, size: book.size, modified: book.modified, fingerprint: record.file.fingerprint)
-            record.progress[deviceId] = .init(page: book.currentPage ?? 0, pageCount: book.pageCount ?? 1, finished: finished, updatedAt: now)
+            record.setProgress(device: deviceId, page: book.currentPage ?? 0, pageCount: book.pageCount ?? 1, finished: finished, at: now)
         }
     }
 
@@ -1649,12 +1647,16 @@ final class AppModel {
         let book = own(found), ownBookId = book.id
         let deviceId = deviceId
         let index = whileReading ? indexFor(bookId) : nil
-        let write: @Sendable () -> Void = {
+        // Returns true when another device had finished the book, unknown to this one: the
+        // position is then saved as finished (see `BookRecord.setProgress`).
+        let write: @Sendable () -> Bool = {
             try? index?.save(book)
             var record = store.read(bookId: ownBookId) ?? BookRecord(bookId: ownBookId, file: .init(path: book.relativePath, size: book.size, modified: book.modified))
             record.file = .init(path: book.relativePath, size: book.size, modified: book.modified, fingerprint: record.file.fingerprint)
-            record.progress[deviceId] = .init(page: page, pageCount: pageCount, finished: isFinished, updatedAt: now)
+            let finishedElsewhere = record.setProgress(device: deviceId, page: page, pageCount: pageCount, finished: isFinished,
+                                                       readAgain: !keepFinished, at: now)
             try? store.write(record)
+            return finishedElsewhere
         }
         progressTasks[bookId]?.cancel()
         let token = UUID()
@@ -1665,19 +1667,26 @@ final class AppModel {
                 try? await Task.sleep(for: .seconds(1))
                 if Task.isCancelled { return }
             }
-            write()
+            let finishedElsewhere = write()
             // Komga or Kavita hear about it too (#156, #157).
-            await server?.pushProgress(path: serverPath, page: page, pageCount: pageCount, finished: isFinished)
+            await server?.pushProgress(path: serverPath, page: page, pageCount: pageCount, finished: isFinished || finishedElsewhere)
             // Written: nothing left for flushProgress (unless a newer write took its place).
             await MainActor.run {
                 if self?.pendingProgress[bookId]?.token == token { self?.pendingProgress[bookId] = nil }
+                if finishedElsewhere { self?.showFinishedElsewhere(bookId) }
             }
         }
     }
 
     /// Progress writes still waiting out `saveProgress`'s pause, so `flushProgress` can make them
     /// at once.
-    @ObservationIgnored private var pendingProgress: [String: (token: UUID, write: @Sendable () -> Void)] = [:]
+    @ObservationIgnored private var pendingProgress: [String: (token: UUID, write: @Sendable () -> Bool)] = [:]
+
+    /// Another device finished the book while this one still had it as Reading: it shows as
+    /// Read here too, on the page it is on.
+    private func showFinishedElsewhere(_ bookId: String) {
+        updateBook(bookId) { $0.finished = true }
+    }
 
     /// Writes waiting progress now, when the app leaves the foreground, so the page is on disk
     /// before iOS can end the app (#66).
@@ -1686,7 +1695,7 @@ final class AppModel {
         let writes = pendingProgress.values.map(\.write)
         for id in pendingProgress.keys { progressTasks[id]?.cancel() }
         pendingProgress = [:]
-        for write in writes { write() }
+        for write in writes { _ = write() }
     }
 
     /// Sets a book's reading direction from Book Info (the reader saves its settings itself).

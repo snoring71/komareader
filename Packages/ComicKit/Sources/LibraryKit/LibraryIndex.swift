@@ -402,20 +402,29 @@ public final class LibraryIndex: @unchecked Sendable {
         return same == stored
     }
 
-    /// Copies synced progress and settings into a row.
-    public static func applyRecord(_ record: BookRecord, to book: inout Book) {
-        if let latest = record.latestProgress?.progress,
-           latest.updatedAt > (book.lastReadAt ?? .distantPast) {
+    /// Copies synced reading progress into a row, when the record's is newer than the row's.
+    /// `lastReadAt` becomes the record's `progressDate`. A position this device saved itself,
+    /// which another device's earlier finish outranks (see `BookRecord.latestProgress`), has
+    /// the row's own date: the finish is taken then too.
+    public static func applyProgress(_ record: BookRecord, to book: inout Book) {
+        let known = book.lastReadAt ?? .distantPast
+        if let latest = record.latestProgress?.progress, let date = record.progressDate,
+           date > known || (latest.finished && !book.finished && date > known.addingTimeInterval(-0.002)) {
             book.currentPage = latest.page
             book.pageCount = latest.pageCount
             book.finished = latest.finished
-            book.lastReadAt = latest.updatedAt
+            book.lastReadAt = date
         } else if record.wasReset(after: book.lastReadAt) {
             // Marked unread on some device: as if never opened.
             book.currentPage = nil
             book.finished = false
             book.lastReadAt = nil
         }
+    }
+
+    /// Copies synced progress and settings into a row.
+    public static func applyRecord(_ record: BookRecord, to book: inout Book) {
+        applyProgress(record, to: &book)
         // The book's own direction; nil follows the default for books.
         if let options = record.readerOptions {
             book.direction = options.direction?.rawValue
