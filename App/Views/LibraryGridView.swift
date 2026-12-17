@@ -300,7 +300,10 @@ struct LibraryGridView: View {
                             .padding(.leading, headingRoom(letters != nil))
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
-                                ForEach(continueReading.prefix(12)) { book in
+                                // Their own ids, not the books' own: a jump from the letter index
+                                // (scrollTo a book's id) otherwise also found the book here and
+                                // scrolled this row sideways to it.
+                                ForEach(continueReading.prefix(12), id: \.continueID) { book in
                                     // Selectable here too, so Select mode leaves the page where it is.
                                     BookCell(book: book, isSelected: selection.map { $0.contains(book.id) }, place: "continue") { toggle(book.id) }
                                         .frame(width: size)
@@ -336,7 +339,7 @@ struct LibraryGridView: View {
                             .padding(.leading, headingRoom(letters != nil))
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
-                                ForEach(upNext.prefix(12)) { book in
+                                ForEach(upNext.prefix(12), id: \.upNextID) { book in
                                     BookCell(book: book, isSelected: selection.map { $0.contains(book.id) }, place: "upnext") { toggle(book.id) }
                                         .frame(width: size)
                                         .environment(\.coverInfo, CoverInfo())
@@ -1784,4 +1787,10 @@ final class CoverMemoryCache: @unchecked Sendable {
         let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
         cache.setObject(image, forKey: key(url, revision), cost: cost)
     }
+}
+
+private extension Book {
+    /// Ids for the Continue Reading and Up Next rows, apart from the grid's (see their ForEach).
+    var continueID: String { "continue-\(id)" }
+    var upNextID: String { "upnext-\(id)" }
 }
