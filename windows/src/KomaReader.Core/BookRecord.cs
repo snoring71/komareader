@@ -99,18 +99,58 @@ public sealed class BookRecord
         }
     }
 
-    /// <summary>The newest reading position across all devices, since the last reset.</summary>
+    /// <summary>
+    /// The reading position that counts across all devices, since the last reset: the newest,
+    /// unless that is an unfinished position written by a device that hadn't heard yet that
+    /// another device finished the book (see <see cref="Progress.Seen"/>). The finish wins then.
+    /// </summary>
     public (string Device, Progress Progress)? LatestProgress
     {
         get
         {
-            (string, Progress)? best = null;
-            foreach (var (device, progress) in CurrentProgress)
+            var current = CurrentProgress;
+            (string Device, Progress Progress)? newest = null;
+            foreach (var (device, progress) in current)
             {
-                if (best is null || progress.UpdatedAt > best.Value.Item2.UpdatedAt) best = (device, progress);
+                if (newest is null || progress.UpdatedAt > newest.Value.Progress.UpdatedAt) newest = (device, progress);
             }
-            return best;
+            if (newest is not { } n || n.Progress.Finished) return newest;
+            var basis = n.Progress.Seen ?? n.Progress.UpdatedAt;
+            (string Device, Progress Progress)? finish = null;
+            foreach (var (device, p) in current)
+            {
+                if (device == n.Device || !p.Finished || p.UpdatedAt <= basis) continue;
+                if (finish is null || p.UpdatedAt > finish.Value.Progress.UpdatedAt) finish = (device, p);
+            }
+            return finish ?? newest;
         }
+    }
+
+    /// <summary>When the book's progress last changed on any device, since the last reset.</summary>
+    public DateTimeOffset? ProgressDate =>
+        CurrentProgress.Values.Select(p => (DateTimeOffset?)p.UpdatedAt).Max();
+
+    /// <summary>
+    /// Saves this device's position, noting which other devices' positions it had. An unfinished
+    /// position stays finished when another device finished the book since this device last
+    /// wrote, unknown to it. <paramref name="readAgain"/> is the user choosing to read a Read
+    /// book again. Returns true when another device's finish kept the book finished.
+    /// </summary>
+    public bool SetProgress(string deviceId, int page, int pageCount, bool finished, DateTimeOffset at, bool readAgain = false)
+    {
+        var current = CurrentProgress;
+        current.TryGetValue(deviceId, out var previous);
+        var others = current.Where(p => p.Key != deviceId).Select(p => p.Value).ToList();
+        var basis = previous is null ? DateTimeOffset.MinValue : previous.Seen ?? previous.UpdatedAt;
+        var finishedElsewhere = !finished && !readAgain && others.Any(p => p.Finished && p.UpdatedAt > basis);
+        var seen = others.Count == 0 ? KomaReader.Core.Progress.NothingSeen : others.Max(p => p.UpdatedAt);
+        if (previous?.Seen is { } earlier && earlier > seen) seen = earlier;
+        if (readAgain && at > seen) seen = at;
+        SetProgress(deviceId, new Progress
+        {
+            Page = page, PageCount = pageCount, Finished = finished || finishedElsewhere, UpdatedAt = at, Seen = seen,
+        });
+        return finishedElsewhere;
     }
 
     /// <summary>
@@ -161,7 +201,7 @@ public sealed class BookRecord
                 if (SpecialKeys.Contains(key) || key == "removed") continue;
                 if (SyncJson.UpdatedAt(value) is { } date && date > removed) return false;
             }
-            return LatestProgress is not { } latest || latest.Progress.UpdatedAt <= removed;
+            return ProgressDate is not { } progressDate || progressDate <= removed;
         }
     }
 

@@ -188,6 +188,31 @@ public sealed class RecordStoreTests : IDisposable
     }
 
     [Fact]
+    public void StalePositionDoesNotUndoAnotherDevicesFinish()
+    {
+        var phone = Book("s.cbz");
+        phone.SetProgress("iphone-1", new Progress { Page = 15, PageCount = 20, UpdatedAt = At(10) });
+        var ipad = BookRecord.Parse(Encoding.UTF8.GetBytes(phone.Json.ToJsonString()))!;
+        Assert.False(ipad.SetProgress("ipad-1", 19, 20, finished: true, At(20)));
+        // The phone reopens at its old page before the iPad's copy arrives.
+        Assert.False(phone.SetProgress("iphone-1", 15, 20, finished: false, At(30)));
+        foreach (var merged in new[] { phone.Merged(ipad), ipad.Merged(phone) })
+        {
+            Assert.Equal("ipad-1", merged.LatestProgress?.Device);
+            Assert.True(merged.LatestProgress?.Progress.Finished);
+            Assert.Equal(At(30), merged.ProgressDate);
+        }
+        // Reading on once the finish is there keeps the book finished.
+        var later = phone.Merged(ipad);
+        Assert.True(later.SetProgress("iphone-1", 16, 20, finished: false, At(40)));
+        Assert.True(later.LatestProgress?.Progress.Finished);
+        // Reading again on purpose wins.
+        Assert.False(later.SetProgress("windows-1", 2, 20, finished: false, At(50), readAgain: true));
+        Assert.Equal("windows-1", later.LatestProgress?.Device);
+        Assert.False(later.LatestProgress?.Progress.Finished);
+    }
+
+    [Fact]
     public void SettingsRoundTrip()
     {
         var changes = new SyncedSettings();

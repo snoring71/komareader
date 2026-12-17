@@ -145,7 +145,7 @@ struct ReaderScreen: View {
         .onChange(of: model.liveHandOff) { _, live in
             guard let live, live.bookId == state.book.id else { return }
             model.liveHandOff = nil
-            if live.handOff.page > state.currentPage { handOff = live.handOff }
+            if live.handOff.finished || live.handOff.page > state.currentPage { handOff = live.handOff }
         }
         .animation(.easeInOut(duration: 0.25), value: askingRestart)
         .animation(.easeInOut(duration: 0.2), value: state.selectingText)
@@ -423,7 +423,38 @@ struct ReaderScreen: View {
     /// the bar takes (#143).
     private var bannerTop: CGFloat { state.showChrome ? chromeTopHeight + 26 : 70 }
 
+    @ViewBuilder
     private func handOffBanner(_ handOff: AppModel.HandOff) -> some View {
+        if handOff.finished { finishedElsewhereBanner(handOff) } else { jumpBanner(handOff) }
+    }
+
+    /// The book was read to the end on another device, which this one heard of late (its
+    /// copy of the book's record was behind). The book is Read; closing is offered.
+    private func finishedElsewhereBanner(_ handOff: AppModel.HandOff) -> some View {
+        VStack {
+            PromptBanner {
+                Image(systemName: "checkmark.circle")
+                    .font(.body.weight(.semibold))
+                Text("You finished this book on \(handOff.deviceName)")
+                    .font(.subheadline.weight(.medium))
+            } buttons: {
+                Button {
+                    self.handOff = nil
+                    closeBySwipe()
+                } label: {
+                    Text("Close Book").foregroundStyle(Color.onAccent)
+                }
+                .buttonStyle(.glassProminent)
+                .accessibilityIdentifier("handoff-close")
+                Button("Keep Reading") { self.handOff = nil }
+                    .buttonStyle(.glass)
+            }
+            .padding(.top, bannerTop)
+            Spacer()
+        }
+    }
+
+    private func jumpBanner(_ handOff: AppModel.HandOff) -> some View {
         VStack {
             PromptBanner {
                 Image(systemName: "arrow.triangle.2.circlepath")
