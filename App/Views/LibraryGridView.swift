@@ -325,7 +325,7 @@ struct LibraryGridView: View {
                         // Full width, with the usual 16 pt inset as a content margin, so the fade
                         // below can reach the screen edge where the letter index sits (#65).
                         .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.leftRoom : 16, for: .scrollContent)
-                        .contentMargins(.trailing, letters != nil && !indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
+                        .contentMargins(.trailing, letters == nil ? 16 : (indexOnLeft ? EdgeFade.fadeWidth + 16 : EdgeFade.trailingRoom), for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
                     }
@@ -349,7 +349,7 @@ struct LibraryGridView: View {
                             .padding(.bottom, 14)
                         }
                         .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.leftRoom : 16, for: .scrollContent)
-                        .contentMargins(.trailing, letters != nil && !indexOnLeft ? EdgeFade.trailingRoom : 16, for: .scrollContent)
+                        .contentMargins(.trailing, letters == nil ? 16 : (indexOnLeft ? EdgeFade.fadeWidth + 16 : EdgeFade.trailingRoom), for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
                     }
@@ -783,8 +783,10 @@ struct EdgeFade: ViewModifier {
                 LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
                     .frame(width: isOn && onLeft ? Self.leftFade : 0)
                 Rectangle()
+                // On the trailing edge either way: with the index on the left the row still
+                // fades out at the screen edge, just with no clear strip after it.
                 LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: isOn && !onLeft ? Self.fadeWidth : 0)
+                    .frame(width: isOn ? Self.fadeWidth : 0)
                 Color.clear
                     .frame(width: isOn && !onLeft ? Self.clearWidth : 0)
             }
