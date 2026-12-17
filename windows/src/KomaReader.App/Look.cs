@@ -1,0 +1,610 @@
+using System.Numerics;
+using Microsoft.UI;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Input;
+using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
+using Windows.Graphics;
+using Windows.UI;
+using Path = Microsoft.UI.Xaml.Shapes.Path;
+
+namespace KomaReader.App;
+
+/// <summary>
+/// The app's monochrome palette, matching the iPadOS app in Light and Dark mode:
+/// pure white or pure black pages, frosted glass capsule pills, crisp high-contrast ink,
+/// inverted accent Resume pill, and semantic mark colors (pink heart, orange bookmark, teal tag).
+/// </summary>
+public sealed class Palette
+{
+    public bool Dark { get; }
+    public Color Background { get; }
+    public Color Text { get; }
+    public Color OnAccent { get; }
+    public Color Secondary { get; }
+    public Color Tertiary { get; }
+    public Color PillTint { get; }
+    public Color PillFallback { get; }
+    public Color PillBorder { get; }
+    public Color BarTint { get; }
+    public Color Hover { get; }
+    public Color Pressed { get; }
+    public Color Selected { get; }
+    public Color Divider { get; }
+    public Color SidebarTint { get; }
+    public Color SidebarFallback { get; }
+    public Color CountPill { get; }
+    public Color ReadTabFill { get; }
+    public Color ReadTabCheck { get; }
+    public Color Placeholder { get; }
+    public Color PanelFill { get; }
+    public Color PanelBorder { get; }
+    public Color TrackFill { get; }
+    public Color ThumbFill { get; }
+    public Color ToggleOffFill { get; }
+
+    public static readonly Color Heart = Color.FromArgb(255, 0xFF, 0x37, 0x5F);
+    public static readonly Color HeartWash = Color.FromArgb(0x38, 0xFF, 0x37, 0x5F);
+    public static readonly Color Bookmark = Color.FromArgb(255, 0xFF, 0x95, 0x00);
+    public static readonly Color BookmarkWash = Color.FromArgb(0x38, 0xFF, 0x95, 0x00);
+    public static readonly Color Tag = Color.FromArgb(255, 0x30, 0xB0, 0xC7);
+
+    public Palette(bool dark)
+    {
+        Dark = dark;
+        Background = dark ? Colors.Black : Colors.White;
+        Text = dark ? Colors.White : Colors.Black;
+        OnAccent = dark ? Colors.Black : Colors.White;
+        Secondary = dark ? Color.FromArgb(255, 0x98, 0x98, 0x9F) : Color.FromArgb(255, 0x86, 0x86, 0x8B);
+        Tertiary = dark ? Color.FromArgb(255, 0x63, 0x63, 0x66) : Color.FromArgb(255, 0xAE, 0xAE, 0xB2);
+
+        // Frosted liquid-glass inspired pills: bright white glass in light mode,
+        // smoky charcoal glass in dark mode (legible over both black backgrounds and white manga pages).
+        PillTint = dark ? Color.FromArgb(255, 0x2C, 0x2C, 0x2E) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
+        PillFallback = dark ? Color.FromArgb(0xE0, 0x28, 0x28, 0x2B) : Color.FromArgb(0xEC, 0xFA, 0xFA, 0xFC);
+        PillBorder = dark ? Color.FromArgb(0x2B, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00);
+        BarTint = dark ? Color.FromArgb(255, 0x0A, 0x0A, 0x0C) : Color.FromArgb(255, 0xFC, 0xFC, 0xFD);
+
+        Hover = dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x12, 0x00, 0x00, 0x00);
+        Pressed = dark ? Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1E, 0x00, 0x00, 0x00);
+        Selected = dark ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00);
+        Divider = dark ? Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0x00, 0x00, 0x00);
+
+        SidebarTint = dark ? Color.FromArgb(255, 0x16, 0x16, 0x18) : Color.FromArgb(255, 0xF7, 0xF7, 0xF9);
+        SidebarFallback = dark ? Color.FromArgb(0xF2, 0x16, 0x16, 0x18) : Color.FromArgb(0xF5, 0xF7, 0xF7, 0xF9);
+        CountPill = dark ? Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF) : Color.FromArgb(255, 0x8E, 0x8E, 0x93);
+
+        // The iPad's Read tab: solid black with crisp white check in light mode,
+        // soft dark grey (#3A3A3C) with light grey check (#A8A8A8) in dark mode.
+        ReadTabFill = dark ? Color.FromArgb(255, 0x3A, 0x3A, 0x3C) : Colors.Black;
+        ReadTabCheck = dark ? Color.FromArgb(255, 0xA8, 0xA8, 0xA8) : Colors.White;
+
+        Placeholder = dark ? Color.FromArgb(255, 0x1C, 0x1C, 0x1E) : Color.FromArgb(255, 0xEC, 0xEC, 0xF0);
+        PanelFill = dark ? Color.FromArgb(0xF2, 0x1E, 0x1E, 0x20) : Color.FromArgb(0xF6, 0xFC, 0xFC, 0xFD);
+        PanelBorder = dark ? Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1A, 0x00, 0x00, 0x00);
+
+        TrackFill = dark ? Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x22, 0x00, 0x00, 0x00);
+        ThumbFill = Colors.White;
+        ToggleOffFill = dark ? Color.FromArgb(0x45, 0x78, 0x78, 0x80) : Color.FromArgb(0x32, 0x78, 0x78, 0x80);
+    }
+
+    public static Palette For(FrameworkElement element) => new(element.ActualTheme == ElementTheme.Dark);
+}
+
+/// <summary>Shared visual tokens, theme management, vector icons, and window chrome helpers.</summary>
+public static class Look
+{
+    public static readonly FontFamily Font = new("Segoe UI Variable Text, Yu Gothic UI, Segoe UI");
+    public static readonly FontFamily DisplayFont = new("Segoe UI Variable Display, Yu Gothic UI, Segoe UI");
+
+    public static event Action<ElementTheme>? ThemeChanged;
+
+    public static ElementTheme ParseTheme(string? name) => name switch
+    {
+        "light" => ElementTheme.Light,
+        "dark" => ElementTheme.Dark,
+        _ => ElementTheme.Default,
+    };
+
+    public static void NotifyThemeChanged(ElementTheme theme) => ThemeChanged?.Invoke(theme);
+
+    public static SolidColorBrush Brush(Color color) => new(color);
+
+    public static AcrylicBrush GlassBrush(Color tint, Color fallback, bool dark, double? opacity = null) => new()
+    {
+        TintColor = tint,
+        TintOpacity = opacity ?? (dark ? 0.72 : 0.78),
+        TintLuminosityOpacity = dark ? 0.78 : 0.88,
+        FallbackColor = fallback,
+    };
+
+    /// <summary>A frosted capsule pill matching the iPadOS toolbar capsules.</summary>
+    public static Border Pill(UIElement child, Palette p, double height = 44, double horizontalPadding = 6)
+    {
+        var border = new Border
+        {
+            Child = child,
+            Height = height,
+            CornerRadius = new CornerRadius(height / 2),
+            Padding = new Thickness(horizontalPadding, 0, horizontalPadding, 0),
+            BorderThickness = new Thickness(1),
+        };
+        PaintPill(border, p);
+        return border;
+    }
+
+    public static void PaintPill(Border pill, Palette p, bool solid = false)
+    {
+        pill.BorderBrush = Brush(p.PillBorder);
+        pill.Background = solid ? Brush(p.PillFallback) : GlassBrush(p.PillTint, p.PillFallback, p.Dark);
+    }
+
+    /// <summary>A thin vertical divider between button groups inside a pill.</summary>
+    public static Rectangle PillDivider(Palette p) => new()
+    {
+        Width = 1,
+        Height = 22,
+        RadiusX = 0.5,
+        RadiusY = 0.5,
+        Margin = new Thickness(6, 0, 6, 0),
+        Fill = Brush(p.Divider),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>The iPad's soft horizontal divider fading out toward both ends.</summary>
+    public static Rectangle SoftDivider(Palette p)
+    {
+        var edge = Color.FromArgb(0, p.Text.R, p.Text.G, p.Text.B);
+        var mid = Color.FromArgb((byte)(p.Dark ? 0x36 : 0x26), p.Text.R, p.Text.G, p.Text.B);
+        var grad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+        grad.GradientStops.Add(new GradientStop { Color = edge, Offset = 0 });
+        grad.GradientStops.Add(new GradientStop { Color = mid, Offset = 0.15 });
+        grad.GradientStops.Add(new GradientStop { Color = mid, Offset = 0.85 });
+        grad.GradientStops.Add(new GradientStop { Color = edge, Offset = 1 });
+        return new Rectangle { Height = 1, Fill = grad, HorizontalAlignment = HorizontalAlignment.Stretch };
+    }
+
+    /// <summary>Updates a compositor rounded drop shadow using a hidden alpha-mask Rectangle behind the content.</summary>
+    public static void ApplyRoundedShadow(Border host, Rectangle maskRect, double width, double height, double radius, double strength, Palette p)
+    {
+        host.Width = width;
+        host.Height = height;
+        maskRect.Width = width;
+        maskRect.Height = height;
+        maskRect.RadiusX = radius;
+        maskRect.RadiusY = radius;
+        maskRect.Fill = Brush(p.Background);
+
+        if (strength <= 0.001)
+        {
+            ElementCompositionPreview.SetElementChildVisual(host, null);
+            return;
+        }
+        var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
+        if (ElementCompositionPreview.GetElementChildVisual(host) is not SpriteVisual sprite)
+        {
+            sprite = compositor.CreateSpriteVisual();
+            sprite.Shadow = compositor.CreateDropShadow();
+            ElementCompositionPreview.SetElementChildVisual(host, sprite);
+        }
+        sprite.Size = new Vector2((float)width, (float)height);
+        var shadow = (DropShadow)sprite.Shadow!;
+        shadow.Mask = maskRect.GetAlphaMask();
+        shadow.Color = Colors.Black;
+        var s = Math.Clamp(strength, 0, 1);
+        shadow.BlurRadius = (float)(4 + 12 * s);
+        shadow.Opacity = (float)((0.14 + 0.36 * s) * (p.Dark ? 1.3 : 1.0));
+        shadow.Offset = new Vector3(0, (float)(2 + 4 * s), 0);
+    }
+
+    /// <summary>A minimal Button style with zero default WinUI chrome or accent border.</summary>
+    static Style? plainButtonStyle;
+    public static Style PlainButtonStyle => plainButtonStyle ??= (Style)XamlReader.Load("""
+        <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button">
+          <Setter Property="Background" Value="Transparent"/>
+          <Setter Property="BorderThickness" Value="0"/>
+          <Setter Property="Padding" Value="0"/>
+          <Setter Property="MinWidth" Value="0"/>
+          <Setter Property="MinHeight" Value="0"/>
+          <Setter Property="HorizontalContentAlignment" Value="Center"/>
+          <Setter Property="VerticalContentAlignment" Value="Center"/>
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="Button">
+                <Border Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}">
+                  <ContentPresenter Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                </Border>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+        """);
+
+    /// <summary>A clean borderless TextBox style with no WinUI blue focus underline.</summary>
+    static Style? borderlessTextBoxStyle;
+    public static Style BorderlessTextBoxStyle => borderlessTextBoxStyle ??= (Style)XamlReader.Load("""
+        <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+               TargetType="TextBox">
+          <Setter Property="Background" Value="Transparent"/>
+          <Setter Property="BorderThickness" Value="0"/>
+          <Setter Property="Padding" Value="0"/>
+          <Setter Property="MinHeight" Value="0"/>
+          <Setter Property="MinWidth" Value="0"/>
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="TextBox">
+                <ScrollViewer x:Name="ContentElement"
+                              HorizontalScrollMode="Auto"
+                              HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollMode="Disabled"
+                              VerticalScrollBarVisibility="Hidden"
+                              IsHorizontalRailEnabled="False"
+                              IsVerticalRailEnabled="False"
+                              IsDeferredScrollingEnabled="False"
+                              Margin="{TemplateBinding Padding}"
+                              VerticalAlignment="Center"/>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+        """);
+
+    /// <summary>A chrome-free GridViewItem container style so covers have no WinUI Explorer selection boxes.</summary>
+    static Style? cleanGridItemStyle;
+    public static Style CleanGridItemStyle => cleanGridItemStyle ??= (Style)XamlReader.Load("""
+        <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="GridViewItem">
+          <Setter Property="Margin" Value="0"/>
+          <Setter Property="Padding" Value="0"/>
+          <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+          <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="GridViewItem">
+                <ContentPresenter Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  ContentTransitions="{TemplateBinding ContentTransitions}"
+                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+        """);
+
+    /// <summary>A rounded, frosted FlyoutPresenter style matching iPadOS popovers.</summary>
+    public static Style PopoverPresenterStyle(Palette p)
+    {
+        var style = new Style(typeof(FlyoutPresenter));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, Brush(p.PanelFill)));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, Brush(p.PanelBorder)));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(16)));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 420.0));
+        return style;
+    }
+
+    // MARK: Custom vector icons (24x24 grid, 1.65px strokes, matching the iPadOS SF Symbols & ReaderBarIcons)
+
+    const string HeartData = "M12,21.05 L10.55,19.73 C5.4,15.06 2,11.97 2,8.2 C2,5.11 4.42,2.7 7.5,2.7 C9.24,2.7 10.91,3.51 12,4.78 C13.09,3.51 14.76,2.7 16.5,2.7 C19.58,2.7 22,5.11 22,8.2 C22,11.97 18.6,15.06 13.45,19.73 Z";
+    const string BookmarkData = "M6.5,2.5 L17.5,2.5 C18.3,2.5 19,3.2 19,4 L19,21.5 L12,16.8 L5,21.5 L5,4 C5,3.2 5.7,2.5 6.5,2.5 Z";
+    const string TagData = "M3,4.5 C3,3.67 3.67,3 4.5,3 L11.1,3 C11.5,3 11.88,3.16 12.16,3.44 L20.56,11.84 C21.15,12.43 21.15,13.38 20.56,13.96 L13.96,20.56 C13.38,21.15 12.43,21.15 11.84,20.56 L3.44,12.16 C3.16,11.88 3,11.5 3,11.1 Z M7.5,6.2 A1.3,1.3 0 1 0 7.5,8.8 A1.3,1.3 0 1 0 7.5,6.2 Z";
+    const string CheckData = "M4.5,12.5 L9.5,17.5 L19.5,6.5";
+    const string CloseData = "M6,6 L18,18 M18,6 L6,18";
+    const string SidebarData = "M4,4.5 L20,4.5 C21.1,4.5 22,5.4 22,6.5 L22,17.5 C22,18.6 21.1,19.5 20,19.5 L4,19.5 C2.9,19.5 2,18.6 2,17.5 L2,6.5 C2,5.4 2.9,4.5 4,4.5 Z M9,4.5 L9,19.5 M4.8,8.5 L6.6,8.5 M4.8,11.5 L6.6,11.5 M4.8,14.5 L6.6,14.5";
+    const string StatsData = "M4,19.5 L20,19.5 M6,19.5 L6,12.5 M10,19.5 L10,6.5 M14,19.5 L14,10.5 M18,19.5 L18,14.5";
+    const string InfoCircleData = "M12,2.5 A9.5,9.5 0 1 0 12,21.5 A9.5,9.5 0 1 0 12,2.5 Z M12,11 L12,16.5 M12,7.5 L12,7.8";
+    const string InfoIData = "M12,10.5 L12,17.5 M12,6.5 L12,7";
+    const string EllipsisData = "M5.5,12 A1.3,1.3 0 1 0 5.5,12.01 M12,12 A1.3,1.3 0 1 0 12,12.01 M18.5,12 A1.3,1.3 0 1 0 18.5,12.01";
+    const string FilterCircleData = "M12,2.5 A9.5,9.5 0 1 0 12,21.5 A9.5,9.5 0 1 0 12,2.5 Z M7.2,9.2 L16.8,9.2 M8.8,12.3 L15.2,12.3 M10.5,15.4 L13.5,15.4";
+    const string SearchData = "M10.5,3.5 A7,7 0 1 0 10.5,17.5 A7,7 0 1 0 10.5,3.5 Z M15.8,15.8 L20.5,20.5";
+    const string CloudData = "M7,17.5 L17.5,17.5 C19.7,17.5 21.5,15.8 21.5,13.6 C21.5,11.6 20,9.9 18,9.7 C17.4,6.7 14.8,4.5 11.7,4.5 C8.5,4.5 5.9,6.8 5.4,9.9 C3.7,10.3 2.5,11.9 2.5,13.7 C2.5,15.8 4.2,17.5 6.3,17.5 Z";
+    const string BookFillData = "M2.5,5.5 C5,4.5 8.5,4.5 11.2,6 L11.2,19.5 C8.5,18 5,18 2.5,19 Z M21.5,5.5 C19,4.5 15.5,4.5 12.8,6 L12.8,19.5 C15.5,18 19,18 21.5,19 Z";
+    const string ListBulletData = "M4.5,6.5 L5,6.5 M8.5,6.5 L19.5,6.5 M4.5,12 L5,12 M8.5,12 L19.5,12 M4.5,17.5 L5,17.5 M8.5,17.5 L19.5,17.5";
+    const string GridOverviewData = "M4,4.5 L10,4.5 C10.3,4.5 10.5,4.7 10.5,5 L10.5,10 C10.5,10.3 10.3,10.5 10,10.5 L4,10.5 C3.7,10.5 3.5,10.3 3.5,10 L3.5,5 C3.5,4.7 3.7,4.5 4,4.5 Z M14,4.5 L20,4.5 C20.3,4.5 20.5,4.7 20.5,5 L20.5,10 C20.5,10.3 20.3,10.5 20,10.5 L14,10.5 C13.7,10.5 13.5,10.3 13.5,10 L13.5,5 C13.5,4.7 13.7,4.5 14,4.5 Z M4,13.5 L10,13.5 C10.3,13.5 10.5,13.7 10.5,14 L10.5,19 C10.5,19.3 10.3,19.5 10,19.5 L4,19.5 C3.7,19.5 3.5,19.3 3.5,19 L3.5,14 C3.5,13.7 3.7,13.5 4,13.5 Z M14,13.5 L20,13.5 C20.3,13.5 20.5,13.7 20.5,14 L20.5,19 C20.5,19.3 20.3,19.5 20,19.5 L14,19.5 C13.7,19.5 13.5,19.3 13.5,19 L13.5,14 C13.5,13.7 13.7,13.5 14,13.5 Z";
+    const string CropData = "M7,3 L7,17 L21,17 M3,7 L17,7 L17,21";
+    const string ShareData = "M12,3.5 L12,14.5 M8,7.5 L12,3.5 L16,7.5 M5.5,11.5 L4.5,11.5 C3.95,11.5 3.5,11.95 3.5,12.5 L3.5,19.5 C3.5,20.05 3.95,20.5 4.5,20.5 L19.5,20.5 C20.05,20.5 20.5,20.05 20.5,19.5 L20.5,12.5 C20.5,11.95 20.05,11.5 19.5,11.5 L18.5,11.5";
+    const string FullScreenData = "M4,9 L4,4 L9,4 M15,4 L20,4 L20,9 M20,15 L20,20 L15,20 M9,20 L4,20 L4,15";
+    const string ExitFullScreenData = "M9,4 L9,9 L4,9 M20,9 L15,9 L15,4 M15,20 L15,15 L20,15 M4,15 L9,15 L9,20";
+
+    static Path Vector(string data, Color stroke, Color? fill, double size, double thickness = 1.75) => new()
+    {
+        Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data),
+        Stroke = Brush(stroke),
+        StrokeThickness = thickness,
+        StrokeLineJoin = PenLineJoin.Round,
+        StrokeStartLineCap = PenLineCap.Round,
+        StrokeEndLineCap = PenLineCap.Round,
+        Fill = fill is { } f ? Brush(f) : null,
+        Stretch = Stretch.Uniform,
+        Width = size,
+        Height = size,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    public static UIElement Heart(double size, bool filled, Color outline) =>
+        Vector(HeartData, filled ? Palette.Heart : outline, filled ? Palette.Heart : null, size, filled ? 1.2 : 1.75);
+
+    public static UIElement BookmarkIcon(double size, bool filled, Color outline) =>
+        Vector(BookmarkData, filled ? Palette.Bookmark : outline, filled ? Palette.Bookmark : null, size, filled ? 1.2 : 1.75);
+
+    public static UIElement TagIcon(double size, Color? color = null)
+    {
+        var c = color ?? Palette.Tag;
+        return Vector(TagData, c, c, size, 0.6);
+    }
+
+    public static UIElement Check(double size, Color color, double thickness = 2.8) =>
+        Vector(CheckData, color, null, size, thickness);
+
+    public static UIElement CloseIcon(double size, Color color) => Vector(CloseData, color, null, size, 2.0);
+    public static UIElement SidebarIcon(double size, Color color) => Vector(SidebarData, color, null, size, 1.65);
+    public static UIElement StatsIcon(double size, Color color) => Vector(StatsData, color, null, size, 2.1);
+    public static UIElement InfoCircleIcon(double size, Color color, bool filled = false) =>
+        filled ? Vector(InfoCircleData, color, Color.FromArgb(0x22, color.R, color.G, color.B), size, 1.8)
+               : Vector(InfoCircleData, color, null, size, 1.65);
+    public static UIElement InfoIIcon(double size, Color color) => Vector(InfoIData, color, null, size, 2.0);
+    public static UIElement EllipsisIcon(double size, Color color) => Vector(EllipsisData, color, color, size, 1.8);
+    public static UIElement FilterCircleIcon(double size, Color color, bool active = false) =>
+        active ? Vector(FilterCircleData, color, Color.FromArgb(0x22, color.R, color.G, color.B), size, 1.85)
+               : Vector(FilterCircleData, color, null, size, 1.65);
+    public static UIElement SearchIcon(double size, Color color) => Vector(SearchData, color, null, size, 1.85);
+    public static UIElement CloudIcon(double size, Color color) => Vector(CloudData, color, null, size, 1.8);
+    public static UIElement BookFillIcon(double size, Color color) => Vector(BookFillData, color, color, size, 0.8);
+    public static UIElement ListBulletIcon(double size, Color color) => Vector(ListBulletData, color, null, size, 1.9);
+    public static UIElement GridOverviewIcon(double size, Color color) => Vector(GridOverviewData, color, null, size, 1.6);
+    public static UIElement CropIcon(double size, Color color) => Vector(CropData, color, null, size, 1.8);
+    public static UIElement ShareIcon(double size, Color color) => Vector(ShareData, color, null, size, 1.75);
+    public static UIElement FullScreenIcon(double size, Color color, bool exit) =>
+        Vector(exit ? ExitFullScreenData : FullScreenData, color, null, size, 1.75);
+
+    /// <summary>Circular reading progress ring with percentage number inside, matching iPadOS ReaderBarIcons.</summary>
+    public static Grid ProgressRingIcon(double fraction, Palette p)
+    {
+        var clamped = Math.Clamp(fraction, 0, 1);
+        var percent = (int)Math.Round(clamped * 100);
+        const double size = 30;
+        const double stroke = 2.4;
+        const double r = (size - stroke) / 2;
+        const double cx = size / 2;
+        const double cy = size / 2;
+
+        var grid = new Grid { Width = size, Height = size };
+        grid.Children.Add(new Ellipse
+        {
+            Width = size,
+            Height = size,
+            Stroke = Brush(Color.FromArgb(0x38, p.Text.R, p.Text.G, p.Text.B)),
+            StrokeThickness = stroke,
+        });
+
+        if (clamped >= 0.999)
+        {
+            grid.Children.Add(new Ellipse
+            {
+                Width = size,
+                Height = size,
+                Stroke = Brush(p.Text),
+                StrokeThickness = stroke,
+            });
+        }
+        else if (clamped > 0.005)
+        {
+            var angle = clamped * 2 * Math.PI - Math.PI / 2;
+            var endX = cx + r * Math.Cos(angle);
+            var endY = cy + r * Math.Sin(angle);
+            var fig = new PathFigure { StartPoint = new Point(cx, cy - r), IsClosed = false };
+            fig.Segments.Add(new ArcSegment
+            {
+                Point = new Point(endX, endY),
+                Size = new Size(r, r),
+                IsLargeArc = clamped > 0.5,
+                SweepDirection = SweepDirection.Clockwise,
+            });
+            var geom = new PathGeometry();
+            geom.Figures.Add(fig);
+            grid.Children.Add(new Path
+            {
+                Data = geom,
+                Stroke = Brush(p.Text),
+                StrokeThickness = stroke,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+            });
+        }
+
+        grid.Children.Add(new TextBlock
+        {
+            Text = $"{percent}",
+            FontSize = percent >= 100 ? 9 : 10.5,
+            FontWeight = FontWeights.Bold,
+            FontFamily = Font,
+            Foreground = Brush(p.Text),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return grid;
+    }
+
+    /// <summary>Single or two-page spread icon matching ReaderBarIcons.PageLayoutIcon.</summary>
+    public static UIElement PageLayoutIcon(bool twoPage, bool split, Color color)
+    {
+        var data = twoPage
+            ? "M3.5,5 L12,5 L12,19 L3.5,19 C2.7,19 2,18.3 2,17.5 L2,6.5 C2,5.7 2.7,5 3.5,5 Z M12,5 L20.5,5 C21.3,5 22,5.7 22,6.5 L22,17.5 C22,18.3 21.3,19 20.5,19 L12,19 Z M5,10.5 L9,10.5 M5,13.5 L8,13.5 M15,10.5 L19,10.5 M15,13.5 L18,13.5"
+            : "M7.5,3.5 L16.5,3.5 C17.6,3.5 18.5,4.4 18.5,5.5 L18.5,18.5 C18.5,19.6 17.6,20.5 16.5,20.5 L7.5,20.5 C6.4,20.5 5.5,19.6 5.5,18.5 L5.5,5.5 C5.5,4.4 6.4,3.5 7.5,3.5 Z M8.5,10.5 L15.5,10.5 M8.5,13.5 L13.5,13.5";
+        var grid = new Grid { Width = 22, Height = 22 };
+        grid.Children.Add(Vector(data, color, null, 21, 1.55));
+        if (split)
+        {
+            grid.Children.Add(Vector("M12,2.5 L12,5.5 M12,8.5 L12,11.5 M12,14.5 L12,17.5 M12,20.5 L12,22", color, null, 22, 1.5));
+        }
+        return grid;
+    }
+
+    /// <summary>Four corner brackets with page/width/height indicator, matching ReaderBarIcons.FitIcon.</summary>
+    public static UIElement FitIcon(string fit, Color color)
+    {
+        var grid = new Grid { Width = 22, Height = 22 };
+        grid.Children.Add(Vector("M3,8.5 L3,3 L8.5,3 M15.5,3 L21,3 L21,8.5 M21,15.5 L21,21 L15.5,21 M8.5,21 L3,21 L3,15.5", color, null, 20, 1.65));
+        if (fit == "width")
+            grid.Children.Add(Vector("M7,12 L17,12 M10,9 L7,12 L10,15 M14,9 L17,12 L14,15", color, null, 13, 1.8));
+        else if (fit == "height")
+            grid.Children.Add(Vector("M12,7 L12,17 M9,10 L12,7 L15,10 M9,14 L12,17 L15,14", color, null, 13, 1.8));
+        else
+            grid.Children.Add(new Border
+            {
+                Width = 7.5,
+                Height = 10,
+                CornerRadius = new CornerRadius(1.5),
+                Background = Brush(Color.FromArgb(0xDC, color.R, color.G, color.B)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        return grid;
+    }
+
+    /// <summary>Dog-eared page with LTR/RTL arrow, matching ReaderBarIcons.DirectionIcon.</summary>
+    public static UIElement DirectionIcon(bool rtl, Color color)
+    {
+        var page = rtl
+            ? "M10,3 L17.5,3 C18.6,3 19.5,3.9 19.5,5 L19.5,19 C19.5,20.1 18.6,21 17.5,21 L6.5,21 C5.4,21 4.5,20.1 4.5,19 L4.5,8.5 Z M10,3 L10,8.5 L4.5,8.5"
+            : "M6.5,3 L14,3 L19.5,8.5 L19.5,19 C19.5,20.1 18.6,21 17.5,21 L6.5,21 C5.4,21 4.5,20.1 4.5,19 L4.5,5 C4.5,3.9 5.4,3 6.5,3 Z M14,3 L14,8.5 L19.5,8.5";
+        var arrow = rtl
+            ? "M15.5,13.5 L8.5,13.5 M11.3,10.8 L8.5,13.5 L11.3,16.2"
+            : "M8.5,13.5 L15.5,13.5 M12.7,10.8 L15.5,13.5 L12.7,16.2";
+        var grid = new Grid { Width = 22, Height = 22 };
+        grid.Children.Add(Vector(page, color, null, 20, 1.6));
+        grid.Children.Add(Vector(arrow, color, null, 11, 2.0));
+        return grid;
+    }
+
+    /// <summary>Background swatch circle matching ReaderBarIcons.BackgroundIcon.</summary>
+    public static UIElement BackgroundSwatchIcon(string bgMode, Color resolved, Color borderColor, double size = 20)
+    {
+        var grid = new Grid { Width = size, Height = size };
+        if (bgMode == "dynamic")
+        {
+            var rainbow = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            rainbow.GradientStops.Add(new GradientStop { Color = Color.FromArgb(255, 0xFF, 0x95, 0x00), Offset = 0 });
+            rainbow.GradientStops.Add(new GradientStop { Color = Color.FromArgb(255, 0xFF, 0x37, 0x5F), Offset = 0.35 });
+            rainbow.GradientStops.Add(new GradientStop { Color = Color.FromArgb(255, 0x5E, 0x5C, 0xE6), Offset = 0.7 });
+            rainbow.GradientStops.Add(new GradientStop { Color = Color.FromArgb(255, 0x30, 0xB0, 0xC7), Offset = 1 });
+            grid.Children.Add(new Ellipse { Width = size, Height = size, Fill = rainbow });
+            grid.Children.Add(new Border
+            {
+                Width = size * 0.34,
+                Height = size * 0.48,
+                CornerRadius = new CornerRadius(1.5),
+                Background = Brush(Colors.White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        else
+        {
+            grid.Children.Add(new Ellipse { Width = size, Height = size, Fill = Brush(resolved) });
+        }
+        grid.Children.Add(new Ellipse
+        {
+            Width = size,
+            Height = size,
+            Stroke = Brush(Color.FromArgb(0xD8, borderColor.R, borderColor.G, borderColor.B)),
+            StrokeThickness = 1.6,
+        });
+        return grid;
+    }
+
+    /// <summary>Half-light/half-dark disc with sparkle, matching ReaderBarIcons.AdjustmentsIcon.</summary>
+    public static UIElement AdjustmentsIcon(Color color)
+    {
+        var grid = new Grid { Width = 22, Height = 22 };
+        grid.Children.Add(Vector("M12,3.5 A8.5,8.5 0 1 0 12,20.5 A8.5,8.5 0 1 0 12,3.5 Z", color, null, 19, 1.65));
+        grid.Children.Add(Vector("M12,5 A7,7 0 0 1 12,19 Z", color, color, 15, 0.5));
+        grid.Children.Add(new Path
+        {
+            Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), "M4,0 L5,3 L8,4 L5,5 L4,8 L3,5 L0,4 L3,3 Z"),
+            Fill = Brush(color),
+            Width = 7,
+            Height = 7,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 0, 0, 0),
+        });
+        return grid;
+    }
+
+    // MARK: Title bar
+
+    public static void UseOwnTitleBar(Window window, UIElement dragArea)
+    {
+        window.ExtendsContentIntoTitleBar = true;
+        window.SetTitleBar(dragArea);
+        if (window.AppWindow.TitleBar is { } bar) bar.PreferredHeightOption = TitleBarHeightOption.Tall;
+    }
+
+    public static void PaintCaptionButtons(Window window, Color foreground, Color secondary, Color hover, Color pressed)
+    {
+        if (window.AppWindow.TitleBar is not { } bar) return;
+        bar.ButtonBackgroundColor = Colors.Transparent;
+        bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        bar.ButtonForegroundColor = foreground;
+        bar.ButtonInactiveForegroundColor = secondary;
+        bar.ButtonHoverBackgroundColor = hover;
+        bar.ButtonHoverForegroundColor = foreground;
+        bar.ButtonPressedBackgroundColor = pressed;
+        bar.ButtonPressedForegroundColor = foreground;
+    }
+
+    public static void PaintCaptionButtons(Window window, Palette p) =>
+        PaintCaptionButtons(window, p.Text, p.Secondary, p.Hover, p.Pressed);
+
+    /// <summary>Lets clicks through the extended title bar area to the specified interactive controls.</summary>
+    public static void PassThrough(Window window, IEnumerable<FrameworkElement> controls)
+    {
+        if (window.Content is not FrameworkElement root || root.XamlRoot is null) return;
+        var scale = root.XamlRoot.RasterizationScale;
+        var rects = new List<RectInt32>();
+        foreach (var control in controls)
+        {
+            if (control.Visibility != Visibility.Visible || control.Opacity <= 0.01 || control.ActualWidth <= 0 || control.ActualHeight <= 0)
+                continue;
+            try
+            {
+                var box = control.TransformToVisual(root).TransformBounds(new Rect(0, 0, control.ActualWidth, control.ActualHeight));
+                rects.Add(new RectInt32(
+                    (int)Math.Floor(box.X * scale),
+                    (int)Math.Floor(box.Y * scale),
+                    (int)Math.Ceiling(box.Width * scale),
+                    (int)Math.Ceiling(box.Height * scale)));
+            }
+            catch (Exception) { }
+        }
+        try
+        {
+            InputNonClientPointerSource.GetForWindowId(window.AppWindow.Id).SetRegionRects(NonClientRegionKind.Passthrough, rects.ToArray());
+        }
+        catch (Exception e)
+        {
+            Log.Error("Title bar pass-through", e);
+        }
+    }
+
+    public static bool IsLightColor(Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 150;
+}

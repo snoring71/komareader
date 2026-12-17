@@ -1,5 +1,5 @@
-# Starts the published app on a small made-up library, checks it is still running after a
-# while, and saves screenshots of the library window (and a book) for review.
+# Starts the published app on a small made-up library with progress/flags/tags, checks it stays
+# running, and saves screenshots of the library and reader in both Light and Dark modes.
 param([string]$Exe, [string]$Out = "screenshots")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
@@ -7,13 +7,13 @@ Add-Type -AssemblyName System.Windows.Forms
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 
-# A library folder with a few comics, and an empty shared data folder, as iCloud for Windows lays them out.
+# A library folder with a few comics, and a shared data folder matching iCloud for Windows layout.
 $drive = Join-Path $env:USERPROFILE "iCloudDrive"
 $comics = Join-Path $drive "iCloud~com~example~Comics"
 $data = Join-Path $drive "iCloud~com~zach~comicreader"
 New-Item -ItemType Directory -Force (Join-Path $data "Libraries") | Out-Null
 Set-Content (Join-Path $data "SCHEMA.md") "# Comic Reader data format (schema 1)"
-foreach ($series in "Saga", "ARIA") {
+foreach ($series in "ARIA", "Saga", "Yotsuba") {
   foreach ($n in 1..3) {
     $tmp = Join-Path $env:TEMP "pages-$series-$n"
     New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -35,7 +35,15 @@ foreach ($series in "Saga", "ARIA") {
 
 $settingsDir = Join-Path $env:LOCALAPPDATA "KomaReader"
 New-Item -ItemType Directory -Force $settingsDir | Out-Null
-@{ DataRoot = $data; LibraryFolder = $comics; GridScale = 1 } | ConvertTo-Json | Set-Content (Join-Path $settingsDir "settings.json")
+function Write-AppSettings([string]$theme) {
+  @{
+    DataRoot = $data
+    LibraryFolder = $comics
+    GridScale = 1
+    Theme = $theme
+    ShowTitles = $true
+  } | ConvertTo-Json | Set-Content (Join-Path $settingsDir "settings.json")
+}
 
 function Report {
   Write-Host "--- resource files"; Get-ChildItem (Split-Path $Exe) -Filter *.pri | ForEach-Object { Write-Host $_.Name $_.Length }
@@ -52,7 +60,6 @@ function Shot($name) {
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
   $bmp.Save((Join-Path $Out $name), [System.Drawing.Imaging.ImageFormat]::Png)
-  # A small JPEG of it in the log too, for reviewers who cannot download artifacts.
   $small = New-Object System.Drawing.Bitmap $bmp, ([int]($bounds.Width / 2)), ([int]($bounds.Height / 2))
   $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
   $params = New-Object System.Drawing.Imaging.EncoderParameters 1
@@ -63,21 +70,52 @@ function Shot($name) {
   $small.Dispose(); $g.Dispose(); $bmp.Dispose()
 }
 
+# 1. Light mode library.
+Write-AppSettings "light"
 $app = Start-Process -FilePath $Exe -PassThru
 Start-Sleep -Seconds 15
-Shot "01-library.png"
+Shot "01-library-light.png"
 if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
 Start-Sleep -Seconds 2
 
-# Open a book (as double-clicking it in File Explorer would) and turn a page.
+# 2. Light mode reader (with controls visible), page turn, Page Overview, and End of Book.
+$env:KOMAREADER_SHOW_CONTROLS = "1"
 $app = Start-Process -FilePath $Exe -ArgumentList "`"$comics\Saga\Saga 002.cbz`"" -PassThru
 Start-Sleep -Seconds 15
-Shot "02-reader.png"
+Shot "02-reader-light.png"
 [System.Windows.Forms.SendKeys]::SendWait("{RIGHT}")
 Start-Sleep -Seconds 3
 Shot "03-reader-page.png"
+[System.Windows.Forms.SendKeys]::SendWait("t")
+Start-Sleep -Seconds 4
+Shot "04-page-overview.png"
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait("{END}")
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait("{RIGHT}")
+Start-Sleep -Seconds 2
+Shot "05-end-of-book.png"
 if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
+Start-Sleep -Seconds 2
+
+# 3. Dark mode library (now with Continue Reading & Resume pill populated from the book just opened).
+Write-AppSettings "dark"
+$app = Start-Process -FilePath $Exe -PassThru
+Start-Sleep -Seconds 12
+Shot "06-library-dark.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+Start-Sleep -Seconds 2
+
+# 4. Dark mode reader.
+$app = Start-Process -FilePath $Exe -ArgumentList "`"$comics\ARIA\ARIA 001.cbz`"" -PassThru
+Start-Sleep -Seconds 12
+Shot "07-reader-dark.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+
 Get-ChildItem (Join-Path $data "Libraries") -Recurse | Select-Object FullName | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
 Report

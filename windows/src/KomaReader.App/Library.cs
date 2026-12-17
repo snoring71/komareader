@@ -17,6 +17,8 @@ public sealed class Library : IDisposable
     public string DeviceId { get; }
     public List<LibraryBook> Books { get; private set; } = [];
     public SyncedSettings? Shared { get; private set; }
+    public TagList? Tags { get; private set; }
+    public LibraryLists? Lists { get; private set; }
 
     /// <summary>
     /// Raised on the UI thread when books or their records change. The flag is true when books
@@ -88,9 +90,14 @@ public sealed class Library : IDisposable
             }
         }
         var cloudOnly = new List<string>();
-        var (books, shared) = await Task.Run(() =>
-            (LibraryBooks.Join(files, Store.ConsolidatedRecords(cloudOnly)), RecordStore.ReadSettings(DataRoot)));
+        var (books, shared, tags, lists) = await Task.Run(() =>
+            (LibraryBooks.Join(files, Store.ConsolidatedRecords(cloudOnly)),
+             RecordStore.ReadSettings(DataRoot),
+             Store.ReadTagList(),
+             Store.ReadLists()));
         Shared = shared;
+        Tags = tags;
+        Lists = lists;
         PendingDownloads = cloudOnly.Count;
         // Keep each book's object, so windows showing it stay in step; note whose record changed.
         var old = Books.ToDictionary(b => b.BookId);
@@ -174,8 +181,6 @@ public sealed class Library : IDisposable
         {
             rescanFolder |= scan;
             debounce?.Dispose();
-            // Reload 1.5 s after the last change, but never more than 5 s after the first,
-            // because iCloud can keep touching files for minutes while it downloads.
             var now = DateTime.UtcNow;
             firstPending ??= now;
             var wait = TimeSpan.FromSeconds(Math.Min(1.5, Math.Max(0, 5 - (now - firstPending.Value).TotalSeconds)));
@@ -186,6 +191,93 @@ public sealed class Library : IDisposable
                 dispatcher.TryEnqueue(async () => await ReloadAsync(rescan));
             }, null, wait, Timeout.InfiniteTimeSpan);
         }
+    }
+
+    // MARK: Queries
+
+    /// <summary>In-progress books, newest read first.</summary>
+    public List<LibraryBook> ContinueReading() =>
+        Books.Where(b => b.IsInProgress)
+            .OrderByDescending(b => b.LastReadAt ?? DateTimeOffset.MinValue)
+            .ToList();
+
+    /// <summary>
+    /// The next unread volume after the latest read/in-progress volume in each series or folder,
+    /// matching the iPad's "Up Next" shelf.
+    /// </summary>
+    public List<LibraryBook> UpNext()
+    {
+        var results = new List<(LibraryBook Book, DateTimeOffset LastActivity)>();
+        var groups = Books.GroupBy(b =>
+            !string.IsNullOrWhiteSpace(b.Series) ? $"s:{b.Series!.Trim().ToLowerInvariant()}"
+            : !string.IsNullOrEmpty(b.File.Folder) ? $"f:{b.File.Folder.ToLowerInvariant()}"
+            : null);
+
+        foreach (var group in groups)
+        {
+            if (group.Key is null) continue;
+            var ordered = group.NaturallySorted(b => b.Title);
+            if (ordered.Count < 2) continue;
+            var lastReadIndex = -1;
+            var latestTime = DateTimeOffset.MinValue;
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var b = ordered[i];
+                if (b.IsFinished || b.IsInProgress)
+                {
+                    if (b.IsFinished && i > lastReadIndex) lastReadIndex = i;
+                    if ((b.LastReadAt ?? DateTimeOffset.MinValue) > latestTime)
+                        latestTime = b.LastReadAt ?? DateTimeOffset.MinValue;
+                }
+            }
+            if (lastReadIndex < 0 || lastReadIndex + 1 >= ordered.Count) continue;
+            var candidate = ordered[lastReadIndex + 1];
+            if (candidate.Latest is null)
+                results.Add((candidate, latestTime));
+        }
+
+        return results.OrderByDescending(r => r.LastActivity).Select(r => r.Book).ToList();
+    }
+
+    /// <summary>Most recently read books (in-progress or finished), for the Resume button.</summary>
+    public List<LibraryBook> RecentBooks(int limit = 8) =>
+        Books.Where(b => b.Latest is not null)
+            .OrderByDescending(b => b.LastReadAt ?? DateTimeOffset.MinValue)
+            .Take(limit)
+            .ToList();
+
+    /// <summary>All tag names in use across the library and tags.json, with book counts.</summary>
+    public List<(string Name, int Count)> TagSummary()
+    {
+        var counts = new Dictionary<string, (string Name, int Count)>(StringComparer.OrdinalIgnoreCase);
+        if (Tags is not null)
+        {
+            foreach (var name in Tags.Names)
+                counts[name] = (name, 0);
+        }
+        foreach (var book in Books)
+        {
+            foreach (var tag in book.Tags)
+            {
+                if (counts.TryGetValue(tag, out var existing))
+                    counts[tag] = (existing.Name, existing.Count + 1);
+                else
+                    counts[tag] = (tag, 1);
+            }
+        }
+        return counts.Values.OrderBy(t => t.Name, NaturalSortKey.Comparer).ToList();
+    }
+
+    /// <summary>Books belonging to a reading list, in list order.</summary>
+    public List<LibraryBook> ReadingListBooks(string listId)
+    {
+        var entry = Lists?.Shown.FirstOrDefault(l => l.Id == listId);
+        if (entry?.BookIds is null) return [];
+        var byId = Books.ToDictionary(b => b.BookId);
+        var result = new List<LibraryBook>();
+        foreach (var id in entry.BookIds)
+            if (byId.TryGetValue(id, out var book)) result.Add(book);
+        return result;
     }
 
     // MARK: Changes from this PC
@@ -226,6 +318,60 @@ public sealed class Library : IDisposable
     /// <summary>A Book Defaults setting from the shared settings (settings.json › bookDefaults › readerDefaults).</summary>
     public string? Default(string key) =>
         Shared?.Values("bookDefaults")?["readerDefaults"]?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    public double? DefaultNumber(string key) =>
+        Shared?.Values("bookDefaults")?["readerDefaults"]?[key] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
+
+    public bool? DefaultFlag(string key) =>
+        Shared?.Values("bookDefaults")?["readerDefaults"]?[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+
+    /// <summary>Changes the book's own reader options (left-out values follow Book Defaults).</summary>
+    public void SetReaderOptions(LibraryBook book, Action<ReaderOptions> change) => Update(book, r =>
+    {
+        var options = r.ReaderOptions ?? new ReaderOptions();
+        change(options);
+        options.UpdatedAt = DateTimeOffset.UtcNow;
+        r.ReaderOptions = options;
+        // Older versions read the direction from here.
+        if (options.Direction is { } direction)
+        {
+            var legacy = r.ReaderSettings ?? new ReaderSettings();
+            legacy.Direction = direction;
+            legacy.UpdatedAt = options.UpdatedAt;
+            r.ReaderSettings = legacy;
+        }
+    });
+
+    public void SetBookmarked(LibraryBook book, bool bookmarked) => Update(book, r =>
+    {
+        var flags = r.Flags ?? new Flags();
+        flags.Bookmarked = bookmarked;
+        flags.UpdatedAt = DateTimeOffset.UtcNow;
+        r.Flags = flags;
+    });
+
+    public void SetPageBookmarks(LibraryBook book, IEnumerable<int> pages) => Update(book, r =>
+        r.PageBookmarks = new PageBookmarks { Pages = pages.Distinct().Order().ToList(), UpdatedAt = DateTimeOffset.UtcNow });
+
+    public void SetPageTable(LibraryBook book, PageTable table) => Update(book, r =>
+    {
+        table.Hidden = table.Hidden.Distinct().Order().ToList();
+        table.Joined = table.Joined.Distinct().Order().ToList();
+        table.Alone = table.Alone.Distinct().Order().ToList();
+        table.UpdatedAt = DateTimeOffset.UtcNow;
+        r.PageTable = table;
+    });
+
+    /// <summary>The book after this one in its folder, in name order.</summary>
+    public LibraryBook? NextBook(LibraryBook book)
+    {
+        var siblings = Books.Where(b => b.File.Folder == book.File.Folder).NaturallySorted(b => b.File.RelativePath);
+        var index = siblings.FindIndex(b => b.BookId == book.BookId);
+        return index >= 0 && index + 1 < siblings.Count ? siblings[index + 1] : null;
+    }
+
+    /// <summary>The current copy of a book (records are replaced on reload).</summary>
+    public LibraryBook? Book(string bookId) => Books.FirstOrDefault(b => b.BookId == bookId);
 
     public void Dispose()
     {
