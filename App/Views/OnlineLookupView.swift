@@ -226,7 +226,7 @@ enum LookupField: String, CaseIterable, Identifiable {
 
     func text(in data: BookData) -> String? {
         switch self {
-        case .series: return data.series
+        case .series: return data.series.map { name in data.seriesReading.map { "\(name) (\($0))" } ?? name }
         case .title: return data.title
         case .number: return data.number
         case .people:
@@ -248,10 +248,12 @@ enum LookupField: String, CaseIterable, Identifiable {
     /// Removes this field's values.
     func clear(in data: inout BookData) {
         switch self {
-        case .series: data.series = nil
-        case .title: data.title = nil
+        case .series: data.series = nil; data.seriesReading = nil
+        case .title: data.title = nil; data.titleReading = nil
         case .number: data.number = nil; data.volume = nil
-        case .people: for role in BookData.Role.allCases { data[keyPath: role.keyPath] = nil }
+        case .people:
+            for role in BookData.Role.allCases { data[keyPath: role.keyPath] = nil }
+            data.authorReading = nil
         case .publisher: data.publisher = nil; data.imprint = nil
         case .released: data.year = nil; data.month = nil; data.day = nil
         case .count: data.count = nil
@@ -454,7 +456,7 @@ struct LookupMatchView: View {
         for (id, match) in matches {
             var values = match.values
             for field in excluded { field.clear(in: &values) }
-            if keepSeriesName { values.series = nil }
+            if keepSeriesName { values.series = nil; values.seriesReading = nil }
             online[id] = match.online(at: now)
             online[id]?.values = values.isEmpty ? nil : values
         }

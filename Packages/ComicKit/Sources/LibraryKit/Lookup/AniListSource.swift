@@ -50,6 +50,10 @@ public struct AniListSource: LookupProvider {
 
         var values = BookData()
         values.series = name
+        // The romaji title is the series' reading, for sorting a kanji title.
+        if SortReading.hasKanji(name), let romaji {
+            values.seriesReading = SortReading.kana(fromRomaji: romaji)
+        }
         for edge in media["staff"]["edges"].array {
             let role = edge["role"].string ?? ""
             let person = edge["node"]["name"]
@@ -60,6 +64,10 @@ public struct AniListSource: LookupProvider {
             // English editions are left out.
             let lower = role.lowercased()
             if lower.contains("story") || lower.contains("original creator") || lower.contains("original story") {
+                // The first writer's reading, from the romaji name, for sorting by author.
+                if values.writers == nil, SortReading.hasKanji(shown), let full {
+                    values.authorReading = SortReading.kana(fromWesternOrderName: full)
+                }
                 values.writers = (values.writers ?? []) + [shown]
             }
             if lower.contains("art") && !lower.contains("assistant") {
