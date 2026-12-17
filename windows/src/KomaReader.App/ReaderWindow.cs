@@ -33,7 +33,7 @@ public sealed partial class ReaderWindow : Window
     readonly Grid root = new() { Background = new SolidColorBrush(Colors.Black), IsTabStop = true };
     // Pages sit on a canvas, so a spread larger than the window isn't clipped by layout and can be panned.
     readonly Canvas canvas = new();
-    readonly StackPanel stage = new() { Orientation = Orientation.Horizontal };
+    readonly Grid stage = new();
     readonly DispatcherTimer saveSoon = new() { Interval = TimeSpan.FromSeconds(1) };
 
     readonly Dictionary<int, (int Width, int Height)> sizes = [];
@@ -328,13 +328,47 @@ public sealed partial class ReaderWindow : Window
             _ => Math.Min(vh, vw / total),
         };
         stage.Children.Clear();
-        var shadow = pieces.Count == 2 ? BindingShadow : pieces.Count == 1 && pieces[0].Fold is not null ? BindingShadow : 0;
+        // Whole device pixels, so the pages meet exactly; the left page also reaches one pixel
+        // under the right one, so no background shows through the seam.
+        var scale = root.XamlRoot?.RasterizationScale ?? 1;
+        double Snap(double v) => Math.Round(v * scale) / scale;
+        height = Snap(height);
+        var x = 0.0;
+        var frames = new List<(double X, double Width)>();
         for (var i = 0; i < pieces.Count; i++)
         {
-            var width = height * aspects[i];
-            var inner = pieces.Count == 2 ? (i == 0 ? EdgeSide.Right : EdgeSide.Left) : EdgeSide.None;
-            stage.Children.Add(PieceView(pieces[i], images.GetValueOrDefault(pieces[i].Page), width, height, shadow, inner));
+            var width = Snap(height * aspects[i]);
+            var overlap = i < pieces.Count - 1 ? 1 / scale : 0;
+            var view = PieceView(pieces[i], images.GetValueOrDefault(pieces[i].Page), width, height, overlap);
+            view.Margin = new Thickness(x, 0, 0, 0);
+            stage.Children.Add(view);
+            frames.Add((x, width));
+            x += width;
         }
+        // Where the two pages meet, darkened a little like the fold of a printed book (as on the iPad).
+        if (BindingShadow > 0)
+        {
+            double? seam = null, band = null;
+            if (frames.Count == 2)
+            {
+                seam = frames[1].X;
+                band = Math.Round(Math.Min(frames[0].Width, frames[1].Width) * 0.12);
+            }
+            else if (frames.Count == 1 && pieces[0].Fold is { } fold && fold > 0 && fold < 1)
+            {
+                seam = frames[0].Width * fold;
+                band = Math.Round(Math.Min(fold, 1 - fold) * frames[0].Width * 0.12);
+            }
+            if (seam is { } at && band is { } w && w >= 2)
+            {
+                var shade = BindingShade(BindingShadow);
+                shade.Width = w;
+                shade.Height = height;
+                shade.Margin = new Thickness(at - w / 2, 0, 0, 0);
+                stage.Children.Add(shade);
+            }
+        }
+        total = x / Math.Max(1, height);
         stageWidth = height * total;
         stageHeight = height;
         if (startAtEnd) { offsetX = rightToLeft ? 0 : double.MaxValue; offsetY = double.MaxValue; }
@@ -346,12 +380,15 @@ public sealed partial class ReaderWindow : Window
         Prefetch();
     }
 
-    enum EdgeSide { None, Left, Right }
-
-    /// <summary>Shows <paramref name="piece"/> of the image at the given size, clipped to it.</summary>
-    static Grid PieceView(Piece piece, BitmapImage? image, double width, double height, double shadow, EdgeSide inner)
+    /// <summary>Shows <paramref name="piece"/> of the image at the given size (plus <paramref name="extra"/> to the right), clipped to it.</summary>
+    static Grid PieceView(Piece piece, BitmapImage? image, double width, double height, double extra)
     {
-        var view = new Grid { Width = width, Height = height, Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, height) } };
+        var shown = width + extra;
+        var view = new Grid
+        {
+            Width = shown, Height = height, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Clip = new RectangleGeometry { Rect = new Rect(0, 0, shown, height) },
+        };
         var fullWidth = width / piece.Source.Width;
         var fullHeight = height / piece.Source.Height;
         view.Children.Add(new Image
@@ -360,34 +397,25 @@ public sealed partial class ReaderWindow : Window
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(-piece.Source.X * fullWidth, -piece.Source.Y * fullHeight, 0, 0),
         });
-        if (shadow > 0)
-        {
-            var band = width * 0.06;
-            if (inner == EdgeSide.Right) view.Children.Add(Shade(band, HorizontalAlignment.Right, toRight: true, shadow));
-            else if (inner == EdgeSide.Left) view.Children.Add(Shade(band, HorizontalAlignment.Left, toRight: false, shadow));
-            else if (piece.Fold is { } fold && fold > 0 && fold < 1)
-            {
-                var x = width * fold;
-                var left = Shade(band / 2, HorizontalAlignment.Left, toRight: true, shadow);
-                left.Margin = new Thickness(x - band / 2, 0, 0, 0);
-                var right = Shade(band / 2, HorizontalAlignment.Left, toRight: false, shadow);
-                right.Margin = new Thickness(x, 0, 0, 0);
-                view.Children.Add(left);
-                view.Children.Add(right);
-            }
-        }
         return view;
     }
 
-    /// <summary>A band darkening toward the binding.</summary>
-    static Microsoft.UI.Xaml.Shapes.Rectangle Shade(double width, HorizontalAlignment align, bool toRight, double strength)
+    /// <summary>
+    /// The iPad's binding shadow: faint over most of its width and darkening only close to the
+    /// fold (even Strong is only about an eighth black right at the fold).
+    /// </summary>
+    static Microsoft.UI.Xaml.Shapes.Rectangle BindingShade(double strength)
     {
-        var dark = Windows.UI.Color.FromArgb((byte)(150 * Math.Clamp(strength, 0, 1)), 0, 0, 0);
-        var clear = Windows.UI.Color.FromArgb(0, 0, 0, 0);
+        var peak = Math.Min(1, strength) * 0.14;
+        double[] alphas = [0, 0.04, 0.14, 0.4, 0.75, 1, 0.75, 0.4, 0.14, 0.04, 0];
+        double[] stops = [0, 0.2, 0.33, 0.42, 0.47, 0.5, 0.53, 0.58, 0.67, 0.8, 1];
         var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
-        brush.GradientStops.Add(new GradientStop { Color = toRight ? clear : dark, Offset = 0 });
-        brush.GradientStops.Add(new GradientStop { Color = toRight ? dark : clear, Offset = 1 });
-        return new Microsoft.UI.Xaml.Shapes.Rectangle { Width = width, HorizontalAlignment = align, Fill = brush, IsHitTestVisible = false };
+        for (var i = 0; i < alphas.Length; i++)
+            brush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb((byte)Math.Round(255 * alphas[i] * peak), 0, 0, 0), Offset = stops[i] });
+        return new Microsoft.UI.Xaml.Shapes.Rectangle
+        {
+            Fill = brush, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+        };
     }
 
     bool CanPan => stageWidth > root.ActualWidth + 1 || stageHeight > root.ActualHeight + 1;
