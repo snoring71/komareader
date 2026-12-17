@@ -143,7 +143,7 @@ public sealed class BookRecord
         var others = current.Where(p => p.Key != deviceId).Select(p => p.Value).ToList();
         var basis = previous is null ? DateTimeOffset.MinValue : previous.Seen ?? previous.UpdatedAt;
         var finishedElsewhere = !finished && !readAgain && others.Any(p => p.Finished && p.UpdatedAt > basis);
-        var seen = others.Count == 0 ? Progress.NothingSeen : others.Max(p => p.UpdatedAt);
+        var seen = others.Count == 0 ? KomaReader.Core.Progress.NothingSeen : others.Max(p => p.UpdatedAt);
         if (previous?.Seen is { } earlier && earlier > seen) seen = earlier;
         if (readAgain && at > seen) seen = at;
         SetProgress(deviceId, new Progress
@@ -201,7 +201,7 @@ public sealed class BookRecord
                 if (SpecialKeys.Contains(key) || key == "removed") continue;
                 if (SyncJson.UpdatedAt(value) is { } date && date > removed) return false;
             }
-            return ProgressDate is not { } date || date <= removed;
+            return ProgressDate is not { } progressDate || progressDate <= removed;
         }
     }
 
