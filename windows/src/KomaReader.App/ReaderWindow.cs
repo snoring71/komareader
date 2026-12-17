@@ -168,6 +168,8 @@ public sealed partial class ReaderWindow : Window
             handledProgress = latest.Progress.UpdatedAt;
         }
         Relayout(start);
+        // Show the controls for a moment, so it's clear where they are.
+        ShowBar();
     }
 
     // MARK: Settings (the book's own, else Book Defaults, else the iPad's built-in defaults)
