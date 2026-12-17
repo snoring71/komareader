@@ -168,7 +168,8 @@ public sealed partial class ReaderWindow : Window
             handledProgress = latest.Progress.UpdatedAt;
         }
         Relayout(start);
-        // Show the controls for a moment, so it's clear where they are.
+        // Show the controls for a moment, so it's clear where they are (kept up for the CI screenshots).
+        chromePinned = Environment.GetEnvironmentVariable("KOMAREADER_SHOW_CONTROLS") == "1";
         ShowBar();
     }
 

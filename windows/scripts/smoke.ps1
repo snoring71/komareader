@@ -79,6 +79,7 @@ Stop-Process -Id $app.Id -Force
 Start-Sleep -Seconds 2
 
 # Open a book (as double-clicking it in File Explorer would) and turn a page.
+$env:KOMAREADER_SHOW_CONTROLS = "1"
 $app = Start-Process -FilePath $Exe -ArgumentList "`"$comics\Saga\Saga 002.cbz`"" -PassThru
 Start-Sleep -Seconds 15
 # Move the mouse over the page so the reader's controls show.
