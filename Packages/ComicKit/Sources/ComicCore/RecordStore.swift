@@ -155,6 +155,29 @@ public final class RecordStore: @unchecked Sendable {
         return try? RecordCoding.decoder().decode(BookRecord.self, from: data)
     }
 
+    /// True while iCloud holds a newer copy of the record than the one on this device. Asks
+    /// iCloud for it then.
+    public func isWaitingForNewerCopy(bookId: String) -> Bool {
+        var url = recordURL(bookId: bookId)
+        url.removeAllCachedResourceValues()
+        guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+              values.isUbiquitousItem == true, let status = values.ubiquitousItemDownloadingStatus,
+              status != .current else { return false }
+        try? fileManager.startDownloadingUbiquitousItem(at: url)
+        return true
+    }
+
+    /// Waits, up to `timeout`, for a newer copy of the record that iCloud holds to arrive, so
+    /// a book opens where another device left it rather than where this device's old copy
+    /// says. Returns at once when the copy here is current (or the library isn't in iCloud).
+    public func awaitCurrentCopy(bookId: String, timeout: Duration) async {
+        let clock = ContinuousClock(), deadline = clock.now + timeout
+        while isWaitingForNewerCopy(bookId: bookId), clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(150))
+            if Task.isCancelled { return }
+        }
+    }
+
     /// Merges `record` with the copy on disk and writes the result. Returns what was written.
     @discardableResult
     public func write(_ record: BookRecord) throws -> BookRecord {
