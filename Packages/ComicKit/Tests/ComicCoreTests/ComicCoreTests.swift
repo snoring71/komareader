@@ -696,10 +696,12 @@ import Testing
         phone.progress["iphone"] = .init(page: 150, pageCount: 190, finished: false, updatedAt: t0)
         // Today: finished on the iPad, which had the phone's position.
         var ipad = phone
-        #expect(!ipad.setProgress(device: "ipad", page: 189, pageCount: 190, finished: true, at: t0.addingTimeInterval(100)))
+        let kept1 = ipad.setProgress(device: "ipad", page: 189, pageCount: 190, finished: true, at: t0.addingTimeInterval(100))
+        #expect(!kept1)
         #expect(ipad.progress["ipad"]?.seen == t0)
         // The phone reopens at yesterday's page before the iPad's copy has arrived.
-        #expect(!phone.setProgress(device: "iphone", page: 150, pageCount: 190, finished: false, at: t0.addingTimeInterval(200)))
+        let kept2 = phone.setProgress(device: "iphone", page: 150, pageCount: 190, finished: false, at: t0.addingTimeInterval(200))
+        #expect(!kept2)
         #expect(phone.progress["iphone"]?.seen == BookRecord.Progress.nothingSeen)
         // Both ways round, the finish wins, though the phone's position is newer.
         for merged in [phone.merged(with: ipad), ipad.merged(with: phone)] {
@@ -715,7 +717,8 @@ import Testing
 
         // Reading on once the iPad's copy is there: the book stays Read.
         var later = phone.merged(with: ipad)
-        #expect(later.setProgress(device: "iphone", page: 151, pageCount: 190, finished: false, at: t0.addingTimeInterval(300)))
+        let kept3 = later.setProgress(device: "iphone", page: 151, pageCount: 190, finished: false, at: t0.addingTimeInterval(300))
+        #expect(kept3)
         #expect(later.latestProgress?.device == "iphone")
         #expect(later.latestProgress?.progress.finished == true)
         #expect(later.latestProgress?.progress.page == 151)
@@ -727,19 +730,23 @@ import Testing
         record.setProgress(device: "ipad", page: 19, pageCount: 20, finished: true, at: t0)
         // Read again on purpose (the restart prompt, or Reading in Book Info).
         var again = record
-        #expect(!again.setProgress(device: "iphone", page: 3, pageCount: 20, finished: false, readAgain: true, at: t0.addingTimeInterval(10)))
+        let kept4 = again.setProgress(device: "iphone", page: 3, pageCount: 20, finished: false, readAgain: true, at: t0.addingTimeInterval(10))
+        #expect(!kept4)
         #expect(again.latestProgress?.device == "iphone")
         #expect(again.latestProgress?.progress.finished == false)
         // Turning pages after that keeps it Reading.
-        #expect(!again.setProgress(device: "iphone", page: 4, pageCount: 20, finished: false, at: t0.addingTimeInterval(20)))
+        let kept5 = again.setProgress(device: "iphone", page: 4, pageCount: 20, finished: false, at: t0.addingTimeInterval(20))
+        #expect(!kept5)
         #expect(again.latestProgress?.progress.page == 4)
         #expect(again.latestProgress?.progress.finished == false)
 
         // A device that had the finished copy when it last wrote, and later moves on.
         var known = record
         known.setProgress(device: "mac", page: 19, pageCount: 20, finished: true, at: t0.addingTimeInterval(5))
-        #expect(!known.setProgress(device: "mac", page: 10, pageCount: 20, finished: false, readAgain: true, at: t0.addingTimeInterval(6)))
-        #expect(!known.setProgress(device: "mac", page: 11, pageCount: 20, finished: false, at: t0.addingTimeInterval(7)))
+        let kept6 = known.setProgress(device: "mac", page: 10, pageCount: 20, finished: false, readAgain: true, at: t0.addingTimeInterval(6))
+        #expect(!kept6)
+        let kept7 = known.setProgress(device: "mac", page: 11, pageCount: 20, finished: false, at: t0.addingTimeInterval(7))
+        #expect(!kept7)
         #expect(known.latestProgress?.progress.finished == false)
 
         // Entries from older versions (no `seen`) count as knowing everything before them.
