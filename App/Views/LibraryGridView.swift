@@ -469,6 +469,8 @@ struct LibraryGridView: View {
             }
         }
         .navigationTitle(selectionTitle ?? item.title)
+        // Lined up with the section headings when the index is on the left.
+        .largeTitleLeading(letters != nil && indexOnLeft ? 16 + LetterIndex.gridRoom(onLeft: true) : nil)
         // The active filters as chips (#80), and typed field searches (#81).
         .safeAreaInset(edge: .top, spacing: 0) {
             let typed = LibraryFilter.parse(appliedSearch)
@@ -1033,6 +1035,7 @@ struct SeriesGridView: View {
             }
         }
         .navigationTitle(kind.item.title)
+        .largeTitleLeading(letters != nil && indexOnLeft ? 16 + LetterIndex.gridRoom(onLeft: true) : nil)
         .searchableWithHistory(text: $search, prompt: kind == .series ? "Search series" : kind == .authors ? "Search authors" : "Search publishers",
                                list: kind == .series ? "series" : kind == .authors ? "authors" : "publishers")
         .toolbar { LibraryToolbar(sort: $sort, coverSize: $coverSize, showSettings: $showSettings, sortOptions: LibraryGridView.SortOrder.forGroups, sortsByName: true, showTitles: $showTitles) }

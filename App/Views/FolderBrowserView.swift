@@ -95,6 +95,7 @@ struct FolderBrowserView: View {
             }
         }
         .navigationTitle("Folders")
+        .largeTitleLeading(letters != nil && indexOnLeft ? 16 + LetterIndex.gridRoom(onLeft: true) : nil)
         .searchableWithHistory(text: $search, prompt: "Search folders", list: "folders")
         .toolbar { LibraryToolbar(sort: $sort, coverSize: $coverSize, showSettings: $showSettings, sortOptions: LibraryGridView.SortOrder.forGroups, sortsByName: true, showTitles: $showTitles) }
         .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
