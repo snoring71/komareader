@@ -1,33 +1,35 @@
+using System.Numerics;
 using KomaReader.Core;
 using Microsoft.UI;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
 using Windows.UI;
 
 namespace KomaReader.App;
 
-/// <summary>Book cells, cover cache, Cover Info overlay, cloud badge, and flush Read tab.</summary>
+/// <summary>
+/// Book cells, cover cache, borderless rounded cover art, Cover Info overlay, cloud badge,
+/// flush Read tab, and smooth hover elevation + diagonal glass sheen animation.
+/// </summary>
 public sealed partial class LibraryWindow
 {
-    // Decoded covers kept in memory (LRU) so scrolling and theme/scale redraws stay instantaneous.
     readonly Dictionary<string, (BitmapImage Image, long Used)> bitmaps = [];
     long uses;
 
     static DataTemplate? cachedBookCellTemplate;
 
     /// <summary>
-    /// Book cell template matching iPadOS BookCoverStack:
+    /// Book cell template:
     /// - Row 0: Fixed-height icon row ABOVE cover (Heart, Bookmark, Tag slots on left; % or flush ReadTab on right).
-    /// - Row 1: Cover frame with hardware-accelerated rounded shadow, cover art, Cover Info overlay, and cloud badge.
+    /// - Row 1: Borderless cover frame with hardware-accelerated rounded shadow, hover lift/scale,
+    ///          diagonal sheen overlay, Cover Info overlay, and cloud badge.
     /// - Row 2: Two-line title below (hidden when Show Titles is off or Cover Info is on).
-    /// Zero negative margins so DPI scaling never clips or misaligns the Read tab.
     /// </summary>
     static DataTemplate BookCellTemplate() => cachedBookCellTemplate ??= (DataTemplate)XamlReader.Load("""
         <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
@@ -46,10 +48,11 @@ public sealed partial class LibraryWindow
             <Grid>
               <Border IsHitTestVisible="False"/>
               <Rectangle IsHitTestVisible="False"/>
-              <Border CornerRadius="6">
+              <Border CornerRadius="6" BorderThickness="0">
                 <Grid>
                   <TextBlock Margin="8" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" FontSize="12" FontWeight="SemiBold"/>
                   <Image Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  <Border IsHitTestVisible="False" Opacity="0"/>
                   <Grid Visibility="Collapsed" IsHitTestVisible="False">
                     <Border VerticalAlignment="Top" Background="#9E000000" Padding="7,4,7,4">
                       <TextBlock Foreground="White" FontSize="10.5" FontWeight="Medium" TextWrapping="Wrap" MaxLines="2"/>
@@ -170,6 +173,43 @@ public sealed partial class LibraryWindow
         return image;
     }
 
+    /// <summary>
+    /// Attaches a subtle physical lift + micro-scale + soft diagonal glass sheen on mouse hover
+    /// once per recycled cell container.
+    /// </summary>
+    void EnsureHoverAnimation(StackPanel cell, Grid art, Border shadowHost, Rectangle maskRect, Border sheen)
+    {
+        if (Equals(cell.Tag, "hover-wired")) return;
+        cell.Tag = "hover-wired";
+
+        art.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(190) };
+        art.ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(190) };
+        sheen.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(220) };
+
+        var sheenBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        sheenBrush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF), Offset = 0 });
+        sheenBrush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF), Offset = 0.32 });
+        sheenBrush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Offset = 0.62 });
+        sheen.Background = sheenBrush;
+
+        cell.PointerEntered += (_, _) =>
+        {
+            art.Translation = new Vector3(0, -3.5f, 0);
+            art.Scale = new Vector3(1.024f, 1.024f, 1f);
+            sheen.Opacity = 1;
+            try { Look.ApplyRoundedShadow(shadowHost, maskRect, art.Width, art.Height, CornerRadius, ShadowStrength, palette, elevated: true); }
+            catch (Exception) { }
+        };
+        cell.PointerExited += (_, _) =>
+        {
+            art.Translation = Vector3.Zero;
+            art.Scale = Vector3.One;
+            sheen.Opacity = 0;
+            try { Look.ApplyRoundedShadow(shadowHost, maskRect, art.Width, art.Height, CornerRadius, ShadowStrength, palette, elevated: false); }
+            catch (Exception) { }
+        };
+    }
+
     void Fill(StackPanel cell, LibraryBook book, bool withCover, bool allowCoverInfo)
     {
         var p = palette;
@@ -189,9 +229,9 @@ public sealed partial class LibraryWindow
         var slots = (StackPanel)marks.Children[0];
         slots.Margin = new Thickness(edgeInset, 0, 0, 5);
         slots.Spacing = iconSize * 0.42;
-        SetMark((ContentControl)slots.Children[0], book.IsFavorite, iconSize, p.Dark, () => Look.Heart(iconSize, true, p.Text));
-        SetMark((ContentControl)slots.Children[1], book.HasBookmarks, iconSize, p.Dark, () => Look.BookmarkIcon(iconSize, true, p.Text));
-        SetMark((ContentControl)slots.Children[2], book.Tags.Count > 0, iconSize, p.Dark, () => Look.TagIcon(iconSize));
+        SetMark((ContentControl)slots.Children[0], book.IsFavorite, iconSize, p.Mode, () => Look.Heart(iconSize, true, p.Text));
+        SetMark((ContentControl)slots.Children[1], book.HasBookmarks, iconSize, p.Mode, () => Look.BookmarkIcon(iconSize, true, p.Text));
+        SetMark((ContentControl)slots.Children[2], book.Tags.Count > 0, iconSize, p.Mode, () => Look.TagIcon(iconSize));
 
         var percent = (TextBlock)marks.Children[1];
         percent.FontSize = iconSize;
@@ -212,27 +252,33 @@ public sealed partial class LibraryWindow
             ((ContentControl)readTab.Child).Content = Look.Check(iconSize * 0.88, p.ReadTabCheck, thickness: 2.7);
         }
 
-        // Row 1: Cover frame + hardware-accelerated rounded shadow + overlays.
+        // Row 1: Borderless rounded cover frame + inset shadow mask + hover lift/sheen.
         var art = (Grid)cell.Children[1];
         art.Width = width;
         art.Height = height;
+        art.CenterPoint = new Vector3((float)(width / 2), (float)(height / 2), 0);
+        art.Translation = Vector3.Zero;
+        art.Scale = Vector3.One;
 
         var shadowHost = (Border)art.Children[0];
         var maskRect = (Rectangle)art.Children[1];
-        try { Look.ApplyRoundedShadow(shadowHost, maskRect, width, height, radius, ShadowStrength, p); }
+        try { Look.ApplyRoundedShadow(shadowHost, maskRect, width, height, radius, ShadowStrength, p, elevated: false); }
         catch (Exception) { }
 
         var frame = (Border)art.Children[2];
         frame.CornerRadius = new CornerRadius(radius);
-        frame.Background = Look.Brush(p.Placeholder);
-        frame.BorderBrush = Look.Brush(Color.FromArgb((byte)(p.Dark ? 0x1A : 0x10), p.Text.R, p.Text.G, p.Text.B));
-        frame.BorderThickness = new Thickness(0.5);
+        frame.BorderThickness = new Thickness(0);
+        frame.BorderBrush = null;
 
         var inner = (Grid)frame.Child;
         var placeholder = (TextBlock)inner.Children[0];
         var image = (Image)inner.Children[1];
-        var infoOverlay = (Grid)inner.Children[2];
-        var cloudBadge = (Border)inner.Children[3];
+        var sheen = (Border)inner.Children[2];
+        var infoOverlay = (Grid)inner.Children[3];
+        var cloudBadge = (Border)inner.Children[4];
+
+        sheen.Opacity = 0;
+        EnsureHoverAnimation(cell, art, shadowHost, maskRect, sheen);
 
         placeholder.Text = book.Title;
         placeholder.Foreground = Look.Brush(p.Secondary);
@@ -241,8 +287,9 @@ public sealed partial class LibraryWindow
         image.Width = width;
         image.Height = height;
         placeholder.Visibility = bitmap is null ? Visibility.Visible : Visibility.Collapsed;
+        // Transparent once bitmap is ready so no placeholder fringe ever appears around rounded corners.
+        frame.Background = Look.Brush(bitmap is null ? p.Placeholder : Colors.Transparent);
 
-        // Optional Cover Info overlay (top details band + bottom title band).
         var showInfo = allowCoverInfo && settings.ShowCoverInfo;
         infoOverlay.Visibility = showInfo ? Visibility.Visible : Visibility.Collapsed;
         if (showInfo)
@@ -255,7 +302,6 @@ public sealed partial class LibraryWindow
             ((TextBlock)bottomBand.Child).Text = book.Title;
         }
 
-        // Top-right frosted circular Cloud Badge for iCloud cloud-only books.
         var isCloudOnly = !showInfo && CloudFiles.IsCloudOnly(book.File.FullPath);
         cloudBadge.Visibility = isCloudOnly ? Visibility.Visible : Visibility.Collapsed;
         if (isCloudOnly)
@@ -300,9 +346,9 @@ public sealed partial class LibraryWindow
         return $"{bytes} B";
     }
 
-    static void SetMark(ContentControl slot, bool shown, double size, bool dark, Func<UIElement> make)
+    static void SetMark(ContentControl slot, bool shown, double size, ThemeMode mode, Func<UIElement> make)
     {
-        var key = (size, dark);
+        var key = (size, mode);
         if (slot.Content is null || !Equals(slot.Tag, key))
         {
             slot.Content = make();

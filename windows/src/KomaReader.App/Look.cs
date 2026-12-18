@@ -17,14 +17,17 @@ using Path = Microsoft.UI.Xaml.Shapes.Path;
 
 namespace KomaReader.App;
 
+/// <summary>The visual color scheme for Windows surfaces.</summary>
+public enum ThemeMode { Light, Charcoal, Dark }
+
 /// <summary>
-/// The app's monochrome palette, matching the iPadOS app in Light and Dark mode:
-/// pure white or pure black pages, frosted glass capsule pills, crisp high-contrast ink,
-/// inverted accent Resume pill, and semantic mark colors (pink heart, orange bookmark, teal tag).
+/// The app's monochrome palette in Light, Charcoal (Notion-inspired warm dark), and Black Dark modes:
+/// crisp high-contrast ink, frosted glass pills, inverted accent Resume pill, and semantic mark colors.
 /// </summary>
 public sealed class Palette
 {
-    public bool Dark { get; }
+    public ThemeMode Mode { get; }
+    public bool Dark => Mode != ThemeMode.Light;
     public Color Background { get; }
     public Color Text { get; }
     public Color OnAccent { get; }
@@ -33,6 +36,12 @@ public sealed class Palette
     public Color PillTint { get; }
     public Color PillFallback { get; }
     public Color PillBorder { get; }
+    // Reader-specific more translucent glass tokens so controls stand out cleanly over B&W manga pages.
+    public Color ReaderPillTint { get; }
+    public Color ReaderPillFallback { get; }
+    public Color ReaderPillBorder { get; }
+    public double ReaderPillOpacity { get; }
+    public double ReaderPillLuminosity { get; }
     public Color BarTint { get; }
     public Color Hover { get; }
     public Color Pressed { get; }
@@ -56,46 +65,139 @@ public sealed class Palette
     public static readonly Color BookmarkWash = Color.FromArgb(0x38, 0xFF, 0x95, 0x00);
     public static readonly Color Tag = Color.FromArgb(255, 0x30, 0xB0, 0xC7);
 
-    public Palette(bool dark)
+    public Palette(ThemeMode mode)
     {
-        Dark = dark;
-        Background = dark ? Colors.Black : Colors.White;
-        Text = dark ? Colors.White : Colors.Black;
-        OnAccent = dark ? Colors.Black : Colors.White;
-        Secondary = dark ? Color.FromArgb(255, 0x98, 0x98, 0x9F) : Color.FromArgb(255, 0x86, 0x86, 0x8B);
-        Tertiary = dark ? Color.FromArgb(255, 0x63, 0x63, 0x66) : Color.FromArgb(255, 0xAE, 0xAE, 0xB2);
+        Mode = mode;
+        switch (mode)
+        {
+            case ThemeMode.Charcoal:
+                // Inspired by Notion's dark theme: warm charcoal canvas (#191919), elevated #202020 sidebar,
+                // soft off-white ink (#E6E6E6), muted warm gray secondary (#9B9A97).
+                Background = Color.FromArgb(255, 0x19, 0x19, 0x19);
+                Text = Color.FromArgb(255, 0xE8, 0xE8, 0xE6);
+                OnAccent = Color.FromArgb(255, 0x19, 0x19, 0x19);
+                Secondary = Color.FromArgb(255, 0x9B, 0x9A, 0x97);
+                Tertiary = Color.FromArgb(255, 0x6B, 0x6B, 0x68);
 
-        // Frosted liquid-glass inspired pills: bright white glass in light mode,
-        // smoky charcoal glass in dark mode (legible over both black backgrounds and white manga pages).
-        PillTint = dark ? Color.FromArgb(255, 0x2C, 0x2C, 0x2E) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
-        PillFallback = dark ? Color.FromArgb(0xE0, 0x28, 0x28, 0x2B) : Color.FromArgb(0xEC, 0xFA, 0xFA, 0xFC);
-        PillBorder = dark ? Color.FromArgb(0x2B, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00);
-        BarTint = dark ? Color.FromArgb(255, 0x0A, 0x0A, 0x0C) : Color.FromArgb(255, 0xFC, 0xFC, 0xFD);
+                PillTint = Color.FromArgb(255, 0x26, 0x26, 0x26);
+                PillFallback = Color.FromArgb(0xE8, 0x25, 0x25, 0x25);
+                PillBorder = Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
+                ReaderPillTint = Color.FromArgb(255, 0x22, 0x22, 0x24);
+                ReaderPillFallback = Color.FromArgb(0xA6, 0x20, 0x20, 0x22);
+                ReaderPillBorder = Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF);
+                ReaderPillOpacity = 0.44;
+                ReaderPillLuminosity = 0.54;
 
-        Hover = dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x12, 0x00, 0x00, 0x00);
-        Pressed = dark ? Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1E, 0x00, 0x00, 0x00);
-        Selected = dark ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00);
-        Divider = dark ? Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0x00, 0x00, 0x00);
+                BarTint = Color.FromArgb(255, 0x19, 0x19, 0x19);
+                Hover = Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF);
+                Pressed = Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF);
+                Selected = Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
+                Divider = Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF);
 
-        SidebarTint = dark ? Color.FromArgb(255, 0x16, 0x16, 0x18) : Color.FromArgb(255, 0xF7, 0xF7, 0xF9);
-        SidebarFallback = dark ? Color.FromArgb(0xF2, 0x16, 0x16, 0x18) : Color.FromArgb(0xF5, 0xF7, 0xF7, 0xF9);
-        CountPill = dark ? Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF) : Color.FromArgb(255, 0x8E, 0x8E, 0x93);
+                SidebarTint = Color.FromArgb(255, 0x20, 0x20, 0x20);
+                SidebarFallback = Color.FromArgb(0xF6, 0x20, 0x20, 0x20);
+                CountPill = Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF);
 
-        // The iPad's Read tab: solid black with crisp white check in light mode,
-        // soft dark grey (#3A3A3C) with light grey check (#A8A8A8) in dark mode.
-        ReadTabFill = dark ? Color.FromArgb(255, 0x3A, 0x3A, 0x3C) : Colors.Black;
-        ReadTabCheck = dark ? Color.FromArgb(255, 0xA8, 0xA8, 0xA8) : Colors.White;
+                ReadTabFill = Color.FromArgb(255, 0x36, 0x36, 0x36);
+                ReadTabCheck = Color.FromArgb(255, 0xB8, 0xB8, 0xB5);
 
-        Placeholder = dark ? Color.FromArgb(255, 0x1C, 0x1C, 0x1E) : Color.FromArgb(255, 0xEC, 0xEC, 0xF0);
-        PanelFill = dark ? Color.FromArgb(0xF2, 0x1E, 0x1E, 0x20) : Color.FromArgb(0xF6, 0xFC, 0xFC, 0xFD);
-        PanelBorder = dark ? Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1A, 0x00, 0x00, 0x00);
+                Placeholder = Color.FromArgb(255, 0x24, 0x24, 0x24);
+                PanelFill = Color.FromArgb(0xEC, 0x23, 0x23, 0x24);
+                PanelBorder = Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF);
 
-        TrackFill = dark ? Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x22, 0x00, 0x00, 0x00);
-        ThumbFill = Colors.White;
-        ToggleOffFill = dark ? Color.FromArgb(0x45, 0x78, 0x78, 0x80) : Color.FromArgb(0x32, 0x78, 0x78, 0x80);
+                TrackFill = Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF);
+                ThumbFill = Color.FromArgb(255, 0xF2, 0xF2, 0xF0);
+                ToggleOffFill = Color.FromArgb(0x46, 0x80, 0x80, 0x7D);
+                break;
+
+            case ThemeMode.Dark:
+                Background = Colors.Black;
+                Text = Colors.White;
+                OnAccent = Colors.Black;
+                Secondary = Color.FromArgb(255, 0x98, 0x98, 0x9F);
+                Tertiary = Color.FromArgb(255, 0x63, 0x63, 0x66);
+
+                PillTint = Color.FromArgb(255, 0x2C, 0x2C, 0x2E);
+                PillFallback = Color.FromArgb(0xE0, 0x28, 0x28, 0x2B);
+                PillBorder = Color.FromArgb(0x2B, 0xFF, 0xFF, 0xFF);
+                ReaderPillTint = Color.FromArgb(255, 0x1C, 0x1C, 0x20);
+                ReaderPillFallback = Color.FromArgb(0xA0, 0x1A, 0x1A, 0x1E);
+                ReaderPillBorder = Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF);
+                ReaderPillOpacity = 0.42;
+                ReaderPillLuminosity = 0.50;
+
+                BarTint = Color.FromArgb(255, 0x0A, 0x0A, 0x0C);
+                Hover = Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF);
+                Pressed = Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF);
+                Selected = Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF);
+                Divider = Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF);
+
+                SidebarTint = Color.FromArgb(255, 0x16, 0x16, 0x18);
+                SidebarFallback = Color.FromArgb(0xF2, 0x16, 0x16, 0x18);
+                CountPill = Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF);
+
+                ReadTabFill = Color.FromArgb(255, 0x3A, 0x3A, 0x3C);
+                ReadTabCheck = Color.FromArgb(255, 0xA8, 0xA8, 0xA8);
+
+                Placeholder = Color.FromArgb(255, 0x1C, 0x1C, 0x1E);
+                PanelFill = Color.FromArgb(0xE8, 0x1C, 0x1C, 0x1F);
+                PanelBorder = Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF);
+
+                TrackFill = Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF);
+                ThumbFill = Colors.White;
+                ToggleOffFill = Color.FromArgb(0x45, 0x78, 0x78, 0x80);
+                break;
+
+            default: // Light
+                Background = Colors.White;
+                Text = Colors.Black;
+                OnAccent = Colors.White;
+                Secondary = Color.FromArgb(255, 0x86, 0x86, 0x8B);
+                Tertiary = Color.FromArgb(255, 0xAE, 0xAE, 0xB2);
+
+                PillTint = Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
+                PillFallback = Color.FromArgb(0xEC, 0xFA, 0xFA, 0xFC);
+                PillBorder = Color.FromArgb(0x18, 0x00, 0x00, 0x00);
+                // Frosted cool-pearl translucent glass so controls visibly separate from white B&W manga pages.
+                ReaderPillTint = Color.FromArgb(255, 0xDC, 0xDC, 0xE2);
+                ReaderPillFallback = Color.FromArgb(0xB4, 0xE2, 0xE2, 0xE8);
+                ReaderPillBorder = Color.FromArgb(0x34, 0x00, 0x00, 0x00);
+                ReaderPillOpacity = 0.52;
+                ReaderPillLuminosity = 0.62;
+
+                BarTint = Color.FromArgb(255, 0xFC, 0xFC, 0xFD);
+                Hover = Color.FromArgb(0x12, 0x00, 0x00, 0x00);
+                Pressed = Color.FromArgb(0x1E, 0x00, 0x00, 0x00);
+                Selected = Color.FromArgb(0x16, 0x00, 0x00, 0x00);
+                Divider = Color.FromArgb(0x28, 0x00, 0x00, 0x00);
+
+                SidebarTint = Color.FromArgb(255, 0xF7, 0xF7, 0xF9);
+                SidebarFallback = Color.FromArgb(0xF5, 0xF7, 0xF7, 0xF9);
+                CountPill = Color.FromArgb(255, 0x8E, 0x8E, 0x93);
+
+                ReadTabFill = Colors.Black;
+                ReadTabCheck = Colors.White;
+
+                Placeholder = Color.FromArgb(255, 0xEC, 0xEC, 0xF0);
+                PanelFill = Color.FromArgb(0xEA, 0xF4, 0xF4, 0xF7);
+                PanelBorder = Color.FromArgb(0x24, 0x00, 0x00, 0x00);
+
+                TrackFill = Color.FromArgb(0x28, 0x00, 0x00, 0x00);
+                ThumbFill = Colors.White;
+                ToggleOffFill = Color.FromArgb(0x32, 0x78, 0x78, 0x80);
+                break;
+        }
     }
 
-    public static Palette For(FrameworkElement element) => new(element.ActualTheme == ElementTheme.Dark);
+    public Palette(bool dark) : this(dark ? ThemeMode.Dark : ThemeMode.Light) { }
+
+    public static Palette For(FrameworkElement element, string? themeSetting = null)
+    {
+        if (themeSetting == "charcoal") return new Palette(ThemeMode.Charcoal);
+        if (themeSetting == "light") return new Palette(ThemeMode.Light);
+        if (themeSetting == "dark") return new Palette(ThemeMode.Dark);
+        return new Palette(element.ActualTheme == ElementTheme.Dark ? ThemeMode.Dark : ThemeMode.Light);
+    }
 }
 
 /// <summary>Shared visual tokens, theme management, vector icons, and window chrome helpers.</summary>
@@ -104,24 +206,25 @@ public static class Look
     public static readonly FontFamily Font = new("Segoe UI Variable Text, Yu Gothic UI, Segoe UI");
     public static readonly FontFamily DisplayFont = new("Segoe UI Variable Display, Yu Gothic UI, Segoe UI");
 
-    public static event Action<ElementTheme>? ThemeChanged;
+    /// <summary>Raised whenever the user picks a new theme setting ("system", "light", "charcoal", "dark").</summary>
+    public static event Action<string>? ThemeChanged;
 
     public static ElementTheme ParseTheme(string? name) => name switch
     {
         "light" => ElementTheme.Light,
-        "dark" => ElementTheme.Dark,
+        "charcoal" or "dark" => ElementTheme.Dark,
         _ => ElementTheme.Default,
     };
 
-    public static void NotifyThemeChanged(ElementTheme theme) => ThemeChanged?.Invoke(theme);
+    public static void NotifyThemeChanged(string themeSetting) => ThemeChanged?.Invoke(themeSetting);
 
     public static SolidColorBrush Brush(Color color) => new(color);
 
-    public static AcrylicBrush GlassBrush(Color tint, Color fallback, bool dark, double? opacity = null) => new()
+    public static AcrylicBrush GlassBrush(Color tint, Color fallback, bool dark, double? opacity = null, double? luminosity = null) => new()
     {
         TintColor = tint,
         TintOpacity = opacity ?? (dark ? 0.72 : 0.78),
-        TintLuminosityOpacity = dark ? 0.78 : 0.88,
+        TintLuminosityOpacity = luminosity ?? (dark ? 0.78 : 0.88),
         FallbackColor = fallback,
     };
 
@@ -144,6 +247,13 @@ public static class Look
     {
         pill.BorderBrush = Brush(p.PillBorder);
         pill.Background = solid ? Brush(p.PillFallback) : GlassBrush(p.PillTint, p.PillFallback, p.Dark);
+    }
+
+    /// <summary>Paints a floating reader pill with heightened translucency so it separates cleanly from B&amp;W comic pages.</summary>
+    public static void PaintReaderPill(Border pill, Palette p)
+    {
+        pill.BorderBrush = Brush(p.ReaderPillBorder);
+        pill.Background = GlassBrush(p.ReaderPillTint, p.ReaderPillFallback, p.Dark, p.ReaderPillOpacity, p.ReaderPillLuminosity);
     }
 
     /// <summary>A thin vertical divider between button groups inside a pill.</summary>
@@ -171,18 +281,24 @@ public static class Look
         return new Rectangle { Height = 1, Fill = grad, HorizontalAlignment = HorizontalAlignment.Stretch };
     }
 
-    /// <summary>Updates a compositor rounded drop shadow using a hidden alpha-mask Rectangle behind the content.</summary>
-    public static void ApplyRoundedShadow(Border host, Rectangle maskRect, double width, double height, double radius, double strength, Palette p)
+    /// <summary>
+    /// Updates a compositor rounded drop shadow using an inset alpha-mask Rectangle behind the content.
+    /// Insetting the mask by 1px prevents any sub-pixel background fringe from peeking around covers.
+    /// </summary>
+    public static void ApplyRoundedShadow(Border host, Rectangle maskRect, double width, double height, double radius, double strength, Palette p, bool elevated = false)
     {
-        host.Width = width;
-        host.Height = height;
-        maskRect.Width = width;
-        maskRect.Height = height;
-        maskRect.RadiusX = radius;
-        maskRect.RadiusY = radius;
-        maskRect.Fill = Brush(p.Background);
+        var mw = Math.Max(1, width - 2);
+        var mh = Math.Max(1, height - 2);
+        var mr = Math.Max(0, radius - 0.5);
+        host.Width = mw;
+        host.Height = mh;
+        maskRect.Width = mw;
+        maskRect.Height = mh;
+        maskRect.RadiusX = mr;
+        maskRect.RadiusY = mr;
+        maskRect.Fill = Brush(Color.FromArgb(255, 0x10, 0x10, 0x10));
 
-        if (strength <= 0.001)
+        if (strength <= 0.001 && !elevated)
         {
             ElementCompositionPreview.SetElementChildVisual(host, null);
             return;
@@ -194,14 +310,46 @@ public static class Look
             sprite.Shadow = compositor.CreateDropShadow();
             ElementCompositionPreview.SetElementChildVisual(host, sprite);
         }
-        sprite.Size = new Vector2((float)width, (float)height);
+        sprite.Size = new Vector2((float)mw, (float)mh);
         var shadow = (DropShadow)sprite.Shadow!;
         shadow.Mask = maskRect.GetAlphaMask();
         shadow.Color = Colors.Black;
         var s = Math.Clamp(strength, 0, 1);
-        shadow.BlurRadius = (float)(4 + 12 * s);
-        shadow.Opacity = (float)((0.14 + 0.36 * s) * (p.Dark ? 1.3 : 1.0));
-        shadow.Offset = new Vector3(0, (float)(2 + 4 * s), 0);
+        var boost = elevated ? 1.45 : 1.0;
+        shadow.BlurRadius = (float)((4 + 12 * s) * boost + (elevated ? 6 : 0));
+        shadow.Opacity = (float)Math.Min(0.85, (0.14 + 0.36 * s) * (p.Dark ? 1.3 : 1.0) * boost);
+        shadow.Offset = new Vector3(0, (float)((2 + 4 * s) + (elevated ? 5 : 0)), 0);
+    }
+
+    /// <summary>Applies a soft floating shadow behind a rounded reader pill using a hidden pill-shaped mask.</summary>
+    public static void ApplyPillShadow(Border host, Rectangle maskRect, double width, double height, double radius, Palette p)
+    {
+        if (width <= 2 || height <= 2) return;
+        host.Width = width;
+        host.Height = height;
+        maskRect.Width = width;
+        maskRect.Height = height;
+        maskRect.RadiusX = radius;
+        maskRect.RadiusY = radius;
+        maskRect.Fill = Brush(Color.FromArgb(255, 0x10, 0x10, 0x10));
+        try
+        {
+            var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
+            if (ElementCompositionPreview.GetElementChildVisual(host) is not SpriteVisual sprite)
+            {
+                sprite = compositor.CreateSpriteVisual();
+                sprite.Shadow = compositor.CreateDropShadow();
+                ElementCompositionPreview.SetElementChildVisual(host, sprite);
+            }
+            sprite.Size = new Vector2((float)width, (float)height);
+            var shadow = (DropShadow)sprite.Shadow!;
+            shadow.Mask = maskRect.GetAlphaMask();
+            shadow.Color = Colors.Black;
+            shadow.BlurRadius = p.Dark ? 22f : 18f;
+            shadow.Opacity = p.Dark ? 0.45f : 0.24f;
+            shadow.Offset = new Vector3(0, 4f, 0);
+        }
+        catch (Exception) { }
     }
 
     /// <summary>A minimal Button style with zero default WinUI chrome or accent border.</summary>

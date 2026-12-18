@@ -105,7 +105,6 @@ public sealed partial class ReaderWindow : Window
         }), handledEventsToo: true);
         root.PointerMoved += (_, e) =>
         {
-            ShowBar();
             if (dragFrom is not { } from || !e.GetCurrentPoint(root).Properties.IsLeftButtonPressed) return;
             var at = e.GetCurrentPoint(root).Position;
             if (!dragged && Math.Abs(at.X - from.X) + Math.Abs(at.Y - from.Y) < 6) return;
@@ -118,7 +117,7 @@ public sealed partial class ReaderWindow : Window
         {
             if (clickActivated) { clickActivated = false; return; }
             if (dragged) { dragged = false; return; }
-            if (PanelOpen || e.OriginalSource is DependencyObject d && IsInChrome(d)) return;
+            if (PanelOpen || infoOverlay.Visibility == Visibility.Visible || e.OriginalSource is DependencyObject d && IsInChrome(d)) return;
             var x = e.GetPosition(root).X;
             var leftHalf = x < root.ActualWidth / 2;
             Step(leftHalf == rightToLeft ? 1 : -1);
@@ -126,7 +125,7 @@ public sealed partial class ReaderWindow : Window
         };
         root.RightTapped += (_, e) =>
         {
-            if (PanelOpen || e.OriginalSource is DependencyObject d && IsInChrome(d)) return;
+            if (PanelOpen || infoOverlay.Visibility == Visibility.Visible) return;
             ToggleChrome();
             e.Handled = true;
         };
@@ -156,9 +155,10 @@ public sealed partial class ReaderWindow : Window
         _ = LoadAsync();
     }
 
-    void OnThemePreferenceChanged(ElementTheme theme)
+    void OnThemePreferenceChanged(string themeSetting)
     {
-        root.RequestedTheme = theme;
+        library.Settings.Theme = themeSetting;
+        root.RequestedTheme = Look.ParseTheme(themeSetting);
         PaintChrome();
     }
 
@@ -189,8 +189,9 @@ public sealed partial class ReaderWindow : Window
         }
         Relayout(start);
         _ = LoadCoverThumbnailAsync();
-        chromePinned = Environment.GetEnvironmentVariable("KOMAREADER_SHOW_CONTROLS") == "1";
-        ShowBar();
+        // Start with controls hidden unless the CI smoke test requests them on screen.
+        if (Environment.GetEnvironmentVariable("KOMAREADER_SHOW_CONTROLS") == "1")
+            SetChrome(true);
     }
 
     // MARK: Settings (book's own, else shared Book Defaults, else iPadOS built-in defaults)
@@ -259,13 +260,15 @@ public sealed partial class ReaderWindow : Window
     void Step(int by)
     {
         if (spreads.Count == 0) return;
+        if (chromeShown) SetChrome(false);
         if (by > 0 && current == spreads.Count - 1) { ShowEnd(); return; }
-        GoTo(current + by, fromEnd: by < 0);
+        GoTo(current + by, fromEnd: by < 0, dismissChrome: true);
     }
 
-    void GoTo(int index, bool fromEnd = false)
+    void GoTo(int index, bool fromEnd = false, bool dismissChrome = true)
     {
         if (spreads.Count == 0) return;
+        if (dismissChrome && chromeShown) SetChrome(false);
         index = Math.Clamp(index, 0, spreads.Count - 1);
         HideEnd();
         if (index == current) return;
@@ -615,6 +618,7 @@ public sealed partial class ReaderWindow : Window
             else if (infoOverlay.Visibility == Visibility.Visible) CloseInfoModal();
             else if (cropPanel.Visibility == Visibility.Visible) CancelCrop();
             else if (endPanel.Visibility == Visibility.Visible) HideEnd();
+            else if (chromeShown) SetChrome(false);
             else if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen) ToggleFullScreen();
             else Close();
             e.Handled = true;

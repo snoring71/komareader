@@ -110,10 +110,26 @@ if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" 
 Stop-Process -Id $app.Id -Force
 Start-Sleep -Seconds 2
 
-# 4. Dark mode reader.
+# 4. Dark (Black) mode reader.
 $app = Start-Process -FilePath $Exe -ArgumentList "`"$comics\ARIA\ARIA 001.cbz`"" -PassThru
 Start-Sleep -Seconds 12
 Shot "07-reader-dark.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+Start-Sleep -Seconds 2
+
+# 5. Charcoal (Notion-inspired soft dark) library and reader.
+Write-AppSettings "charcoal"
+$app = Start-Process -FilePath $Exe -PassThru
+Start-Sleep -Seconds 12
+Shot "08-library-charcoal.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+Start-Sleep -Seconds 2
+
+$app = Start-Process -FilePath $Exe -ArgumentList "`"$comics\ARIA\ARIA 002.cbz`"" -PassThru
+Start-Sleep -Seconds 12
+Shot "09-reader-charcoal.png"
 if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
 

@@ -6,7 +6,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
@@ -18,26 +17,25 @@ using Windows.UI;
 namespace KomaReader.App;
 
 /// <summary>
-/// Floating iPadOS-style reader chrome matching the Light and Dark screenshots:
-/// - Top row: circular Close button (left), Title capsule (center), circular Share / FullScreen / Info buttons (right).
-/// - Second row: 12-item frosted glass toolbar with Progress Ring, Heart, Bookmark, Bookmarks List,
-///   Page Overview | Page Layout, Fit Mode, Crop | Direction | Background Swatch, Image Adjustments | More.
-/// - Floating announcement pill below the toolbar on toggle actions.
-/// - Bottom row: frosted capsule with monospaced page label, custom PillScrubber (with bookmark ticks
-///   and live thumbnail preview), and clickable cover thumbnail at the start of the bar (right for RTL, left for LTR).
+/// Floating translucent glass reader chrome (Light, Charcoal, and Black Dark modes):
+/// - Summoned and dismissed by right-clicking; also dismissed whenever a page is turned.
+/// - More translucent frosted glass pills with rounded drop shadows so controls stand out clearly
+///   over black-and-white comic pages as well as dark spreads.
+/// - Top row: circular Close (left), Title capsule (center), Copy Page / Full Screen / Book Info (right).
+/// - Second row: 12-item glass toolbar with Progress Ring and custom vector icons.
+/// - Bottom row: monospaced page counter, custom PillScrubber with bookmark ticks, and cover thumbnail.
 /// </summary>
 public sealed partial class ReaderWindow
 {
     readonly Grid chrome = new() { Opacity = 0, IsHitTestVisible = false };
     readonly Border dragArea = new() { Background = Look.Brush(Colors.Transparent), Height = 52, VerticalAlignment = VerticalAlignment.Top };
-    readonly DispatcherTimer hideBar = new() { Interval = TimeSpan.FromSeconds(2.5) };
     readonly DispatcherTimer hideAnnouncement = new() { Interval = TimeSpan.FromMilliseconds(1400) };
 
-    readonly List<Border> glassPills = [];
+    readonly List<(Border Pill, Border ShadowHost, Rectangle Mask, double Radius)> readerPills = [];
     readonly List<Rectangle> toolbarDividers = [];
 
-    Border closePill = null!, titlePill = null!, toolbarPill = null!, bottomPill = null!;
-    Border sharePill = null!, fullScreenPill = null!, infoPill = null!;
+    Grid closePill = null!, titlePill = null!, toolbarPill = null!, bottomPill = null!;
+    Grid sharePill = null!, fullScreenPill = null!, infoPill = null!;
     StackPanel rightButtonsHost = null!;
     readonly TextBlock titleText = new()
     {
@@ -50,10 +48,8 @@ public sealed partial class ReaderWindow
         MaxWidth = 500,
     };
 
-    // Top-row buttons.
     PillButton closeBtn = null!, shareBtn = null!, fullScreenBtn = null!, infoBtn = null!;
 
-    // 12-item toolbar controls.
     readonly ContentControl progressRingSlot = new()
     {
         IsTabStop = false,
@@ -68,7 +64,6 @@ public sealed partial class ReaderWindow
     PillButton backgroundBtn = null!, adjustBtn = null!;
     PillButton moreBtn = null!;
 
-    // Floating announcement pill right below toolbar.
     readonly Border announcementPill = new()
     {
         HorizontalAlignment = HorizontalAlignment.Center,
@@ -89,7 +84,6 @@ public sealed partial class ReaderWindow
         VerticalAlignment = VerticalAlignment.Center,
     };
 
-    // Bottom floating scrubber bar.
     readonly Grid bottomBarGrid = new() { VerticalAlignment = VerticalAlignment.Center, ColumnSpacing = 14 };
     readonly TextBlock pageLabel = new()
     {
@@ -111,7 +105,6 @@ public sealed partial class ReaderWindow
     };
     readonly Image coverThumbImage = new() { Stretch = Stretch.UniformToFill };
 
-    // Floating thumbnail preview card above scrubber.
     readonly Canvas previewLayer = new() { IsHitTestVisible = false };
     readonly Border previewCard = new()
     {
@@ -130,21 +123,18 @@ public sealed partial class ReaderWindow
         Margin = new Thickness(0, 5, 0, 0),
     };
 
-    Palette chromePalette = new(false);
-    bool overChrome, chromePinned;
-    int openFlyouts;
+    Palette chromePalette = new(ThemeMode.Light);
+    bool chromeShown;
     int lastPreviewPage = -1;
 
-    // Small page thumbnail cache for scrubber preview and Page Overview.
     readonly Dictionary<int, BitmapImage> thumbs = [];
     readonly LinkedList<int> thumbOrder = [];
 
     void BuildChrome()
     {
-        var p = chromePalette = Palette.For(root);
+        var p = chromePalette = Palette.For(root, library.Settings.Theme);
         chrome.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) };
 
-        // Drag strip sits at back of chrome so interactive pills receive clicks above it.
         chrome.Children.Add(dragArea);
 
         // Top-left: circular Close (x) pill.
@@ -165,7 +155,7 @@ public sealed partial class ReaderWindow
         titlePill.IsHitTestVisible = false;
         chrome.Children.Add(titlePill);
 
-        // Top-right: 3 circular pills — Share/Copy Page, Full Screen, Book Info (i).
+        // Top-right: 3 circular pills — Copy Page, Full Screen, Book Info (i).
         rightButtonsHost = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -191,7 +181,7 @@ public sealed partial class ReaderWindow
         UpdateTopRightMargin();
         chrome.Children.Add(rightButtonsHost);
 
-        // Second row: 12-item centered frosted toolbar pill.
+        // Second row: 12-item centered translucent glass toolbar pill.
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
 
         heartBtn = new PillButton(null, "Favorite", p, 38);
@@ -278,12 +268,13 @@ public sealed partial class ReaderWindow
 
         // Bottom floating scrubber pill.
         scrubber = new PillScrubber(p);
-        scrubber.PageSelected += page => GoTo(SpreadLayout.SpreadIndex(page, spreads));
+        // Scrubbing inside the bar keeps the controls open while dragging/seeking.
+        scrubber.PageSelected += page => GoTo(SpreadLayout.SpreadIndex(page, spreads), dismissChrome: false);
         scrubber.HoverChanged += (page, x) => _ = PreviewPageAsync(page, x);
         scrubber.HoverEnded += () => { previewCard.Visibility = Visibility.Collapsed; lastPreviewPage = -1; };
 
         coverButtonBorder.Child = coverThumbImage;
-        coverButtonBorder.Tapped += (_, e) => { GoTo(0); e.Handled = true; };
+        coverButtonBorder.Tapped += (_, e) => { GoTo(0, dismissChrome: false); e.Handled = true; };
         ToolTipService.SetToolTip(coverButtonBorder, "Go to Cover (Home)");
 
         bottomBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -315,13 +306,6 @@ public sealed partial class ReaderWindow
         previewLayer.Children.Add(previewCard);
         root.Children.Add(previewLayer);
 
-        hideBar.Tick += (_, _) =>
-        {
-            hideBar.Stop();
-            if (overChrome || chromePinned || openFlyouts > 0) return;
-            SetChrome(false);
-        };
-
         root.ActualThemeChanged += (_, _) => PaintChrome();
         root.Loaded += (_, _) =>
         {
@@ -330,13 +314,26 @@ public sealed partial class ReaderWindow
         };
     }
 
-    Border MakeGlassPill(UIElement child, double height, double horizontalPadding)
+    /// <summary>
+    /// Wraps a translucent reader pill with a compositor rounded drop shadow behind it so
+    /// controls lift cleanly off both white B&amp;W manga pages and dark spreads.
+    /// </summary>
+    Grid MakeGlassPill(UIElement child, double height, double horizontalPadding)
     {
+        var radius = height / 2;
         var pill = Look.Pill(child, chromePalette, height, horizontalPadding);
-        pill.PointerEntered += (_, _) => overChrome = true;
-        pill.PointerExited += (_, _) => overChrome = false;
-        glassPills.Add(pill);
-        return pill;
+        Look.PaintReaderPill(pill, chromePalette);
+        var shadowHost = new Border { IsHitTestVisible = false };
+        var mask = new Rectangle { IsHitTestVisible = false, Opacity = 0.01 };
+
+        var host = new Grid();
+        host.Children.Add(shadowHost);
+        host.Children.Add(mask);
+        host.Children.Add(pill);
+
+        readerPills.Add((pill, shadowHost, mask, radius));
+        pill.SizeChanged += (_, _) => Look.ApplyPillShadow(shadowHost, mask, pill.ActualWidth, pill.ActualHeight, radius, chromePalette);
+        return host;
     }
 
     void UpdateTopRightMargin()
@@ -348,7 +345,7 @@ public sealed partial class ReaderWindow
 
     void UpdateChromePassThrough()
     {
-        if (chrome.Opacity <= 0.01 || PanelOpen || infoOverlay.Visibility == Visibility.Visible)
+        if (!chromeShown || PanelOpen || infoOverlay.Visibility == Visibility.Visible)
         {
             Look.PassThrough(this, Array.Empty<FrameworkElement>());
             return;
@@ -366,17 +363,21 @@ public sealed partial class ReaderWindow
 
     void PaintChrome()
     {
-        var p = chromePalette = Palette.For(root);
-        foreach (var pill in glassPills) Look.PaintPill(pill, p);
+        var p = chromePalette = Palette.For(root, library.Settings.Theme);
+        foreach (var (pill, shadowHost, mask, radius) in readerPills)
+        {
+            Look.PaintReaderPill(pill, p);
+            Look.ApplyPillShadow(shadowHost, mask, pill.ActualWidth, pill.ActualHeight, radius, p);
+        }
         foreach (var div in toolbarDividers) div.Fill = Look.Brush(p.Divider);
 
         titleText.Foreground = Look.Brush(p.Text);
         pageLabel.Foreground = Look.Brush(p.Text);
         scrubber.ApplyTheme(p);
 
-        coverButtonBorder.BorderBrush = Look.Brush(p.PillBorder);
+        coverButtonBorder.BorderBrush = Look.Brush(p.ReaderPillBorder);
 
-        Look.PaintPill(announcementPill, p, solid: true);
+        Look.PaintReaderPill(announcementPill, p);
         announcementText.Foreground = Look.Brush(p.Text);
 
         previewCard.Background = Look.Brush(p.PanelFill);
@@ -416,28 +417,23 @@ public sealed partial class ReaderWindow
         fullScreenBtn.SetIcon(Look.FullScreenIcon(18, p.Text, exit: full));
         fullScreenBtn.SetTooltip(full ? "Exit Full Screen (F11)" : "Full Screen (F11)");
 
-        // Progress ring (percentage of last visible page).
         var lastVisible = spreads.Count > 0 && current < spreads.Count ? spreads[current].Max(x => x.Page) : 0;
         var fraction = source is { PageCount: > 1 } ? (double)lastVisible / (source.PageCount - 1) : 1;
         progressRingSlot.Content = Look.ProgressRingIcon(fraction, p);
 
-        // Favorite heart (soft pink wash circle when on).
         heartBtn.SetState(book.IsFavorite, Palette.Heart);
         heartBtn.SetIcon(Look.Heart(19, book.IsFavorite, p.Text));
 
-        // Bookmark page (soft orange wash circle when on).
         var marked = Bookmarks.Contains(CurrentPage);
         bookmarkBtn.SetState(marked, Palette.Bookmark);
         bookmarkBtn.SetIcon(Look.BookmarkIcon(18, marked, p.Text));
         bookmarkBtn.SetTooltip(marked ? "Remove bookmark (B)" : "Bookmark this page (B)");
 
-        // Page overview (inverted circle when page table has edits).
         var pt = book.Record?.PageTable;
         var hasTableEdits = pt is not null && (pt.Shift || pt.Hidden.Count > 0 || pt.Joined.Count > 0 || pt.Alone.Count > 0);
         overviewBtn.SetState(hasTableEdits);
         overviewBtn.SetIcon(Look.GridOverviewIcon(18, hasTableEdits ? p.OnAccent : p.Text));
 
-        // Layout, Fit, Crop, Direction, Background, Adjustments icons.
         layoutBtn.SetIcon(Look.PageLayoutIcon(TwoPage, SplitDoublePages, p.Text));
         fitBtn.SetIcon(Look.FitIcon(Fit, p.Text));
 
@@ -458,7 +454,6 @@ public sealed partial class ReaderWindow
         pageLabel.Text = first == last ? $"{first + 1} of {source.PageCount}" : $"{first + 1}–{last + 1} of {source.PageCount}";
         scrubber.Configure(source.PageCount, first, rightToLeft, Bookmarks);
 
-        // Position cover thumbnail at start of bar: left for LTR, right for RTL (matches iPadOS screenshots).
         if (rightToLeft)
         {
             bottomBarGrid.ColumnDefinitions[0].Width = GridLength.Auto;
@@ -526,25 +521,14 @@ public sealed partial class ReaderWindow
 
     void SetChrome(bool shown)
     {
+        chromeShown = shown;
         chrome.Opacity = shown ? 1 : 0;
         chrome.IsHitTestVisible = shown;
         if (!shown) previewCard.Visibility = Visibility.Collapsed;
         UpdateChromePassThrough();
     }
 
-    void ShowBar()
-    {
-        SetChrome(true);
-        hideBar.Stop();
-        if (!chromePinned) hideBar.Start();
-    }
-
-    void ToggleChrome()
-    {
-        chromePinned = !(chromePinned || (chrome.Opacity > 0 && !hideBar.IsEnabled));
-        if (chromePinned) { SetChrome(true); hideBar.Stop(); }
-        else SetChrome(chrome.Opacity == 0);
-    }
+    void ToggleChrome() => SetChrome(!chromeShown);
 
     bool IsInChrome(DependencyObject d)
     {
@@ -566,24 +550,17 @@ public sealed partial class ReaderWindow
             Placement = FlyoutPlacementMode.Bottom,
         };
         flyout.Content = buildContent(() => flyout.Hide());
-        openFlyouts++;
-        flyout.Closed += (_, _) => { openFlyouts--; ShowBar(); };
         flyout.ShowAt(anchor);
     }
 
-    void FlyoutAt(MenuFlyout menu, FrameworkElement anchor)
-    {
-        openFlyouts++;
-        menu.Closed += (_, _) => { openFlyouts--; ShowBar(); };
+    void FlyoutAt(MenuFlyout menu, FrameworkElement anchor) =>
         menu.ShowAt(anchor, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
-    }
 
     // MARK: Scrubber Preview & Thumbnails
 
     async Task PreviewPageAsync(int page, double x)
     {
-        if (source is null) return;
-        ShowBar();
+        if (source is null || !chromeShown) return;
         previewLabel.Text = $"Page {page + 1}";
         previewCard.Visibility = Visibility.Visible;
         var origin = scrubber.Root.TransformToVisual(root).TransformPoint(new Point(x, 0));

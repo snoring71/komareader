@@ -15,11 +15,10 @@ public sealed class AppSettings
     public string? LibraryFolderName { get; set; }
     public string? LibrarySourceKey { get; set; }
     public double GridScale { get; set; } = 1;
-    /// <summary>"system", "light" or "dark".</summary>
+    /// <summary>"system", "light", "charcoal", or "dark".</summary>
     public string Theme { get; set; } = "system";
     public bool ShowTitles { get; set; } = true;
     public bool ShowCoverInfo { get; set; }
-    public bool IndexOnLeft { get; set; }
     /// <summary>"title", "recentlyRead", "recentlyAdded", "fileSize", "pageCount", "rating".</summary>
     public string SortOrder { get; set; } = "title";
     public bool? SortAscending { get; set; }

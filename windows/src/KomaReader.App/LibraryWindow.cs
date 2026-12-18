@@ -16,19 +16,20 @@ using Windows.UI;
 namespace KomaReader.App;
 
 /// <summary>
-/// The library window, designed to match the iPadOS app in Light and Dark mode:
-/// floating frosted pill top bar, large title transitioning to compact bar title on scroll,
-/// Continue Reading and Up Next horizontal shelves, responsive cover grid with top mark row
-/// and flush Read tabs, Letter Index scrubber, floating Resume pill, and slide-over sidebar.
+/// The library window in Light, Charcoal (Notion-inspired dark), and Black Dark modes:
+/// floating frosted pill top bar above a dedicated scroll region (so the scrollbar never goes
+/// behind the top controls), Continue Reading and Up Next horizontal shelves with trailing fade,
+/// borderless rounded covers with hover lift + sheen, floating Resume pill, and slide-over sidebar.
 /// </summary>
 public sealed partial class LibraryWindow : Window
 {
     readonly AppSettings settings = AppSettings.Load();
     Library? library;
-    Palette palette = new(false);
+    Palette palette = new(ThemeMode.Light);
 
     readonly Grid root = new();
-    readonly Grid body = new();
+    // Starts directly below the 68px top bar so the vertical scrollbar never slips under the top controls.
+    readonly Grid body = new() { Margin = new Thickness(0, 68, 0, 0) };
     readonly GridView grid = new()
     {
         SelectionMode = ListViewSelectionMode.Extended,
@@ -38,7 +39,7 @@ public sealed partial class LibraryWindow : Window
 
     // Scrollable header inside the virtualized GridView: large title, filter chips,
     // Continue Reading shelf, Up Next shelf, SoftDivider, and "All Books" subheading.
-    readonly StackPanel headerPanel = new() { Margin = new Thickness(0, 74, 0, 8) };
+    readonly StackPanel headerPanel = new() { Margin = new Thickness(0, 8, 0, 8) };
     readonly TextBlock largeTitle = new()
     {
         Text = "All Books",
@@ -53,7 +54,7 @@ public sealed partial class LibraryWindow : Window
         Margin = new Thickness(0, 2, 0, 0),
         Visibility = Visibility.Collapsed,
     };
-    readonly StackPanel titleBlock = new() { Margin = new Thickness(4, 6, 4, 8) };
+    readonly StackPanel titleBlock = new() { Margin = new Thickness(4, 2, 4, 8) };
     readonly StackPanel filterChipsRow = new()
     {
         Orientation = Orientation.Horizontal,
@@ -61,12 +62,20 @@ public sealed partial class LibraryWindow : Window
         Margin = new Thickness(4, 4, 4, 8),
         Visibility = Visibility.Collapsed,
     };
+
+    // Horizontal shelves + edge fade overlays (matching iPadOS screenshot 2).
     readonly StackPanel continueSection = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 4) };
     readonly TextBlock continueHeading = new() { Text = "Continue Reading", FontSize = 19, FontWeight = FontWeights.Bold, FontFamily = Look.DisplayFont, Margin = new Thickness(4, 0, 4, 10) };
-    readonly StackPanel continueRow = new() { Orientation = Orientation.Horizontal, Spacing = 14, Padding = new Thickness(4, 0, 28, 12) };
+    readonly StackPanel continueRow = new() { Orientation = Orientation.Horizontal, Spacing = 14, Padding = new Thickness(4, 4, 48, 12) };
+    ScrollViewer continueScroller = null!;
+    Rectangle continueRightFade = null!, continueLeftFade = null!;
+
     readonly StackPanel upNextSection = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 14, 0, 4) };
     readonly TextBlock upNextHeading = new() { Text = "Up Next", FontSize = 19, FontWeight = FontWeights.Bold, FontFamily = Look.DisplayFont, Margin = new Thickness(4, 0, 4, 10) };
-    readonly StackPanel upNextRow = new() { Orientation = Orientation.Horizontal, Spacing = 14, Padding = new Thickness(4, 0, 28, 12) };
+    readonly StackPanel upNextRow = new() { Orientation = Orientation.Horizontal, Spacing = 14, Padding = new Thickness(4, 4, 48, 12) };
+    ScrollViewer upNextScroller = null!;
+    Rectangle upNextRightFade = null!, upNextLeftFade = null!;
+
     readonly StackPanel allBooksHeader = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(4, 12, 4, 6) };
     readonly Border dividerHost = new() { Margin = new Thickness(0, 0, 0, 18) };
     readonly TextBlock allBooksSubheading = new() { Text = "All Books", FontSize = 19, FontWeight = FontWeights.Bold, FontFamily = Look.DisplayFont };
@@ -82,10 +91,10 @@ public sealed partial class LibraryWindow : Window
     readonly TextBlock emptyTitle = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
     readonly TextBlock emptySubtitle = new() { FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 360, TextAlignment = TextAlignment.Center };
 
-    // Top floating glass bar.
-    readonly Grid topBar = new() { VerticalAlignment = VerticalAlignment.Top, Height = 72 };
-    readonly Border barBackdrop = new() { Opacity = 0, IsHitTestVisible = false };
-    readonly Border topFade = new() { VerticalAlignment = VerticalAlignment.Top, Height = 82, IsHitTestVisible = false };
+    // Top bar (height 68px, above the scroll area).
+    readonly Grid topBar = new() { VerticalAlignment = VerticalAlignment.Top, Height = 68 };
+    readonly Rectangle barDivider = new() { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, Opacity = 0, IsHitTestVisible = false };
+    readonly Border scrollTopFade = new() { VerticalAlignment = VerticalAlignment.Top, Height = 20, Margin = new Thickness(0, 0, 18, 0), Opacity = 0, IsHitTestVisible = false };
     readonly Border dragArea = new() { Background = Look.Brush(Colors.Transparent) };
     readonly TextBlock compactTitle = new()
     {
@@ -97,7 +106,7 @@ public sealed partial class LibraryWindow : Window
         VerticalAlignment = VerticalAlignment.Center,
         Opacity = 0,
         IsHitTestVisible = false,
-        Margin = new Thickness(0, 6, 0, 0),
+        Margin = new Thickness(0, 4, 0, 0),
     };
     Border leftPill = null!, actionsPill = null!;
     PillButton sidebarBtn = null!, statsBtn = null!, coverInfoBtn = null!, optionsBtn = null!, filterBtn = null!;
@@ -105,7 +114,7 @@ public sealed partial class LibraryWindow : Window
 
     // Current view & filter state.
     string section = "all";
-    string? filterStatus; // null, "unread", "reading", "read"
+    string? filterStatus;
     bool filterFavoritesOnly;
     bool filterBookmarkedOnly;
     string? filterTag;
@@ -125,11 +134,9 @@ public sealed partial class LibraryWindow : Window
 
         body.Children.Add(grid);
         body.Children.Add(emptyState);
+        body.Children.Add(scrollTopFade);
         root.Children.Add(body);
-        root.Children.Add(topFade);
         root.Children.Add(topBar);
-        root.Children.Add(letterIndexHost);
-        root.Children.Add(letterBubbleLayer);
         root.Children.Add(resumePill);
         root.Children.Add(dimmer);
         root.Children.Add(sidebar);
@@ -146,7 +153,7 @@ public sealed partial class LibraryWindow : Window
         root.KeyboardAccelerators.Add(Accelerator(VirtualKey.Escape, VirtualKeyModifiers.None, () =>
         {
             if (modalCard.Visibility == Visibility.Visible) CloseModal();
-            else if (sidebar.Visibility == Visibility.Visible) CloseSidebar();
+            else if (sidebarOpen) CloseSidebar();
         }));
 
         Look.ThemeChanged += OnThemePreferenceChanged;
@@ -160,7 +167,7 @@ public sealed partial class LibraryWindow : Window
         root.SizeChanged += (_, _) =>
         {
             UpdatePassThrough();
-            RebuildLetterIndex();
+            UpdateShelfFades();
         };
         topBar.SizeChanged += (_, _) => UpdatePassThrough();
         Closed += (_, _) =>
@@ -171,9 +178,10 @@ public sealed partial class LibraryWindow : Window
         _ = StartAsync();
     }
 
-    void OnThemePreferenceChanged(ElementTheme theme)
+    void OnThemePreferenceChanged(string themeSetting)
     {
-        root.RequestedTheme = theme;
+        settings.Theme = themeSetting;
+        root.RequestedTheme = Look.ParseTheme(themeSetting);
         ApplyTheme();
     }
 
@@ -184,7 +192,84 @@ public sealed partial class LibraryWindow : Window
         return accelerator;
     }
 
-    // MARK: Grid & Header Assembly
+    // MARK: Grid & Horizontal Shelves with Edge Fade
+
+    (ScrollViewer Scroller, Rectangle LeftFade, Rectangle RightFade) BuildShelfHost(StackPanel sectionHost, TextBlock heading, StackPanel row)
+    {
+        var scroller = new ScrollViewer
+        {
+            HorizontalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            Content = row,
+        };
+        var leftFade = new Rectangle
+        {
+            Width = 36,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            IsHitTestVisible = false,
+            Opacity = 0,
+        };
+        var rightFade = new Rectangle
+        {
+            Width = 84,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            IsHitTestVisible = false,
+            Opacity = 0,
+        };
+        leftFade.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
+        rightFade.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
+
+        void Sync()
+        {
+            var canScroll = scroller.ScrollableWidth > 4;
+            leftFade.Opacity = canScroll && scroller.HorizontalOffset > 4 ? 1 : 0;
+            rightFade.Opacity = canScroll && scroller.HorizontalOffset < scroller.ScrollableWidth - 4 ? 1 : 0;
+        }
+        scroller.ViewChanged += (_, _) => Sync();
+        scroller.SizeChanged += (_, _) => Sync();
+        row.SizeChanged += (_, _) => Sync();
+
+        var container = new Grid();
+        container.Children.Add(scroller);
+        container.Children.Add(leftFade);
+        container.Children.Add(rightFade);
+
+        sectionHost.Children.Add(heading);
+        sectionHost.Children.Add(container);
+        return (scroller, leftFade, rightFade);
+    }
+
+    void UpdateShelfFades()
+    {
+        void PaintFade(Rectangle left, Rectangle right, ScrollViewer sv)
+        {
+            var bg = palette.Background;
+            var clear = Color.FromArgb(0, bg.R, bg.G, bg.B);
+            var mid = Color.FromArgb(0xC8, bg.R, bg.G, bg.B);
+
+            var rGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+            rGrad.GradientStops.Add(new GradientStop { Color = clear, Offset = 0 });
+            rGrad.GradientStops.Add(new GradientStop { Color = mid, Offset = 0.65 });
+            rGrad.GradientStops.Add(new GradientStop { Color = bg, Offset = 1 });
+            right.Fill = rGrad;
+
+            var lGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+            lGrad.GradientStops.Add(new GradientStop { Color = bg, Offset = 0 });
+            lGrad.GradientStops.Add(new GradientStop { Color = clear, Offset = 1 });
+            left.Fill = lGrad;
+
+            var canScroll = sv.ScrollableWidth > 4;
+            left.Opacity = canScroll && sv.HorizontalOffset > 4 ? 1 : 0;
+            right.Opacity = canScroll && sv.HorizontalOffset < sv.ScrollableWidth - 4 ? 1 : 0;
+        }
+
+        PaintFade(continueLeftFade, continueRightFade, continueScroller);
+        PaintFade(upNextLeftFade, upNextRightFade, upNextScroller);
+    }
 
     void BuildGrid()
     {
@@ -193,28 +278,10 @@ public sealed partial class LibraryWindow : Window
         headerPanel.Children.Add(titleBlock);
         headerPanel.Children.Add(filterChipsRow);
 
-        var continueScroller = new ScrollViewer
-        {
-            HorizontalScrollMode = ScrollMode.Enabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollMode = ScrollMode.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            Content = continueRow,
-        };
-        continueSection.Children.Add(continueHeading);
-        continueSection.Children.Add(continueScroller);
+        (continueScroller, continueLeftFade, continueRightFade) = BuildShelfHost(continueSection, continueHeading, continueRow);
         headerPanel.Children.Add(continueSection);
 
-        var upNextScroller = new ScrollViewer
-        {
-            HorizontalScrollMode = ScrollMode.Enabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollMode = ScrollMode.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            Content = upNextRow,
-        };
-        upNextSection.Children.Add(upNextHeading);
-        upNextSection.Children.Add(upNextScroller);
+        (upNextScroller, upNextLeftFade, upNextRightFade) = BuildShelfHost(upNextSection, upNextHeading, upNextRow);
         headerPanel.Children.Add(upNextSection);
 
         allBooksHeader.Children.Add(dividerHost);
@@ -272,9 +339,9 @@ public sealed partial class LibraryWindow : Window
 
     void BuildTopBar()
     {
-        topBar.Children.Add(barBackdrop);
         topBar.Children.Add(dragArea);
         topBar.Children.Add(compactTitle);
+        topBar.Children.Add(barDivider);
 
         var row = new Grid { Margin = new Thickness(16, 12, 16, 0), VerticalAlignment = VerticalAlignment.Top, Height = 48 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -331,27 +398,28 @@ public sealed partial class LibraryWindow : Window
     void UpdatePassThrough()
     {
         var controls = new List<FrameworkElement> { leftPill, actionsPill, searchPill.Pill };
-        if (sidebar.Visibility == Visibility.Visible) controls.Add(sidebar);
+        if (sidebarOpen) controls.Add(sidebar);
         if (modalCard.Visibility == Visibility.Visible) controls.Add(modalCard);
         Look.PassThrough(this, controls);
     }
 
     void UpdateBarOnScroll(double offset)
     {
-        var t = Math.Clamp((offset - 32) / 42, 0, 1);
-        barBackdrop.Opacity = t;
+        var t = Math.Clamp((offset - 24) / 38, 0, 1);
         compactTitle.Opacity = t;
-        topFade.Opacity = 1 - t * 0.7;
+        barDivider.Opacity = t * 0.65;
+        scrollTopFade.Opacity = t;
     }
 
     // MARK: Theme
 
     void ApplyTheme()
     {
-        palette = Palette.For(root);
+        palette = Palette.For(root, settings.Theme);
         var p = palette;
 
         root.Background = Look.Brush(p.Background);
+        topBar.Background = Look.Brush(p.Background);
         grid.Background = Look.Brush(Colors.Transparent);
         largeTitle.Foreground = Look.Brush(p.Text);
         syncStatus.Foreground = Look.Brush(p.Secondary);
@@ -361,20 +429,19 @@ public sealed partial class LibraryWindow : Window
         compactTitle.Foreground = Look.Brush(p.Text);
         emptyTitle.Foreground = Look.Brush(p.Text);
         emptySubtitle.Foreground = Look.Brush(p.Secondary);
+        barDivider.Fill = Look.Brush(p.Divider);
         dividerHost.Child = Look.SoftDivider(p);
-
-        barBackdrop.Background = Look.GlassBrush(p.BarTint, Color.FromArgb(0xF0, p.BarTint.R, p.BarTint.G, p.BarTint.B), p.Dark, opacity: p.Dark ? 0.68 : 0.78);
 
         var fade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
         fade.GradientStops.Add(new GradientStop { Color = p.Background, Offset = 0 });
-        fade.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xCC, p.Background.R, p.Background.G, p.Background.B), Offset = 0.55 });
         fade.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, p.Background.R, p.Background.G, p.Background.B), Offset = 1 });
-        topFade.Background = fade;
+        scrollTopFade.Background = fade;
 
         Look.PaintPill(leftPill, p);
         Look.PaintPill(actionsPill, p);
         searchPill.ApplyTheme(p);
         UpdateTopIcons();
+        UpdateShelfFades();
         PaintOverlays();
         Look.PaintCaptionButtons(this, p);
 
@@ -463,7 +530,7 @@ public sealed partial class LibraryWindow : Window
             MaxWidth = 540,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(32, 96, 32, 32),
+            Margin = new Thickness(32, 32, 32, 32),
         };
         card.Children.Add(new TextBlock
         {
@@ -553,7 +620,6 @@ public sealed partial class LibraryWindow : Window
         body.Children.Clear();
         body.Children.Add(new ScrollViewer { Content = card });
         resumePill.Visibility = Visibility.Collapsed;
-        letterIndexHost.Visibility = Visibility.Collapsed;
     }
 
     Button ActionPillButton(string text, bool primary)
@@ -602,6 +668,7 @@ public sealed partial class LibraryWindow : Window
             body.Children.Clear();
             body.Children.Add(grid);
             body.Children.Add(emptyState);
+            body.Children.Add(scrollTopFade);
         }
         if (library is null) return;
 
@@ -622,7 +689,6 @@ public sealed partial class LibraryWindow : Window
             _ => library.Books,
         };
 
-        // Apply popover filters.
         if (filterStatus == "unread") books = books.Where(b => b.Latest is null);
         else if (filterStatus == "reading") books = books.Where(b => b.IsInProgress);
         else if (filterStatus == "read") books = books.Where(b => b.IsFinished);
@@ -641,7 +707,6 @@ public sealed partial class LibraryWindow : Window
             });
         }
 
-        // Apply sort (Continue Reading, Up Next, and Reading Lists preserve their natural order).
         var preserveOrder = section is "continue" or "upnext" || section.StartsWith("list:", StringComparison.Ordinal);
         var list = preserveOrder ? books.ToList() : SortBooks(books);
 
@@ -662,9 +727,8 @@ public sealed partial class LibraryWindow : Window
         RebuildShelves();
         UpdateResumePill();
         UpdateTopIcons();
-        if (sidebar.Visibility == Visibility.Visible) BuildSidebarRows();
+        if (sidebarOpen) BuildSidebarRows();
 
-        // Empty state.
         if (list.Count == 0)
         {
             emptyTitle.Text = query.Length > 0 ? $"No results for “{query}”" : $"No {title}";
@@ -676,11 +740,9 @@ public sealed partial class LibraryWindow : Window
             emptyState.Visibility = Visibility.Collapsed;
         }
 
-        // Fast path: same books in the same order — redraw only changed cells without resetting scroll.
         if (!userAction && list.Count == shown.Count && !list.Where((b, i) => !ReferenceEquals(b, shown[i])).Any())
         {
             foreach (var book in changed) Refresh(book);
-            RebuildLetterIndex();
             return;
         }
 
@@ -689,8 +751,6 @@ public sealed partial class LibraryWindow : Window
         shown = list;
         grid.ItemsSource = list;
         foreach (var book in list.Where(selected.Contains)) grid.SelectedItems.Add(book);
-        RebuildLetterIndex();
-        UpdateGridPadding();
 
         if (offset > 0)
         {
@@ -719,7 +779,6 @@ public sealed partial class LibraryWindow : Window
     };
 
     bool DefaultAscending(string sort) => sort == "title";
-
     bool IsAscending => settings.SortAscending ?? DefaultAscending(settings.SortOrder);
 
     List<LibraryBook> SortBooks(IEnumerable<LibraryBook> books)
@@ -770,14 +829,7 @@ public sealed partial class LibraryWindow : Window
 
         allBooksHeader.Visibility = cont.Count > 0 || next.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         dividerHost.Child = Look.SoftDivider(palette);
-    }
-
-    void UpdateGridPadding()
-    {
-        var hasIndex = letterIndexHost.Visibility == Visibility.Visible;
-        var left = hasIndex && settings.IndexOnLeft ? 38.0 : 20.0;
-        var right = hasIndex && !settings.IndexOnLeft ? 36.0 : 20.0;
-        grid.Padding = new Thickness(left, 0, right, 96);
+        DispatcherQueue.TryEnqueue(UpdateShelfFades);
     }
 
     ScrollViewer? scroller;
@@ -898,7 +950,6 @@ public sealed partial class LibraryWindow : Window
     {
         var menu = new MenuFlyout();
 
-        // Sort By submenu.
         var sortSub = new MenuFlyoutSubItem { Text = "Sort By", Icon = new FontIcon { Glyph = "\uE8CB" } };
         foreach (var (key, label) in new[]
                  {
@@ -925,7 +976,6 @@ public sealed partial class LibraryWindow : Window
         sortSub.Items.Add(descItem);
         menu.Items.Add(sortSub);
 
-        // Cover Size.
         menu.Items.Add(new MenuFlyoutSeparator());
         var larger = new MenuFlyoutItem { Text = "Larger Covers", Icon = new FontIcon { Glyph = "\uE8A3" }, KeyboardAcceleratorTextOverride = "Ctrl++" };
         larger.Click += (_, _) => Zoom(1.15);
@@ -934,31 +984,26 @@ public sealed partial class LibraryWindow : Window
         menu.Items.Add(larger);
         menu.Items.Add(smaller);
 
-        // View Toggles.
         menu.Items.Add(new MenuFlyoutSeparator());
         var titles = new ToggleMenuFlyoutItem { Text = "Show Titles", IsChecked = settings.ShowTitles };
         titles.Click += (_, _) => { settings.ShowTitles = titles.IsChecked; settings.Save(); RefreshVisibleCells(); };
-        var indexLeft = new ToggleMenuFlyoutItem { Text = "Index on Left", IsChecked = settings.IndexOnLeft };
-        indexLeft.Click += (_, _) => { settings.IndexOnLeft = indexLeft.IsChecked; settings.Save(); RebuildLetterIndex(); UpdateGridPadding(); };
         menu.Items.Add(titles);
-        menu.Items.Add(indexLeft);
 
-        // Appearance (System / Light / Dark).
+        // Appearance: System / Light / Charcoal (Notion dark) / Dark (Black).
         var themeSub = new MenuFlyoutSubItem { Text = "Appearance", Icon = new FontIcon { Glyph = "\uE793" } };
-        foreach (var (key, label) in new[] { ("system", "System"), ("light", "Light"), ("dark", "Dark") })
+        foreach (var (key, label) in new[] { ("system", "System"), ("light", "Light"), ("charcoal", "Charcoal"), ("dark", "Black") })
         {
             var item = new RadioMenuFlyoutItem { Text = label, GroupName = "theme", IsChecked = settings.Theme == key };
             item.Click += (_, _) =>
             {
                 settings.Theme = key;
                 settings.Save();
-                Look.NotifyThemeChanged(Look.ParseTheme(key));
+                Look.NotifyThemeChanged(key);
             };
             themeSub.Items.Add(item);
         }
         menu.Items.Add(themeSub);
 
-        // Maintenance & Settings.
         menu.Items.Add(new MenuFlyoutSeparator());
         var rescan = new MenuFlyoutItem { Text = "Rescan Library", Icon = new FontIcon { Glyph = "\uE72C" }, KeyboardAcceleratorTextOverride = "F5" };
         rescan.Click += (_, _) => _ = library?.ReloadAsync();

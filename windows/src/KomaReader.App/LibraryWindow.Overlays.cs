@@ -1,10 +1,10 @@
+using System.Numerics;
 using KomaReader.Core;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.UI;
@@ -12,16 +12,19 @@ using Windows.UI;
 namespace KomaReader.App;
 
 /// <summary>
-/// Library overlays matching iPadOS: full-height frosted sidebar with count pills,
-/// floating inverted Resume pill, vertical Letter Index scrubber with floating bubble,
-/// Filter popover, Reading Stats modal, and Book Info modal.
+/// Library overlays: animated slide-in/slide-out full-height frosted sidebar with count pills,
+/// floating inverted Resume pill, Filter popover, Reading Stats modal, and Book Info modal.
 /// </summary>
 public sealed partial class LibraryWindow
 {
-    // Full-height frosted sidebar overlay (matches SidebarOverlay.swift).
+    const float SidebarHiddenX = -312f;
+
+    // Animated slide-over sidebar + smooth dimmed backdrop.
     readonly Border dimmer = new()
     {
-        Background = Look.Brush(Color.FromArgb(0x47, 0, 0, 0)),
+        Background = Look.Brush(Color.FromArgb(0x52, 0, 0, 0)),
+        Opacity = 0,
+        IsHitTestVisible = false,
         Visibility = Visibility.Collapsed,
     };
     readonly Border sidebar = new()
@@ -30,8 +33,13 @@ public sealed partial class LibraryWindow
         HorizontalAlignment = HorizontalAlignment.Left,
         VerticalAlignment = VerticalAlignment.Stretch,
         BorderThickness = new Thickness(0, 0, 1, 0),
+        Translation = new Vector3(SidebarHiddenX, 0, 0),
+        IsHitTestVisible = false,
         Visibility = Visibility.Collapsed,
     };
+    readonly DispatcherTimer sidebarHideTimer = new() { Interval = TimeSpan.FromMilliseconds(280) };
+    bool sidebarOpen;
+
     readonly TextBlock sidebarTitle = new()
     {
         Text = "Library",
@@ -44,12 +52,12 @@ public sealed partial class LibraryWindow
     PillButton sidebarCloseBtn = null!;
     readonly StackPanel sidebarRows = new() { Spacing = 1, Padding = new Thickness(0, 0, 0, 24) };
 
-    // Floating inverted Resume pill (bottom-right, matches ResumeButton in RootView.swift).
+    // Floating inverted Resume pill (bottom-right, clear of the scrollbar).
     readonly Border resumePill = new()
     {
         HorizontalAlignment = HorizontalAlignment.Right,
         VerticalAlignment = VerticalAlignment.Bottom,
-        Margin = new Thickness(0, 0, 34, 24),
+        Margin = new Thickness(0, 0, 26, 24),
         Height = 52,
         CornerRadius = new CornerRadius(26),
         Padding = new Thickness(18, 0, 20, 0),
@@ -59,38 +67,6 @@ public sealed partial class LibraryWindow
     readonly TextBlock resumeHeading = new() { Text = "Resume", FontSize = 14.5, FontWeight = FontWeights.SemiBold, FontFamily = Look.Font };
     readonly TextBlock resumeTitle = new() { FontSize = 12, FontFamily = Look.Font, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200, Opacity = 0.85 };
     LibraryBook? resumeBook;
-
-    // Vertical Letter Index scrubber along right (or left) edge (matches LetterIndex in LibraryGridView.swift).
-    readonly Grid letterIndexHost = new()
-    {
-        Width = 26,
-        HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Stretch,
-        Margin = new Thickness(0, 82, 2, 16),
-        Background = Look.Brush(Colors.Transparent),
-        Visibility = Visibility.Collapsed,
-    };
-    readonly StackPanel letterStrip = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-    readonly Canvas letterBubbleLayer = new() { IsHitTestVisible = false };
-    readonly Border letterBubble = new()
-    {
-        Width = 62,
-        Height = 62,
-        CornerRadius = new CornerRadius(31),
-        BorderThickness = new Thickness(1),
-        Visibility = Visibility.Collapsed,
-    };
-    readonly TextBlock letterBubbleText = new()
-    {
-        FontSize = 30,
-        FontWeight = FontWeights.SemiBold,
-        FontFamily = Look.DisplayFont,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-    List<(string Key, LibraryBook Anchor)> letterAnchors = [];
-    bool scrubbingIndex;
-    string? activeIndexKey;
 
     // Reusable centered modal overlay for Reading Stats and Book Info.
     readonly Border modalBackdrop = new()
@@ -112,6 +88,17 @@ public sealed partial class LibraryWindow
 
     void BuildOverlays()
     {
+        // Smooth compositor slide & fade transitions for the sidebar overlay.
+        sidebar.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(260) };
+        dimmer.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(220) };
+        sidebarHideTimer.Tick += (_, _) =>
+        {
+            sidebarHideTimer.Stop();
+            if (sidebarOpen) return;
+            sidebar.Visibility = Visibility.Collapsed;
+            dimmer.Visibility = Visibility.Collapsed;
+        };
+
         // Sidebar shell.
         var sidebarGrid = new Grid();
         sidebarGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -160,88 +147,78 @@ public sealed partial class LibraryWindow
             e.Handled = true;
         };
 
-        // Letter index strip + floating bubble.
-        letterIndexHost.Children.Add(letterStrip);
-        letterBubble.Child = letterBubbleText;
-        letterBubbleLayer.Children.Add(letterBubble);
-        letterIndexHost.PointerPressed += (s, e) =>
-        {
-            if (!e.GetCurrentPoint(letterIndexHost).Properties.IsLeftButtonPressed) return;
-            scrubbingIndex = true;
-            letterIndexHost.CapturePointer(e.Pointer);
-            ScrubLetterIndex(e.GetCurrentPoint(letterIndexHost).Position.Y);
-            e.Handled = true;
-        };
-        letterIndexHost.PointerMoved += (s, e) =>
-        {
-            if (!scrubbingIndex) return;
-            ScrubLetterIndex(e.GetCurrentPoint(letterIndexHost).Position.Y);
-            e.Handled = true;
-        };
-        letterIndexHost.PointerReleased += (s, e) =>
-        {
-            if (!scrubbingIndex) return;
-            scrubbingIndex = false;
-            letterIndexHost.ReleasePointerCapture(e.Pointer);
-            activeIndexKey = null;
-            letterBubble.Visibility = Visibility.Collapsed;
-            e.Handled = true;
-        };
-        letterIndexHost.PointerCaptureLost += (_, _) =>
-        {
-            scrubbingIndex = false;
-            activeIndexKey = null;
-            letterBubble.Visibility = Visibility.Collapsed;
-        };
-
-        // Modal backdrop dismiss.
         modalBackdrop.Tapped += (_, _) => CloseModal();
     }
 
     void PaintOverlays()
     {
         var p = palette;
-        sidebar.Background = Look.GlassBrush(p.SidebarTint, p.SidebarFallback, p.Dark, opacity: p.Dark ? 0.85 : 0.88);
+        sidebar.Background = Look.GlassBrush(p.SidebarTint, p.SidebarFallback, p.Dark, opacity: p.Dark ? 0.88 : 0.88);
         sidebar.BorderBrush = Look.Brush(p.PillBorder);
         sidebarTitle.Foreground = Look.Brush(p.Text);
         sidebarCloseBtn.ApplyTheme(p);
         sidebarCloseBtn.SetIcon(Look.SidebarIcon(18, p.Text));
         BuildSidebarRows();
 
-        // Inverted high-contrast Resume pill (black in light mode, white in dark mode).
         resumePill.Background = Look.Brush(p.Text);
         resumeIcon.Content = Look.BookFillIcon(20, p.OnAccent);
         resumeHeading.Foreground = Look.Brush(p.OnAccent);
         resumeTitle.Foreground = Look.Brush(p.OnAccent);
 
-        Look.PaintPill(letterBubble, p);
-        letterBubbleText.Foreground = Look.Brush(p.Text);
-        RebuildLetterIndex();
-
         modalCard.Background = Look.Brush(p.PanelFill);
         modalCard.BorderBrush = Look.Brush(p.PanelBorder);
     }
 
-    // MARK: Sidebar
+    // MARK: Animated Sidebar
 
     void ToggleSidebar()
     {
-        if (sidebar.Visibility == Visibility.Visible) CloseSidebar();
+        if (sidebarOpen) CloseSidebar();
         else OpenSidebar();
     }
 
     void OpenSidebar()
     {
+        sidebarHideTimer.Stop();
+        sidebarOpen = true;
         BuildSidebarRows();
-        dimmer.Visibility = Visibility.Visible;
-        sidebar.Visibility = Visibility.Visible;
+
+        var wasHidden = sidebar.Visibility != Visibility.Visible;
+        if (wasHidden)
+        {
+            // Place off-screen before making visible so the compositor animates cleanly from left to 0.
+            sidebar.TranslationTransition = null;
+            sidebar.Translation = new Vector3(SidebarHiddenX, 0, 0);
+            dimmer.OpacityTransition = null;
+            dimmer.Opacity = 0;
+            dimmer.Visibility = Visibility.Visible;
+            sidebar.Visibility = Visibility.Visible;
+            sidebar.UpdateLayout();
+            sidebar.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(260) };
+            dimmer.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(220) };
+        }
+
+        sidebar.IsHitTestVisible = true;
+        dimmer.IsHitTestVisible = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!sidebarOpen) return;
+            sidebar.Translation = Vector3.Zero;
+            dimmer.Opacity = 1;
+        });
         UpdatePassThrough();
     }
 
     void CloseSidebar()
     {
-        dimmer.Visibility = Visibility.Collapsed;
-        sidebar.Visibility = Visibility.Collapsed;
+        if (!sidebarOpen) return;
+        sidebarOpen = false;
+        sidebar.IsHitTestVisible = false;
+        dimmer.IsHitTestVisible = false;
+        sidebar.Translation = new Vector3(SidebarHiddenX, 0, 0);
+        dimmer.Opacity = 0;
+        sidebarHideTimer.Stop();
+        sidebarHideTimer.Start();
         UpdatePassThrough();
     }
 
@@ -333,12 +310,10 @@ public sealed partial class LibraryWindow
             sidebarRows.Children.Add(btn);
         }
 
-        // Primary group.
         AddRow("all", "All Books", "\uE8F1", all.Count);
         AddRow("continue", "Continue Reading", "\uE768", contCount);
         AddRow("upnext", "Up Next", "\uE893", upNextCount);
 
-        // Status group.
         AddSectionHeader("Status");
         AddRow("unread", "Unread", "\uE7C3", unreadCount);
         AddRow("reading", "Reading", "\uE736", readingCount);
@@ -346,7 +321,6 @@ public sealed partial class LibraryWindow
         AddRow("favorites", "Favorites", "\uEB51", favCount);
         AddRow("bookmarked", "Bookmarked", "\uE8A4", markCount);
 
-        // Synced Reading Lists (lists.json).
         var readingLists = library?.Lists?.Shown.Where(l => l.Kind == "reading").ToList() ?? [];
         if (readingLists.Count > 0)
         {
@@ -355,7 +329,6 @@ public sealed partial class LibraryWindow
                 AddRow($"list:{list.Id}", list.Name, "\uE8FD", list.BookIds?.Count ?? 0);
         }
 
-        // Synced Tags (tags.json & book tags).
         var tags = library?.TagSummary() ?? [];
         if (tags.Count > 0)
         {
@@ -364,7 +337,6 @@ public sealed partial class LibraryWindow
                 AddRow($"tag:{name}", name, "\uE8EC", count);
         }
 
-        // Footer actions.
         sidebarRows.Children.Add(new Rectangle
         {
             Height = 1,
@@ -394,105 +366,6 @@ public sealed partial class LibraryWindow
         }
         resumeTitle.Text = last.Title;
         resumePill.Visibility = Visibility.Visible;
-    }
-
-    // MARK: Letter Index Scrubber
-
-    void RebuildLetterIndex()
-    {
-        letterStrip.Children.Clear();
-        letterAnchors.Clear();
-
-        var allowIndex = settings.SortOrder == "title"
-            && string.IsNullOrWhiteSpace(searchPill.Text)
-            && section is not ("continue" or "upnext")
-            && !section.StartsWith("list:", StringComparison.Ordinal)
-            && shown.Count > 24;
-
-        if (!allowIndex)
-        {
-            letterIndexHost.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var book in shown)
-        {
-            var key = book.IndexLetter;
-            if (seen.Add(key)) letterAnchors.Add((key, book));
-        }
-
-        if (letterAnchors.Count <= 1)
-        {
-            letterIndexHost.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        letterIndexHost.HorizontalAlignment = settings.IndexOnLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        letterIndexHost.Margin = settings.IndexOnLeft ? new Thickness(4, 82, 0, 16) : new Thickness(0, 82, 2, 16);
-        letterIndexHost.Visibility = Visibility.Visible;
-
-        var availHeight = Math.Max(200, root.ActualHeight - 120);
-        const double minRow = 14;
-        const double maxRow = 18;
-        var slots = CompressIndexSlots(letterAnchors.Select(a => a.Key).ToList(), availHeight, minRow);
-        var rowH = Math.Min(maxRow, availHeight / Math.Max(1, slots.Count));
-        var brush = Look.Brush(palette.Text);
-
-        foreach (var slot in slots)
-        {
-            letterStrip.Children.Add(new TextBlock
-            {
-                Text = slot ?? "•",
-                FontSize = slot is null ? 8 : 10.5,
-                FontWeight = FontWeights.SemiBold,
-                FontFamily = Look.Font,
-                Foreground = brush,
-                Height = rowH,
-                Width = 20,
-                TextAlignment = TextAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
-    }
-
-    static List<string?> CompressIndexSlots(List<string> keys, double height, double minRow)
-    {
-        var fits = (int)(height / minRow);
-        if (keys.Count <= fits || fits < 3) return keys.Cast<string?>().ToList();
-        var count = fits % 2 == 1 ? fits : fits - 1;
-        var letters = (count + 1) / 2;
-        var result = new List<string?>(count);
-        for (var i = 0; i < letters; i++)
-        {
-            var idx = letters == 1 ? 0 : (int)Math.Round((double)i * (keys.Count - 1) / (letters - 1));
-            if (i > 0) result.Add(null);
-            result.Add(keys[idx]);
-        }
-        return result;
-    }
-
-    void ScrubLetterIndex(double y)
-    {
-        if (letterAnchors.Count == 0 || letterStrip.ActualHeight <= 0) return;
-        var top = (letterIndexHost.ActualHeight - letterStrip.ActualHeight) / 2;
-        var frac = Math.Clamp((y - top) / Math.Max(1, letterStrip.ActualHeight), 0, 1);
-        var index = Math.Clamp((int)Math.Floor(frac * letterAnchors.Count), 0, letterAnchors.Count - 1);
-        var (key, anchor) = letterAnchors[index];
-
-        letterBubbleText.Text = key;
-        letterBubble.Visibility = Visibility.Visible;
-        var hostOrigin = letterIndexHost.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, 0));
-        var bx = settings.IndexOnLeft ? hostOrigin.X + letterIndexHost.ActualWidth + 14 : hostOrigin.X - letterBubble.Width - 14;
-        var by = Math.Clamp(hostOrigin.Y + y - letterBubble.Height / 2, 80, Math.Max(80, root.ActualHeight - letterBubble.Height - 20));
-        Canvas.SetLeft(letterBubble, bx);
-        Canvas.SetTop(letterBubble, by);
-
-        if (key != activeIndexKey)
-        {
-            activeIndexKey = key;
-            grid.ScrollIntoView(anchor, ScrollIntoViewAlignment.Leading);
-        }
     }
 
     // MARK: Filter Popover & Active Chips

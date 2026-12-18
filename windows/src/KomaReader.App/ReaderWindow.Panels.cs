@@ -383,14 +383,14 @@ public sealed partial class ReaderWindow
         panel.Children.Add(Look.SoftDivider(p));
         panel.Children.Add(new TextBlock { Text = "Controls Appearance", FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Look.Brush(p.Secondary) });
         var themeChoice = new MonoChoiceBar<string>(
-            new[] { ("system", "System"), ("light", "Light"), ("dark", "Dark") },
+            new[] { ("system", "System"), ("light", "Light"), ("charcoal", "Charcoal"), ("dark", "Black") },
             library.Settings.Theme,
             p,
             v =>
             {
                 library.Settings.Theme = v;
                 library.Settings.Save();
-                Look.NotifyThemeChanged(Look.ParseTheme(v));
+                Look.NotifyThemeChanged(v);
                 close();
             });
         panel.Children.Add(themeChoice.Root);
