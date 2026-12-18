@@ -25,6 +25,26 @@ public sealed class LibraryBook(ScannedBook file, string bookId, BookRecord? rec
         : 0;
 
     public bool IsFavorite => Record?.Flags?.Favorite == true;
+
+    public bool IsBookmarked => Record?.Flags?.Bookmarked == true;
+
+    public bool HasBookmarks => IsBookmarked || Record?.PageBookmarks?.Pages.Count > 0;
+
+    public IReadOnlyList<string> Tags => (IReadOnlyList<string>?)Record?.Tags?.Value ?? Array.Empty<string>();
+
+    public int? Rating => Record?.Rating?.Value;
+
+    public string? Series => Record?.Metadata?.Series ?? Record?.Online?.Values?.Series;
+
+    public string? Author => Record?.Metadata?.Writers?.FirstOrDefault() ?? Record?.Online?.Values?.Writers?.FirstOrDefault();
+
+    public string? Publisher => Record?.Metadata?.Publisher ?? Record?.Online?.Values?.Publisher;
+
+    public int? PageCount => Latest?.Progress.PageCount;
+
+    public DateTimeOffset? LastReadAt => Latest?.Progress.UpdatedAt;
+
+    public string IndexLetter => IndexKey.Of(Title);
 }
 
 public static class LibraryBooks

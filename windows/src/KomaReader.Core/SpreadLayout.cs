@@ -10,6 +10,9 @@ public readonly record struct DisplayPage(int Page, DisplayPage.Part Half = Disp
     public override string ToString() => Half switch { Part.Left => $"{Page}L", Part.Right => $"{Page}R", _ => $"{Page}" };
 }
 
+/// <summary>Where an image sits in a two-page spread: a left page, a right page, or both (an image holding two pages).</summary>
+public enum PageSide { Left, Right, Both }
+
 /// <summary>
 /// Which pages share the screen, the same as the iPad app's <c>SpreadLayout</c>, so a book
 /// pairs its pages the same way (and its crops and bookmarks land on the same sides) on both.
@@ -101,6 +104,38 @@ public static class SpreadLayout
             if (shown.Count == 1) alone.Add(shown[0]);
         }
         return (hidden, table.Joined.ToHashSet(), alone);
+    }
+
+    /// <summary>
+    /// The side each image sits on as the two-page layout shows it (the iPad's
+    /// <c>pageSides</c>): pairs put the first page in reading order on the left (on the right
+    /// in right-to-left books), the cover sits on the right (left), wide images hold both
+    /// sides, and any other page on its own sits where the first page of a pair would. Hidden
+    /// images keep the first side.
+    /// </summary>
+    public static PageSide[] PageSides(int pageCount, bool rightToLeft, Func<int, bool> isWide,
+        IReadOnlySet<int>? hidden = null, IReadOnlySet<int>? joined = null, IReadOnlySet<int>? alone = null)
+    {
+        var first = rightToLeft ? PageSide.Right : PageSide.Left;
+        var second = rightToLeft ? PageSide.Left : PageSide.Right;
+        var sides = Enumerable.Repeat(first, Math.Max(0, pageCount)).ToArray();
+        var shown = Enumerable.Range(0, Math.Max(0, pageCount)).Where(p => hidden is null || !hidden.Contains(p)).Select(p => new DisplayPage(p)).ToList();
+        var pairs = Spreads(shown, twoPage: true, isWide, joined, alone);
+        for (var index = 0; index < pairs.Count; index++)
+        {
+            var spread = pairs[index];
+            if (spread.Count == 2)
+            {
+                sides[spread[0].Page] = first;
+                sides[spread[1].Page] = second;
+            }
+            else if (spread.Count == 1)
+            {
+                var page = spread[0].Page;
+                sides[page] = isWide(page) ? PageSide.Both : index == 0 ? second : first;
+            }
+        }
+        return sides;
     }
 
     /// <summary>The first screen that shows any part of image <paramref name="page"/>.</summary>
