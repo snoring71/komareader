@@ -28,7 +28,6 @@ namespace KomaReader.App;
 public sealed partial class ReaderWindow
 {
     readonly Grid chrome = new() { Opacity = 0, IsHitTestVisible = false };
-    readonly Border dragArea = new() { Background = Look.Brush(Colors.Transparent), Height = 52, VerticalAlignment = VerticalAlignment.Top };
     readonly DispatcherTimer hideAnnouncement = new() { Interval = TimeSpan.FromMilliseconds(1400) };
 
     readonly List<(Border Pill, Border ShadowHost, Rectangle Mask, double Radius)> readerPills = [];
@@ -135,8 +134,6 @@ public sealed partial class ReaderWindow
         var p = chromePalette = Palette.For(root, library.Settings.Theme);
         chrome.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) };
 
-        chrome.Children.Add(dragArea);
-
         // Top-left: circular Close (x) pill.
         closeBtn = new PillButton(Look.CloseIcon(15, p.Text), "Close (Esc)", p, 40);
         closeBtn.Button.Click += (_, _) => Close();
@@ -162,6 +159,7 @@ public sealed partial class ReaderWindow
             Spacing = 10,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 12, 16, 0),
         };
         shareBtn = new PillButton(Look.ShareIcon(18, p.Text), "Copy Current Page", p, 40);
         shareBtn.Button.Click += async (_, _) => await CopyCurrentPageAsync();
@@ -178,7 +176,6 @@ public sealed partial class ReaderWindow
         rightButtonsHost.Children.Add(sharePill);
         rightButtonsHost.Children.Add(fullScreenPill);
         rightButtonsHost.Children.Add(infoPill);
-        UpdateTopRightMargin();
         chrome.Children.Add(rightButtonsHost);
 
         // Second row: 12-item centered translucent glass toolbar pill.
@@ -292,10 +289,6 @@ public sealed partial class ReaderWindow
         chrome.Children.Add(bottomPill);
 
         root.Children.Add(chrome);
-        Look.UseOwnTitleBar(this, dragArea);
-        closePill.SizeChanged += (_, _) => UpdateChromePassThrough();
-        toolbarPill.SizeChanged += (_, _) => UpdateChromePassThrough();
-        rightButtonsHost.SizeChanged += (_, _) => UpdateChromePassThrough();
 
         // Scrubber thumbnail preview card.
         var previewStack = new StackPanel();
@@ -307,11 +300,7 @@ public sealed partial class ReaderWindow
         root.Children.Add(previewLayer);
 
         root.ActualThemeChanged += (_, _) => PaintChrome();
-        root.Loaded += (_, _) =>
-        {
-            PaintChrome();
-            UpdateChromePassThrough();
-        };
+        root.Loaded += (_, _) => PaintChrome();
     }
 
     /// <summary>
@@ -336,34 +325,10 @@ public sealed partial class ReaderWindow
         return host;
     }
 
-    void UpdateTopRightMargin()
-    {
-        var full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
-        rightButtonsHost.Margin = new Thickness(0, 12, full ? 16 : 150, 0);
-        UpdateChromePassThrough();
-    }
-
-    void UpdateChromePassThrough()
-    {
-        if (!chromeShown || PanelOpen || infoOverlay.Visibility == Visibility.Visible)
-        {
-            Look.PassThrough(this, Array.Empty<FrameworkElement>());
-            return;
-        }
-        Look.PassThrough(this, new FrameworkElement[] { closePill, sharePill, fullScreenPill, infoPill, toolbarPill });
-    }
-
-    void PaintReaderCaptionButtons(Color bg)
-    {
-        if (Look.IsLightColor(bg))
-            Look.PaintCaptionButtons(this, Colors.Black, Color.FromArgb(0x99, 0, 0, 0), Color.FromArgb(0x14, 0, 0, 0), Color.FromArgb(0x22, 0, 0, 0));
-        else
-            Look.PaintCaptionButtons(this, Colors.White, Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
-    }
-
     void PaintChrome()
     {
         var p = chromePalette = Palette.For(root, library.Settings.Theme);
+        Look.PaintTitleBar(this, p);
         foreach (var (pill, shadowHost, mask, radius) in readerPills)
         {
             Look.PaintReaderPill(pill, p);
@@ -525,7 +490,6 @@ public sealed partial class ReaderWindow
         chrome.Opacity = shown ? 1 : 0;
         chrome.IsHitTestVisible = shown;
         if (!shown) previewCard.Visibility = Visibility.Collapsed;
-        UpdateChromePassThrough();
     }
 
     void ToggleChrome() => SetChrome(!chromeShown);

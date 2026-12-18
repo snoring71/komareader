@@ -276,8 +276,10 @@ public sealed partial class LibraryWindow
             {
                 stack.Children.Add(new Border
                 {
-                    CornerRadius = new CornerRadius(9),
-                    Padding = new Thickness(7, 1, 7, 1),
+                    Height = 20,
+                    MinWidth = 22,
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(7, 0, 7, 0),
                     Background = Look.Brush(p.CountPill),
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock
@@ -286,6 +288,11 @@ public sealed partial class LibraryWindow
                         FontSize = 11.5,
                         FontWeight = FontWeights.SemiBold,
                         FontFamily = Look.Font,
+                        LineHeight = 12,
+                        LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 0, 1.5),
                         Foreground = Look.Brush(Colors.White),
                     },
                 });
@@ -344,6 +351,7 @@ public sealed partial class LibraryWindow
             Margin = new Thickness(18, 14, 18, 10),
         });
         AddRow("_stats", "Reading Stats…", "\uE9D2", null, () => { CloseSidebar(); ShowStatsModal(); });
+        AddRow("_covers", "Cover Appearance…", "\uE790", null, () => { CloseSidebar(); ShowCoverAppearanceModal(); });
         AddRow("_setup", "Library Folders…", "\uE8B7", null, () => { CloseSidebar(); ShowSetup(); });
     }
 
@@ -618,6 +626,204 @@ public sealed partial class LibraryWindow
         actions.Children.Add(readBtn);
         actions.Children.Add(exploreBtn);
         panel.Children.Add(actions);
+
+        ShowModal(panel);
+    }
+
+    /// <summary>
+    /// Cover Appearance modal matching iOS SettingsView / CoverStyle:
+    /// Cover Shadow on/off toggle, strength slider (0–100%), four shadow directions
+    /// (All Around, Below, Below Right, Below Left), cover shape, and rounded corners.
+    /// </summary>
+    void ShowCoverAppearanceModal()
+    {
+        var p = palette;
+        var panel = new StackPanel { Spacing = 16, Width = 440, RequestedTheme = root.ActualTheme };
+
+        var top = new Grid();
+        top.Children.Add(new TextBlock
+        {
+            Text = "Cover Appearance",
+            FontSize = 20,
+            FontWeight = FontWeights.Bold,
+            FontFamily = Look.DisplayFont,
+            Foreground = Look.Brush(p.Text),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var close = new PillButton(Look.CloseIcon(14, p.Text), "Close", p, 34);
+        close.Button.HorizontalAlignment = HorizontalAlignment.Right;
+        close.Button.Click += (_, _) => CloseModal();
+        top.Children.Add(close.Button);
+        panel.Children.Add(top);
+
+        var syncing = false;
+        var lastNonZeroShadow = ShadowStrength > 0.001 ? ShadowStrength : 0.35;
+
+        var strengthValueLabel = new TextBlock
+        {
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            FontFamily = Look.Font,
+            Foreground = Look.Brush(p.Text),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var strengthSlider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            StepFrequency = 5,
+            Value = Math.Round(ShadowStrength * 100),
+            IsThumbToolTipEnabled = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var directionSection = new StackPanel { Spacing = 8 };
+        MonoToggleRow shadowToggle = null!;
+        MonoChoiceBar<string> directionChoice = null!;
+        MonoChoiceBar<string> shapeChoice = null!;
+        MonoToggleRow roundedToggle = null!;
+
+        void SyncShadowControls(double strength)
+        {
+            var on = strength > 0.001;
+            strengthValueLabel.Text = on ? $"{Math.Round(strength * 100):0}%" : "Off";
+            directionSection.Opacity = on ? 1.0 : 0.4;
+            directionSection.IsHitTestVisible = on;
+        }
+
+        shadowToggle = new MonoToggleRow("Cover Shadow", ShadowStrength > 0.001, p, on =>
+        {
+            if (syncing) return;
+            syncing = true;
+            var next = on ? lastNonZeroShadow : 0.0;
+            settings.CoverShadow = next;
+            settings.Save();
+            strengthSlider.Value = Math.Round(next * 100);
+            SyncShadowControls(next);
+            syncing = false;
+            RefreshVisibleCells();
+        });
+        panel.Children.Add(shadowToggle.Root);
+
+        var strengthSection = new StackPanel { Spacing = 4 };
+        var strengthHeader = new Grid();
+        strengthHeader.Children.Add(new TextBlock
+        {
+            Text = "Shadow Strength",
+            FontSize = 13,
+            FontWeight = FontWeights.Medium,
+            FontFamily = Look.Font,
+            Foreground = Look.Brush(p.Secondary),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        strengthHeader.Children.Add(strengthValueLabel);
+        strengthSection.Children.Add(strengthHeader);
+        strengthSlider.ValueChanged += (_, _) =>
+        {
+            if (syncing) return;
+            syncing = true;
+            var s = Math.Round(strengthSlider.Value) / 100.0;
+            if (s > 0.001) lastNonZeroShadow = s;
+            settings.CoverShadow = s;
+            settings.Save();
+            shadowToggle.IsOn = s > 0.001;
+            SyncShadowControls(s);
+            syncing = false;
+            RefreshVisibleCells();
+        };
+        strengthSection.Children.Add(strengthSlider);
+        panel.Children.Add(strengthSection);
+
+        directionSection.Children.Add(new TextBlock
+        {
+            Text = "Shadow Direction",
+            FontSize = 13,
+            FontWeight = FontWeights.Medium,
+            FontFamily = Look.Font,
+            Foreground = Look.Brush(p.Secondary),
+        });
+        directionChoice = new MonoChoiceBar<string>(
+            new[]
+            {
+                ("around", "All Around"),
+                ("below", "Below"),
+                ("belowRight", "Below Right"),
+                ("belowLeft", "Below Left"),
+            },
+            ShadowDirection,
+            p,
+            dir =>
+            {
+                settings.CoverShadowDirection = dir;
+                settings.Save();
+                RefreshVisibleCells();
+            });
+        directionSection.Children.Add(directionChoice.Root);
+        SyncShadowControls(ShadowStrength);
+        panel.Children.Add(directionSection);
+
+        panel.Children.Add(Look.SoftDivider(p));
+
+        var shapeSection = new StackPanel { Spacing = 8 };
+        shapeSection.Children.Add(new TextBlock
+        {
+            Text = "Cover Shape",
+            FontSize = 13,
+            FontWeight = FontWeights.Medium,
+            FontFamily = Look.Font,
+            Foreground = Look.Brush(p.Secondary),
+        });
+        shapeChoice = new MonoChoiceBar<string>(
+            new[] { ("comic", "Comic (2:3)"), ("manga", "Manga (B6)") },
+            CoverShapeName,
+            p,
+            shape =>
+            {
+                settings.CoverShape = shape;
+                settings.Save();
+                bitmaps.Clear();
+                ShowGrid(userAction: false, Array.Empty<LibraryBook>());
+            });
+        shapeSection.Children.Add(shapeChoice.Root);
+        panel.Children.Add(shapeSection);
+
+        roundedToggle = new MonoToggleRow("Rounded Corners", UseRoundedCorners, p, on =>
+        {
+            settings.RoundedCorners = on;
+            settings.Save();
+            RefreshVisibleCells();
+        });
+        panel.Children.Add(roundedToggle.Root);
+
+        var footer = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+        var resetBtn = ActionPillButton("Reset to Defaults", primary: false);
+        resetBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        resetBtn.Click += (_, _) =>
+        {
+            syncing = true;
+            settings.CoverShadow = null;
+            settings.CoverShadowDirection = null;
+            settings.CoverShape = null;
+            settings.RoundedCorners = null;
+            settings.Save();
+            var effStrength = ShadowStrength;
+            if (effStrength > 0.001) lastNonZeroShadow = effStrength;
+            shadowToggle.IsOn = effStrength > 0.001;
+            strengthSlider.Value = Math.Round(effStrength * 100);
+            SyncShadowControls(effStrength);
+            directionChoice.SetSelection(ShadowDirection);
+            shapeChoice.SetSelection(CoverShapeName);
+            roundedToggle.IsOn = UseRoundedCorners;
+            syncing = false;
+            bitmaps.Clear();
+            ShowGrid(userAction: false, Array.Empty<LibraryBook>());
+        };
+        var doneBtn = ActionPillButton("Done", primary: true);
+        doneBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        doneBtn.Click += (_, _) => CloseModal();
+        footer.Children.Add(resetBtn);
+        footer.Children.Add(doneBtn);
+        panel.Children.Add(footer);
 
         ShowModal(panel);
     }

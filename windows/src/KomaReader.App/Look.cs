@@ -283,11 +283,25 @@ public static class Look
 
     /// <summary>
     /// Updates a compositor rounded drop shadow using an inset alpha-mask Rectangle behind the content.
-    /// Insetting the mask by 1px prevents any sub-pixel background fringe from peeking around covers.
+    /// Supports the four iPadOS shadow directions ("around", "below", "belowRight", "belowLeft")
+    /// and disables cleanly when strength is 0.
     /// </summary>
-    public static void ApplyRoundedShadow(Border host, Rectangle maskRect, double width, double height, double radius, double strength, Palette p, bool elevated = false)
+    public static void ApplyRoundedShadow(Border host, Rectangle maskRect, double width, double height, double radius, double strength, string direction, Palette p, bool elevated = false)
     {
-        var mw = Math.Max(1, width - 2);
+        var s = Math.Clamp(strength, 0, 1);
+        if (s <= 0.001)
+        {
+            host.Width = 0;
+            host.Height = 0;
+            maskRect.Width = 0;
+            maskRect.Height = 0;
+            ElementCompositionPreview.SetElementChildVisual(host, null);
+            return;
+        }
+        var activeStrength = s;
+
+        var sideInset = direction == "below" ? 1 + 2 * activeStrength : 0;
+        var mw = Math.Max(1, width - 2 - sideInset * 2);
         var mh = Math.Max(1, height - 2);
         var mr = Math.Max(0, radius - 0.5);
         host.Width = mw;
@@ -298,11 +312,6 @@ public static class Look
         maskRect.RadiusY = mr;
         maskRect.Fill = Brush(Color.FromArgb(255, 0x10, 0x10, 0x10));
 
-        if (strength <= 0.001 && !elevated)
-        {
-            ElementCompositionPreview.SetElementChildVisual(host, null);
-            return;
-        }
         var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
         if (ElementCompositionPreview.GetElementChildVisual(host) is not SpriteVisual sprite)
         {
@@ -314,11 +323,37 @@ public static class Look
         var shadow = (DropShadow)sprite.Shadow!;
         shadow.Mask = maskRect.GetAlphaMask();
         shadow.Color = Colors.Black;
-        var s = Math.Clamp(strength, 0, 1);
-        var boost = elevated ? 1.45 : 1.0;
-        shadow.BlurRadius = (float)((4 + 12 * s) * boost + (elevated ? 6 : 0));
-        shadow.Opacity = (float)Math.Min(0.85, (0.14 + 0.36 * s) * (p.Dark ? 1.3 : 1.0) * boost);
-        shadow.Offset = new Vector3(0, (float)((2 + 4 * s) + (elevated ? 5 : 0)), 0);
+
+        double blur, opacity, offsetX, offsetY;
+        switch (direction)
+        {
+            case "below":
+            case "belowRight":
+            case "belowLeft":
+                var side = direction == "belowRight" ? 1.0 : direction == "belowLeft" ? -1.0 : 0.0;
+                blur = 4 + 10 * activeStrength;
+                opacity = 0.24 + 0.52 * activeStrength;
+                offsetX = side * (1.5 + 5 * activeStrength);
+                offsetY = 2.5 + 7 * activeStrength;
+                break;
+            default: // "around"
+                blur = 4 + 14 * activeStrength;
+                opacity = 0.14 + 0.44 * activeStrength;
+                offsetX = 0;
+                offsetY = 1.5 + 5 * activeStrength;
+                break;
+        }
+
+        if (elevated)
+        {
+            blur = blur * 1.35 + 6;
+            opacity = Math.Min(0.85, opacity * 1.35);
+            offsetY += 4.5;
+        }
+
+        shadow.BlurRadius = (float)blur;
+        shadow.Opacity = (float)Math.Min(0.88, opacity * (p.Dark ? 1.25 : 1.0));
+        shadow.Offset = new Vector3((float)offsetX, (float)offsetY, 0);
     }
 
     /// <summary>Applies a soft floating shadow behind a rounded reader pill using a hidden pill-shaped mask.</summary>
@@ -447,20 +482,13 @@ public static class Look
         return style;
     }
 
-    // MARK: Custom vector icons (24x24 grid, 1.65px strokes, matching the iPadOS SF Symbols & ReaderBarIcons)
+    // MARK: Crisp 24x24 Viewbox vector icons (no Stretch=Uniform stroke distortion at 4K/high-DPI)
 
     const string HeartData = "M12,21.05 L10.55,19.73 C5.4,15.06 2,11.97 2,8.2 C2,5.11 4.42,2.7 7.5,2.7 C9.24,2.7 10.91,3.51 12,4.78 C13.09,3.51 14.76,2.7 16.5,2.7 C19.58,2.7 22,5.11 22,8.2 C22,11.97 18.6,15.06 13.45,19.73 Z";
     const string BookmarkData = "M6.5,2.5 L17.5,2.5 C18.3,2.5 19,3.2 19,4 L19,21.5 L12,16.8 L5,21.5 L5,4 C5,3.2 5.7,2.5 6.5,2.5 Z";
     const string TagData = "M3,4.5 C3,3.67 3.67,3 4.5,3 L11.1,3 C11.5,3 11.88,3.16 12.16,3.44 L20.56,11.84 C21.15,12.43 21.15,13.38 20.56,13.96 L13.96,20.56 C13.38,21.15 12.43,21.15 11.84,20.56 L3.44,12.16 C3.16,11.88 3,11.5 3,11.1 Z M7.5,6.2 A1.3,1.3 0 1 0 7.5,8.8 A1.3,1.3 0 1 0 7.5,6.2 Z";
     const string CheckData = "M4.5,12.5 L9.5,17.5 L19.5,6.5";
     const string CloseData = "M6,6 L18,18 M18,6 L6,18";
-    const string SidebarData = "M4,4.5 L20,4.5 C21.1,4.5 22,5.4 22,6.5 L22,17.5 C22,18.6 21.1,19.5 20,19.5 L4,19.5 C2.9,19.5 2,18.6 2,17.5 L2,6.5 C2,5.4 2.9,4.5 4,4.5 Z M9,4.5 L9,19.5 M4.8,8.5 L6.6,8.5 M4.8,11.5 L6.6,11.5 M4.8,14.5 L6.6,14.5";
-    const string StatsData = "M4,19.5 L20,19.5 M6,19.5 L6,12.5 M10,19.5 L10,6.5 M14,19.5 L14,10.5 M18,19.5 L18,14.5";
-    const string InfoCircleData = "M12,2.5 A9.5,9.5 0 1 0 12,21.5 A9.5,9.5 0 1 0 12,2.5 Z M12,11 L12,16.5 M12,7.5 L12,7.8";
-    const string InfoIData = "M12,10.5 L12,17.5 M12,6.5 L12,7";
-    const string EllipsisData = "M5.5,12 A1.3,1.3 0 1 0 5.5,12.01 M12,12 A1.3,1.3 0 1 0 12,12.01 M18.5,12 A1.3,1.3 0 1 0 18.5,12.01";
-    const string FilterCircleData = "M12,2.5 A9.5,9.5 0 1 0 12,21.5 A9.5,9.5 0 1 0 12,2.5 Z M7.2,9.2 L16.8,9.2 M8.8,12.3 L15.2,12.3 M10.5,15.4 L13.5,15.4";
-    const string SearchData = "M10.5,3.5 A7,7 0 1 0 10.5,17.5 A7,7 0 1 0 10.5,3.5 Z M15.8,15.8 L20.5,20.5";
     const string CloudData = "M7,17.5 L17.5,17.5 C19.7,17.5 21.5,15.8 21.5,13.6 C21.5,11.6 20,9.9 18,9.7 C17.4,6.7 14.8,4.5 11.7,4.5 C8.5,4.5 5.9,6.8 5.4,9.9 C3.7,10.3 2.5,11.9 2.5,13.7 C2.5,15.8 4.2,17.5 6.3,17.5 Z";
     const string BookFillData = "M2.5,5.5 C5,4.5 8.5,4.5 11.2,6 L11.2,19.5 C8.5,18 5,18 2.5,19 Z M21.5,5.5 C19,4.5 15.5,4.5 12.8,6 L12.8,19.5 C15.5,18 19,18 21.5,19 Z";
     const string ListBulletData = "M4.5,6.5 L5,6.5 M8.5,6.5 L19.5,6.5 M4.5,12 L5,12 M8.5,12 L19.5,12 M4.5,17.5 L5,17.5 M8.5,17.5 L19.5,17.5";
@@ -470,7 +498,23 @@ public static class Look
     const string FullScreenData = "M4,9 L4,4 L9,4 M15,4 L20,4 L20,9 M20,15 L20,20 L15,20 M9,20 L4,20 L4,15";
     const string ExitFullScreenData = "M9,4 L9,9 L4,9 M20,9 L15,9 L15,4 M15,20 L15,15 L20,15 M4,15 L9,15 L9,20";
 
-    static Path Vector(string data, Color stroke, Color? fill, double size, double thickness = 1.75) => new()
+    /// <summary>Wraps a fixed 24x24 Canvas in a Viewbox so stroke widths and coordinates scale crisply at every DPI.</summary>
+    static Viewbox IconBox(double size, Action<Canvas> draw)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+        draw(canvas);
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = canvas,
+        };
+    }
+
+    static Path CanvasPath(string data, Color stroke, Color? fill, double thickness = 1.75) => new()
     {
         Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data),
         Stroke = Brush(stroke),
@@ -479,12 +523,34 @@ public static class Look
         StrokeStartLineCap = PenLineCap.Round,
         StrokeEndLineCap = PenLineCap.Round,
         Fill = fill is { } f ? Brush(f) : null,
-        Stretch = Stretch.Uniform,
-        Width = size,
-        Height = size,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
+        Stretch = Stretch.None,
     };
+
+    static void AddRect(Canvas c, double x, double y, double w, double h, double r, Color fill)
+    {
+        var rect = new Rectangle { Width = w, Height = h, RadiusX = r, RadiusY = r, Fill = Brush(fill) };
+        Canvas.SetLeft(rect, x);
+        Canvas.SetTop(rect, y);
+        c.Children.Add(rect);
+    }
+
+    static void AddEllipse(Canvas c, double x, double y, double w, double h, Color? fill, Color? stroke = null, double thickness = 0)
+    {
+        var el = new Ellipse
+        {
+            Width = w,
+            Height = h,
+            Fill = fill is { } f ? Brush(f) : null,
+            Stroke = stroke is { } s ? Brush(s) : null,
+            StrokeThickness = thickness,
+        };
+        Canvas.SetLeft(el, x);
+        Canvas.SetTop(el, y);
+        c.Children.Add(el);
+    }
+
+    static UIElement Vector(string data, Color stroke, Color? fill, double size, double thickness = 1.75) =>
+        IconBox(size, c => c.Children.Add(CanvasPath(data, stroke, fill, thickness)));
 
     public static UIElement Heart(double size, bool filled, Color outline) =>
         Vector(HeartData, filled ? Palette.Heart : outline, filled ? Palette.Heart : null, size, filled ? 1.2 : 1.75);
@@ -502,17 +568,79 @@ public static class Look
         Vector(CheckData, color, null, size, thickness);
 
     public static UIElement CloseIcon(double size, Color color) => Vector(CloseData, color, null, size, 2.0);
-    public static UIElement SidebarIcon(double size, Color color) => Vector(SidebarData, color, null, size, 1.65);
-    public static UIElement StatsIcon(double size, Color color) => Vector(StatsData, color, null, size, 2.1);
-    public static UIElement InfoCircleIcon(double size, Color color, bool filled = false) =>
-        filled ? Vector(InfoCircleData, color, Color.FromArgb(0x22, color.R, color.G, color.B), size, 1.8)
-               : Vector(InfoCircleData, color, null, size, 1.65);
-    public static UIElement InfoIIcon(double size, Color color) => Vector(InfoIData, color, null, size, 2.0);
-    public static UIElement EllipsisIcon(double size, Color color) => Vector(EllipsisData, color, color, size, 1.8);
-    public static UIElement FilterCircleIcon(double size, Color color, bool active = false) =>
-        active ? Vector(FilterCircleData, color, Color.FromArgb(0x22, color.R, color.G, color.B), size, 1.85)
-               : Vector(FilterCircleData, color, null, size, 1.65);
-    public static UIElement SearchIcon(double size, Color color) => Vector(SearchData, color, null, size, 1.85);
+
+    /// <summary>Crisp sidebar.left icon matching iPadOS: rounded frame, vertical divider, and two tidy shelf bars.</summary>
+    public static UIElement SidebarIcon(double size, Color color) => IconBox(size, c =>
+    {
+        var frame = new Rectangle
+        {
+            Width = 20,
+            Height = 16,
+            RadiusX = 3,
+            RadiusY = 3,
+            Stroke = Brush(color),
+            StrokeThickness = 1.65,
+        };
+        Canvas.SetLeft(frame, 2);
+        Canvas.SetTop(frame, 4);
+        c.Children.Add(frame);
+        AddRect(c, 8.4, 4.5, 1.55, 15, 0, color);
+        AddRect(c, 4.4, 7.6, 2.4, 1.45, 0.7, color);
+        AddRect(c, 4.4, 10.9, 2.4, 1.45, 0.7, color);
+        AddRect(c, 4.4, 14.2, 2.4, 1.45, 0.7, color);
+    });
+
+    /// <summary>Crisp filled bar-chart icon matching iPadOS chart.bar.fill (solid rounded bars on a clean baseline).</summary>
+    public static UIElement StatsIcon(double size, Color color) => IconBox(size, c =>
+    {
+        AddRect(c, 3.0, 11.5, 3.4, 7.5, 1.1, color);
+        AddRect(c, 8.0, 5.0, 3.4, 14.0, 1.1, color);
+        AddRect(c, 13.0, 8.5, 3.4, 10.5, 1.1, color);
+        AddRect(c, 18.0, 13.0, 3.4, 6.0, 1.1, color);
+        AddRect(c, 2.0, 18.6, 20.0, 1.65, 0.8, color);
+    });
+
+    /// <summary>Crisp info.circle icon built from exact geometric circle, circular dot, and rounded vertical stem.</summary>
+    public static UIElement InfoCircleIcon(double size, Color color, bool filled = false) => IconBox(size, c =>
+    {
+        var fill = filled ? Color.FromArgb(0x22, color.R, color.G, color.B) : (Color?)null;
+        AddEllipse(c, 2.5, 2.5, 19, 19, fill, color, 1.65);
+        AddEllipse(c, 10.9, 6.7, 2.2, 2.2, color);
+        AddRect(c, 11.05, 10.6, 1.9, 6.4, 0.95, color);
+    });
+
+    /// <summary>Crisp standalone "i" icon for reader top-right Info button.</summary>
+    public static UIElement InfoIIcon(double size, Color color) => IconBox(size, c =>
+    {
+        AddEllipse(c, 10.7, 5.2, 2.6, 2.6, color);
+        AddRect(c, 10.9, 10.0, 2.2, 8.8, 1.1, color);
+    });
+
+    /// <summary>Crisp three-dot horizontal ellipsis icon.</summary>
+    public static UIElement EllipsisIcon(double size, Color color) => IconBox(size, c =>
+    {
+        AddEllipse(c, 4.2, 10.4, 3.2, 3.2, color);
+        AddEllipse(c, 10.4, 10.4, 3.2, 3.2, color);
+        AddEllipse(c, 16.6, 10.4, 3.2, 3.2, color);
+    });
+
+    /// <summary>Crisp line.3.horizontal.decrease.circle filter icon.</summary>
+    public static UIElement FilterCircleIcon(double size, Color color, bool active = false) => IconBox(size, c =>
+    {
+        var fill = active ? Color.FromArgb(0x22, color.R, color.G, color.B) : (Color?)null;
+        AddEllipse(c, 2.5, 2.5, 19, 19, fill, color, 1.65);
+        AddRect(c, 6.8, 8.2, 10.4, 1.65, 0.82, color);
+        AddRect(c, 8.5, 11.35, 7.0, 1.65, 0.82, color);
+        AddRect(c, 10.1, 14.5, 3.8, 1.65, 0.82, color);
+    });
+
+    /// <summary>Crisp magnifying glass icon.</summary>
+    public static UIElement SearchIcon(double size, Color color) => IconBox(size, c =>
+    {
+        AddEllipse(c, 3.2, 3.2, 13.4, 13.4, null, color, 1.85);
+        c.Children.Add(CanvasPath("M15.1,15.1 L20.4,20.4", color, null, 2.0));
+    });
+
     public static UIElement CloudIcon(double size, Color color) => Vector(CloudData, color, null, size, 1.8);
     public static UIElement BookFillIcon(double size, Color color) => Vector(BookFillData, color, color, size, 0.8);
     public static UIElement ListBulletIcon(double size, Color color) => Vector(ListBulletData, color, null, size, 1.9);
@@ -591,56 +719,40 @@ public static class Look
     }
 
     /// <summary>Single or two-page spread icon matching ReaderBarIcons.PageLayoutIcon.</summary>
-    public static UIElement PageLayoutIcon(bool twoPage, bool split, Color color)
+    public static UIElement PageLayoutIcon(bool twoPage, bool split, Color color) => IconBox(22, c =>
     {
         var data = twoPage
             ? "M3.5,5 L12,5 L12,19 L3.5,19 C2.7,19 2,18.3 2,17.5 L2,6.5 C2,5.7 2.7,5 3.5,5 Z M12,5 L20.5,5 C21.3,5 22,5.7 22,6.5 L22,17.5 C22,18.3 21.3,19 20.5,19 L12,19 Z M5,10.5 L9,10.5 M5,13.5 L8,13.5 M15,10.5 L19,10.5 M15,13.5 L18,13.5"
             : "M7.5,3.5 L16.5,3.5 C17.6,3.5 18.5,4.4 18.5,5.5 L18.5,18.5 C18.5,19.6 17.6,20.5 16.5,20.5 L7.5,20.5 C6.4,20.5 5.5,19.6 5.5,18.5 L5.5,5.5 C5.5,4.4 6.4,3.5 7.5,3.5 Z M8.5,10.5 L15.5,10.5 M8.5,13.5 L13.5,13.5";
-        var grid = new Grid { Width = 22, Height = 22 };
-        grid.Children.Add(Vector(data, color, null, 21, 1.55));
+        c.Children.Add(CanvasPath(data, color, null, 1.6));
         if (split)
-        {
-            grid.Children.Add(Vector("M12,2.5 L12,5.5 M12,8.5 L12,11.5 M12,14.5 L12,17.5 M12,20.5 L12,22", color, null, 22, 1.5));
-        }
-        return grid;
-    }
+            c.Children.Add(CanvasPath("M12,2.5 L12,5.5 M12,8.5 L12,11.5 M12,14.5 L12,17.5 M12,20.5 L12,22", color, null, 1.5));
+    });
 
     /// <summary>Four corner brackets with page/width/height indicator, matching ReaderBarIcons.FitIcon.</summary>
-    public static UIElement FitIcon(string fit, Color color)
+    public static UIElement FitIcon(string fit, Color color) => IconBox(22, c =>
     {
-        var grid = new Grid { Width = 22, Height = 22 };
-        grid.Children.Add(Vector("M3,8.5 L3,3 L8.5,3 M15.5,3 L21,3 L21,8.5 M21,15.5 L21,21 L15.5,21 M8.5,21 L3,21 L3,15.5", color, null, 20, 1.65));
+        c.Children.Add(CanvasPath("M3,8.5 L3,3 L8.5,3 M15.5,3 L21,3 L21,8.5 M21,15.5 L21,21 L15.5,21 M8.5,21 L3,21 L3,15.5", color, null, 1.7));
         if (fit == "width")
-            grid.Children.Add(Vector("M7,12 L17,12 M10,9 L7,12 L10,15 M14,9 L17,12 L14,15", color, null, 13, 1.8));
+            c.Children.Add(CanvasPath("M6.5,12 L17.5,12 M9.5,9 L6.5,12 L9.5,15 M14.5,9 L17.5,12 L14.5,15", color, null, 1.8));
         else if (fit == "height")
-            grid.Children.Add(Vector("M12,7 L12,17 M9,10 L12,7 L15,10 M9,14 L12,17 L15,14", color, null, 13, 1.8));
+            c.Children.Add(CanvasPath("M12,6.5 L12,17.5 M9,9.5 L12,6.5 L15,9.5 M9,14.5 L12,17.5 L15,14.5", color, null, 1.8));
         else
-            grid.Children.Add(new Border
-            {
-                Width = 7.5,
-                Height = 10,
-                CornerRadius = new CornerRadius(1.5),
-                Background = Brush(Color.FromArgb(0xDC, color.R, color.G, color.B)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-        return grid;
-    }
+            AddRect(c, 8.2, 6.8, 7.6, 10.4, 1.5, Color.FromArgb(0xDC, color.R, color.G, color.B));
+    });
 
     /// <summary>Dog-eared page with LTR/RTL arrow, matching ReaderBarIcons.DirectionIcon.</summary>
-    public static UIElement DirectionIcon(bool rtl, Color color)
+    public static UIElement DirectionIcon(bool rtl, Color color) => IconBox(22, c =>
     {
         var page = rtl
             ? "M10,3 L17.5,3 C18.6,3 19.5,3.9 19.5,5 L19.5,19 C19.5,20.1 18.6,21 17.5,21 L6.5,21 C5.4,21 4.5,20.1 4.5,19 L4.5,8.5 Z M10,3 L10,8.5 L4.5,8.5"
             : "M6.5,3 L14,3 L19.5,8.5 L19.5,19 C19.5,20.1 18.6,21 17.5,21 L6.5,21 C5.4,21 4.5,20.1 4.5,19 L4.5,5 C4.5,3.9 5.4,3 6.5,3 Z M14,3 L14,8.5 L19.5,8.5";
         var arrow = rtl
-            ? "M15.5,13.5 L8.5,13.5 M11.3,10.8 L8.5,13.5 L11.3,16.2"
-            : "M8.5,13.5 L15.5,13.5 M12.7,10.8 L15.5,13.5 L12.7,16.2";
-        var grid = new Grid { Width = 22, Height = 22 };
-        grid.Children.Add(Vector(page, color, null, 20, 1.6));
-        grid.Children.Add(Vector(arrow, color, null, 11, 2.0));
-        return grid;
-    }
+            ? "M15.8,14 L8.2,14 M11.2,11.2 L8.2,14 L11.2,16.8"
+            : "M8.2,14 L15.8,14 M12.8,11.2 L15.8,14 L12.8,16.8";
+        c.Children.Add(CanvasPath(page, color, null, 1.65));
+        c.Children.Add(CanvasPath(arrow, color, null, 1.9));
+    });
 
     /// <summary>Background swatch circle matching ReaderBarIcons.BackgroundIcon.</summary>
     public static UIElement BackgroundSwatchIcon(string bgMode, Color resolved, Color borderColor, double size = 20)
@@ -679,24 +791,12 @@ public static class Look
     }
 
     /// <summary>Half-light/half-dark disc with sparkle, matching ReaderBarIcons.AdjustmentsIcon.</summary>
-    public static UIElement AdjustmentsIcon(Color color)
+    public static UIElement AdjustmentsIcon(Color color) => IconBox(22, c =>
     {
-        var grid = new Grid { Width = 22, Height = 22 };
-        grid.Children.Add(Vector("M12,3.5 A8.5,8.5 0 1 0 12,20.5 A8.5,8.5 0 1 0 12,3.5 Z", color, null, 19, 1.65));
-        grid.Children.Add(Vector("M12,5 A7,7 0 0 1 12,19 Z", color, color, 15, 0.5));
-        grid.Children.Add(new Path
-        {
-            Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), "M4,0 L5,3 L8,4 L5,5 L4,8 L3,5 L0,4 L3,3 Z"),
-            Fill = Brush(color),
-            Width = 7,
-            Height = 7,
-            Stretch = Stretch.Uniform,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 0, 0, 0),
-        });
-        return grid;
-    }
+        AddEllipse(c, 3.5, 4.5, 16, 16, null, color, 1.65);
+        c.Children.Add(CanvasPath("M11.5,5.8 A6.7,6.7 0 0 1 11.5,19.2 Z", color, color, 0.4));
+        c.Children.Add(CanvasPath("M19,1.5 L19.9,4.1 L22.5,5 L19.9,5.9 L19,8.5 L18.1,5.9 L15.5,5 L18.1,4.1 Z", color, color, 0.2));
+    });
 
     // MARK: Title bar
 
@@ -722,6 +822,24 @@ public static class Look
 
     public static void PaintCaptionButtons(Window window, Palette p) =>
         PaintCaptionButtons(window, p.Text, p.Secondary, p.Hover, p.Pressed);
+
+    /// <summary>Paints a standard (non-extended) Windows title bar above the window content using the active theme.</summary>
+    public static void PaintTitleBar(Window window, Palette p)
+    {
+        if (window.AppWindow.TitleBar is not { } bar) return;
+        bar.BackgroundColor = p.Background;
+        bar.InactiveBackgroundColor = p.Background;
+        bar.ForegroundColor = p.Text;
+        bar.InactiveForegroundColor = p.Secondary;
+        bar.ButtonBackgroundColor = p.Background;
+        bar.ButtonInactiveBackgroundColor = p.Background;
+        bar.ButtonForegroundColor = p.Text;
+        bar.ButtonInactiveForegroundColor = p.Secondary;
+        bar.ButtonHoverBackgroundColor = p.Hover;
+        bar.ButtonHoverForegroundColor = p.Text;
+        bar.ButtonPressedBackgroundColor = p.Pressed;
+        bar.ButtonPressedForegroundColor = p.Text;
+    }
 
     /// <summary>Lets clicks through the extended title bar area to the specified interactive controls.</summary>
     public static void PassThrough(Window window, IEnumerable<FrameworkElement> controls)
@@ -754,5 +872,31 @@ public static class Look
         }
     }
 
-    public static bool IsLightColor(Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 150;
+    /// <summary>
+    /// Marks the entire extended title-bar drag area as pass-through (excluding Windows system caption
+    /// buttons) so clicking anywhere in the header space dismisses an open sidebar or modal.
+    /// </summary>
+    public static void PassThroughDragArea(Window window, FrameworkElement dragArea)
+    {
+        if (window.Content is not FrameworkElement root || root.XamlRoot is null) return;
+        if (dragArea.ActualWidth <= 0 || dragArea.ActualHeight <= 0) return;
+        var scale = root.XamlRoot.RasterizationScale;
+        var leftInset = window.AppWindow.TitleBar?.LeftInset ?? 0;
+        var rightInset = window.AppWindow.TitleBar?.RightInset ?? 0;
+        try
+        {
+            var box = dragArea.TransformToVisual(root).TransformBounds(new Rect(0, 0, dragArea.ActualWidth, dragArea.ActualHeight));
+            var x = Math.Max(leftInset, (int)Math.Floor(box.X * scale));
+            var right = Math.Max(x, (int)Math.Ceiling((box.X + box.Width) * scale) - rightInset);
+            var y = (int)Math.Floor(box.Y * scale);
+            var h = (int)Math.Ceiling(box.Height * scale);
+            if (right <= x || h <= 0) return;
+            InputNonClientPointerSource.GetForWindowId(window.AppWindow.Id)
+                .SetRegionRects(NonClientRegionKind.Passthrough, new[] { new RectInt32(x, y, right - x, h) });
+        }
+        catch (Exception e)
+        {
+            Log.Error("Title bar overlay pass-through", e);
+        }
+    }
 }

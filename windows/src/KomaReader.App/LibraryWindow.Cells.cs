@@ -67,7 +67,7 @@ public sealed partial class LibraryWindow
                 </Grid>
               </Border>
             </Grid>
-            <TextBlock TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" FontSize="12.5" FontWeight="Medium" LineHeight="16.5" Margin="0,6,0,0"/>
+            <TextBlock TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" FontSize="13.2" FontWeight="SemiBold" LineHeight="17.5" Margin="0,7,0,0"/>
           </StackPanel>
         </DataTemplate>
         """);
@@ -197,7 +197,7 @@ public sealed partial class LibraryWindow
             art.Translation = new Vector3(0, -3.5f, 0);
             art.Scale = new Vector3(1.024f, 1.024f, 1f);
             sheen.Opacity = 1;
-            try { Look.ApplyRoundedShadow(shadowHost, maskRect, art.Width, art.Height, CornerRadius, ShadowStrength, palette, elevated: true); }
+            try { Look.ApplyRoundedShadow(shadowHost, maskRect, art.Width, art.Height, CornerRadius, ShadowStrength, ShadowDirection, palette, elevated: true); }
             catch (Exception) { }
         };
         cell.PointerExited += (_, _) =>
@@ -205,7 +205,7 @@ public sealed partial class LibraryWindow
             art.Translation = Vector3.Zero;
             art.Scale = Vector3.One;
             sheen.Opacity = 0;
-            try { Look.ApplyRoundedShadow(shadowHost, maskRect, art.Width, art.Height, CornerRadius, ShadowStrength, palette, elevated: false); }
+            try { Look.ApplyRoundedShadow(shadowHost, maskRect, art.Width, art.Height, CornerRadius, ShadowStrength, ShadowDirection, palette, elevated: false); }
             catch (Exception) { }
         };
     }
@@ -262,7 +262,7 @@ public sealed partial class LibraryWindow
 
         var shadowHost = (Border)art.Children[0];
         var maskRect = (Rectangle)art.Children[1];
-        try { Look.ApplyRoundedShadow(shadowHost, maskRect, width, height, radius, ShadowStrength, p, elevated: false); }
+        try { Look.ApplyRoundedShadow(shadowHost, maskRect, width, height, radius, ShadowStrength, ShadowDirection, p, elevated: false); }
         catch (Exception) { }
 
         var frame = (Border)art.Children[2];

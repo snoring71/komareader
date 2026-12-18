@@ -129,11 +129,7 @@ public sealed partial class ReaderWindow : Window
             ToggleChrome();
             e.Handled = true;
         };
-        root.SizeChanged += (_, _) =>
-        {
-            Relayout();
-            UpdateChromePassThrough();
-        };
+        root.SizeChanged += (_, _) => Relayout();
         saveSoon.Tick += (_, _) => { saveSoon.Stop(); SaveProgress(); };
         library.Changed += OnLibraryChanged;
         Look.ThemeChanged += OnThemePreferenceChanged;
@@ -441,7 +437,6 @@ public sealed partial class ReaderWindow : Window
     {
         var bg = BackgroundColor(page);
         root.Background = Look.Brush(bg);
-        PaintReaderCaptionButtons(bg);
     }
 
     void ApplyLookOverlay()
@@ -652,7 +647,6 @@ public sealed partial class ReaderWindow : Window
         AppWindow.SetPresenter(AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen
             ? AppWindowPresenterKind.Default
             : AppWindowPresenterKind.FullScreen);
-        UpdateTopRightMargin();
         UpdateBar();
     }
 

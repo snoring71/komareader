@@ -28,8 +28,8 @@ public sealed partial class LibraryWindow : Window
     Palette palette = new(ThemeMode.Light);
 
     readonly Grid root = new();
-    // Starts directly below the 68px top bar so the vertical scrollbar never slips under the top controls.
-    readonly Grid body = new() { Margin = new Thickness(0, 68, 0, 0) };
+    // Covers scroll behind the translucent topBar; the vertical ScrollBar itself is inset below y=68.
+    readonly Grid body = new();
     readonly GridView grid = new()
     {
         SelectionMode = ListViewSelectionMode.Extended,
@@ -39,7 +39,7 @@ public sealed partial class LibraryWindow : Window
 
     // Scrollable header inside the virtualized GridView: large title, filter chips,
     // Continue Reading shelf, Up Next shelf, SoftDivider, and "All Books" subheading.
-    readonly StackPanel headerPanel = new() { Margin = new Thickness(0, 8, 0, 8) };
+    readonly StackPanel headerPanel = new() { Margin = new Thickness(0, 74, 0, 8) };
     readonly TextBlock largeTitle = new()
     {
         Text = "All Books",
@@ -91,10 +91,10 @@ public sealed partial class LibraryWindow : Window
     readonly TextBlock emptyTitle = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
     readonly TextBlock emptySubtitle = new() { FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 360, TextAlignment = TextAlignment.Center };
 
-    // Top bar (height 68px, above the scroll area).
+    // Top translucent bar (height 68px) that lets scrolling covers softly show through.
     readonly Grid topBar = new() { VerticalAlignment = VerticalAlignment.Top, Height = 68 };
+    readonly Border barBackdrop = new() { Opacity = 0, IsHitTestVisible = false };
     readonly Rectangle barDivider = new() { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, Opacity = 0, IsHitTestVisible = false };
-    readonly Border scrollTopFade = new() { VerticalAlignment = VerticalAlignment.Top, Height = 20, Margin = new Thickness(0, 0, 18, 0), Opacity = 0, IsHitTestVisible = false };
     readonly Border dragArea = new() { Background = Look.Brush(Colors.Transparent) };
     readonly TextBlock compactTitle = new()
     {
@@ -134,7 +134,6 @@ public sealed partial class LibraryWindow : Window
 
         body.Children.Add(grid);
         body.Children.Add(emptyState);
-        body.Children.Add(scrollTopFade);
         root.Children.Add(body);
         root.Children.Add(topBar);
         root.Children.Add(resumePill);
@@ -161,6 +160,7 @@ public sealed partial class LibraryWindow : Window
         root.Loaded += (_, _) =>
         {
             ApplyTheme();
+            InsetVerticalScrollBar();
             UpdatePassThrough();
             Log.Info($"Display scale {root.XamlRoot?.RasterizationScale:0.##}");
         };
@@ -319,11 +319,39 @@ public sealed partial class LibraryWindow : Window
         };
         grid.Loaded += (_, _) =>
         {
-            if (Scroller is { } sv) sv.ViewChanging += (_, e) => UpdateBarOnScroll(e.NextView.VerticalOffset);
+            if (Scroller is { } sv)
+            {
+                sv.ViewChanging += (_, e) => UpdateBarOnScroll(e.NextView.VerticalOffset);
+                sv.Loaded += (_, _) => InsetVerticalScrollBar();
+            }
+            InsetVerticalScrollBar();
         };
 
         emptyState.Children.Add(emptyTitle);
         emptyState.Children.Add(emptySubtitle);
+    }
+
+    /// <summary>
+    /// Starts the GridView's vertical scrollbar right below the 68px translucent top bar so
+    /// dragging the thumb to the top never hides it under the top controls while book covers
+    /// still glide behind the frosted header.
+    /// </summary>
+    void InsetVerticalScrollBar()
+    {
+        if (Scroller is not { } sv) return;
+        if (FindVerticalScrollBar(sv) is { } sb)
+            sb.Margin = new Thickness(0, 68, 0, 0);
+    }
+
+    static ScrollBar? FindVerticalScrollBar(DependencyObject node)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            if (child is ScrollBar sb && sb.Orientation == Orientation.Vertical) return sb;
+            if (FindVerticalScrollBar(child) is { } found) return found;
+        }
+        return null;
     }
 
     static LibraryBook? FindBook(DependencyObject? node)
@@ -339,6 +367,7 @@ public sealed partial class LibraryWindow : Window
 
     void BuildTopBar()
     {
+        topBar.Children.Add(barBackdrop);
         topBar.Children.Add(dragArea);
         topBar.Children.Add(compactTitle);
         topBar.Children.Add(barDivider);
@@ -353,9 +382,9 @@ public sealed partial class LibraryWindow : Window
 
         // Left pill: [Sidebar | Reading Stats] — matching iPadOS screenshots.
         var leftStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        sidebarBtn = new PillButton(Look.SidebarIcon(19, palette.Text), "Sidebar (Ctrl+Shift+S)", palette, 38);
+        sidebarBtn = new PillButton(Look.SidebarIcon(20, palette.Text), "Sidebar (Ctrl+Shift+S)", palette, 38);
         sidebarBtn.Button.Click += (_, _) => ToggleSidebar();
-        statsBtn = new PillButton(Look.StatsIcon(18, palette.Text), "Reading Stats", palette, 38);
+        statsBtn = new PillButton(Look.StatsIcon(19, palette.Text), "Reading Stats", palette, 38);
         statsBtn.Button.Click += (_, _) => ShowStatsModal();
         leftStack.Children.Add(sidebarBtn.Button);
         leftStack.Children.Add(statsBtn.Button);
@@ -364,7 +393,7 @@ public sealed partial class LibraryWindow : Window
 
         // Right action pill: [(i) Cover Info | ... Options | Filter] — matching iPadOS screenshots.
         var actionStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        coverInfoBtn = new PillButton(Look.InfoCircleIcon(19, palette.Text), "Show Info on Covers", palette, 38);
+        coverInfoBtn = new PillButton(Look.InfoCircleIcon(20, palette.Text), "Show Info on Covers", palette, 38);
         coverInfoBtn.Button.Click += (_, _) =>
         {
             settings.ShowCoverInfo = !settings.ShowCoverInfo;
@@ -372,10 +401,10 @@ public sealed partial class LibraryWindow : Window
             UpdateTopIcons();
             RefreshVisibleCells();
         };
-        optionsBtn = new PillButton(Look.EllipsisIcon(19, palette.Text), "Options", palette, 38);
+        optionsBtn = new PillButton(Look.EllipsisIcon(20, palette.Text), "Options", palette, 38);
         optionsBtn.Button.Click += (_, _) =>
             OptionsMenu().ShowAt(optionsBtn.Button, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
-        filterBtn = new PillButton(Look.FilterCircleIcon(19, palette.Text), "Filter", palette, 38);
+        filterBtn = new PillButton(Look.FilterCircleIcon(20, palette.Text), "Filter", palette, 38);
         filterBtn.Button.Click += (_, _) => ShowFilterPopover(filterBtn.Button);
 
         actionStack.Children.Add(coverInfoBtn.Button);
@@ -397,18 +426,22 @@ public sealed partial class LibraryWindow : Window
 
     void UpdatePassThrough()
     {
-        var controls = new List<FrameworkElement> { leftPill, actionsPill, searchPill.Pill };
-        if (sidebarOpen) controls.Add(sidebar);
-        if (modalCard.Visibility == Visibility.Visible) controls.Add(modalCard);
-        Look.PassThrough(this, controls);
+        // When the sidebar or a modal is open, pass the whole header drag area through (keeping
+        // Windows caption buttons intact) so clicking anywhere in the header space dismisses it.
+        if (modalCard.Visibility == Visibility.Visible || sidebarOpen)
+        {
+            Look.PassThroughDragArea(this, dragArea);
+            return;
+        }
+        Look.PassThrough(this, new FrameworkElement[] { leftPill, actionsPill, searchPill.Pill });
     }
 
     void UpdateBarOnScroll(double offset)
     {
-        var t = Math.Clamp((offset - 24) / 38, 0, 1);
+        var t = Math.Clamp((offset - 28) / 42, 0, 1);
+        barBackdrop.Opacity = t;
         compactTitle.Opacity = t;
-        barDivider.Opacity = t * 0.65;
-        scrollTopFade.Opacity = t;
+        barDivider.Opacity = t * 0.45;
     }
 
     // MARK: Theme
@@ -419,7 +452,13 @@ public sealed partial class LibraryWindow : Window
         var p = palette;
 
         root.Background = Look.Brush(p.Background);
-        topBar.Background = Look.Brush(p.Background);
+        topBar.Background = Look.Brush(Colors.Transparent);
+        barBackdrop.Background = Look.GlassBrush(
+            p.BarTint,
+            Color.FromArgb(0xDC, p.BarTint.R, p.BarTint.G, p.BarTint.B),
+            p.Dark,
+            opacity: p.Dark ? 0.56 : 0.64,
+            luminosity: p.Dark ? 0.70 : 0.78);
         grid.Background = Look.Brush(Colors.Transparent);
         largeTitle.Foreground = Look.Brush(p.Text);
         syncStatus.Foreground = Look.Brush(p.Secondary);
@@ -431,11 +470,6 @@ public sealed partial class LibraryWindow : Window
         emptySubtitle.Foreground = Look.Brush(p.Secondary);
         barDivider.Fill = Look.Brush(p.Divider);
         dividerHost.Child = Look.SoftDivider(p);
-
-        var fade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        fade.GradientStops.Add(new GradientStop { Color = p.Background, Offset = 0 });
-        fade.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, p.Background.R, p.Background.G, p.Background.B), Offset = 1 });
-        scrollTopFade.Background = fade;
 
         Look.PaintPill(leftPill, p);
         Look.PaintPill(actionsPill, p);
@@ -456,21 +490,21 @@ public sealed partial class LibraryWindow : Window
     {
         var p = palette;
         sidebarBtn.ApplyTheme(p);
-        sidebarBtn.SetIcon(Look.SidebarIcon(19, p.Text));
+        sidebarBtn.SetIcon(Look.SidebarIcon(20, p.Text));
         statsBtn.ApplyTheme(p);
-        statsBtn.SetIcon(Look.StatsIcon(18, p.Text));
+        statsBtn.SetIcon(Look.StatsIcon(19, p.Text));
 
         coverInfoBtn.ApplyTheme(p);
         coverInfoBtn.SetState(settings.ShowCoverInfo);
-        coverInfoBtn.SetIcon(Look.InfoCircleIcon(19, settings.ShowCoverInfo ? p.OnAccent : p.Text, filled: settings.ShowCoverInfo));
+        coverInfoBtn.SetIcon(Look.InfoCircleIcon(20, settings.ShowCoverInfo ? p.OnAccent : p.Text, filled: settings.ShowCoverInfo));
 
         optionsBtn.ApplyTheme(p);
-        optionsBtn.SetIcon(Look.EllipsisIcon(19, p.Text));
+        optionsBtn.SetIcon(Look.EllipsisIcon(20, p.Text));
 
         var hasFilter = HasActiveFilter;
         filterBtn.ApplyTheme(p);
         filterBtn.SetState(hasFilter);
-        filterBtn.SetIcon(Look.FilterCircleIcon(19, hasFilter ? p.OnAccent : p.Text, active: hasFilter));
+        filterBtn.SetIcon(Look.FilterCircleIcon(20, hasFilter ? p.OnAccent : p.Text, active: hasFilter));
     }
 
     // MARK: Setup & Open Library
@@ -668,7 +702,7 @@ public sealed partial class LibraryWindow : Window
             body.Children.Clear();
             body.Children.Add(grid);
             body.Children.Add(emptyState);
-            body.Children.Add(scrollTopFade);
+            InsetVerticalScrollBar();
         }
         if (library is null) return;
 
@@ -846,7 +880,7 @@ public sealed partial class LibraryWindow : Window
         return null;
     }
 
-    // Shared library appearance settings from settings.json.
+    // Library appearance: local Windows overrides fall back to synced iPad settings in settings.json.
     JsonValueReader Appearance => new(library?.Shared?.Values("libraryAppearance"));
 
     readonly record struct JsonValueReader(JsonObject? Values)
@@ -856,9 +890,12 @@ public sealed partial class LibraryWindow : Window
         public double? Number(string key) => Values?[key] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
     }
 
-    double CoverAspect => Appearance.Text("library.coverShape") == "manga" ? 128.0 / 182.0 : 2.0 / 3.0;
-    double CornerRadius => Appearance.Flag("library.roundedCorners") ?? true ? 6 : 0;
-    double ShadowStrength => Math.Clamp(Appearance.Number("library.coverShadow") ?? 0.35, 0, 1);
+    string CoverShapeName => settings.CoverShape ?? Appearance.Text("library.coverShape") ?? "comic";
+    double CoverAspect => CoverShapeName == "manga" ? 128.0 / 182.0 : 2.0 / 3.0;
+    bool UseRoundedCorners => settings.RoundedCorners ?? Appearance.Flag("library.roundedCorners") ?? true;
+    double CornerRadius => UseRoundedCorners ? 6 : 0;
+    double ShadowStrength => Math.Clamp(settings.CoverShadow ?? Appearance.Number("library.coverShadow") ?? 0.35, 0, 1);
+    string ShadowDirection => settings.CoverShadowDirection ?? Appearance.Text("library.coverShadowDirection") ?? "around";
 
     double Snap(double value)
     {
@@ -989,7 +1026,11 @@ public sealed partial class LibraryWindow : Window
         titles.Click += (_, _) => { settings.ShowTitles = titles.IsChecked; settings.Save(); RefreshVisibleCells(); };
         menu.Items.Add(titles);
 
-        // Appearance: System / Light / Charcoal (Notion dark) / Dark (Black).
+        var coverAppearance = new MenuFlyoutItem { Text = "Cover Appearance…", Icon = new FontIcon { Glyph = "\uE790" } };
+        coverAppearance.Click += (_, _) => ShowCoverAppearanceModal();
+        menu.Items.Add(coverAppearance);
+
+        // Appearance: System / Light / Charcoal (Notion dark) / Black.
         var themeSub = new MenuFlyoutSubItem { Text = "Appearance", Icon = new FontIcon { Glyph = "\uE793" } };
         foreach (var (key, label) in new[] { ("system", "System"), ("light", "Light"), ("charcoal", "Charcoal"), ("dark", "Black") })
         {

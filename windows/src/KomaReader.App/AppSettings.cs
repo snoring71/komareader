@@ -19,6 +19,14 @@ public sealed class AppSettings
     public string Theme { get; set; } = "system";
     public bool ShowTitles { get; set; } = true;
     public bool ShowCoverInfo { get; set; }
+    /// <summary>Optional local override for cover shadow strength (0 = off, 1 = strongest); null follows synced settings.</summary>
+    public double? CoverShadow { get; set; }
+    /// <summary>Optional local override: "around", "below", "belowRight", or "belowLeft".</summary>
+    public string? CoverShadowDirection { get; set; }
+    /// <summary>Optional local override: "comic" or "manga".</summary>
+    public string? CoverShape { get; set; }
+    /// <summary>Optional local override for rounded cover corners.</summary>
+    public bool? RoundedCorners { get; set; }
     /// <summary>"title", "recentlyRead", "recentlyAdded", "fileSize", "pageCount", "rating".</summary>
     public string SortOrder { get; set; } = "title";
     public bool? SortAscending { get; set; }

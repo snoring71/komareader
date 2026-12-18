@@ -558,14 +558,12 @@ public sealed partial class ReaderWindow
 
         infoCard.Child = panel;
         infoOverlay.Visibility = Visibility.Visible;
-        UpdateChromePassThrough();
     }
 
     void CloseInfoModal()
     {
         infoOverlay.Visibility = Visibility.Collapsed;
         infoCard.Child = null;
-        UpdateChromePassThrough();
         root.Focus(FocusState.Programmatic);
     }
 
@@ -602,7 +600,7 @@ public sealed partial class ReaderWindow
         pageTablePanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         pageTablePanel.RowDefinitions.Add(new RowDefinition());
 
-        var header = new Grid { Padding = new Thickness(24, 52, 24, 14), ColumnSpacing = 16 };
+        var header = new Grid { Padding = new Thickness(24, 20, 24, 14), ColumnSpacing = 16 };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -768,8 +766,6 @@ public sealed partial class ReaderWindow
         pageGrid.ItemsSource = Enumerable.Range(0, source.PageCount).ToList();
         pageTablePanel.Visibility = Visibility.Visible;
         chrome.Visibility = Visibility.Collapsed;
-        PaintReaderCaptionButtons(chromePalette.Background);
-        UpdateChromePassThrough();
 
         var page = CurrentPage;
         pageGrid.Loaded += Scroll;
@@ -798,7 +794,6 @@ public sealed partial class ReaderWindow
         pageGrid.ItemsSource = null;
         chrome.Visibility = Visibility.Visible;
         ApplyPageBackground(CurrentPage);
-        UpdateChromePassThrough();
         root.Focus(FocusState.Programmatic);
     }
 
