@@ -127,6 +127,7 @@ public sealed partial class LibraryWindow : Window
         Content = root;
 
         BuildGrid();
+        WireBackNavigation();
         BuildTopBar();
         BuildOverlays();
 
@@ -301,9 +302,21 @@ public sealed partial class LibraryWindow : Window
         grid.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter && grid.SelectedItem is LibraryBook book) { Read(book); e.Handled = true; }
+            else if (e.Key == VirtualKey.Enter && grid.SelectedItem is BookGroup group) { Navigate(group.Section); e.Handled = true; }
+            else if (e.Key == VirtualKey.Back && backStack.Count > 0) { GoBack(); e.Handled = true; }
+        };
+        grid.Tapped += (_, e) =>
+        {
+            if (FindGroup(e.OriginalSource as DependencyObject) is { } group) { Navigate(group.Section); e.Handled = true; }
         };
         grid.RightTapped += (_, e) =>
         {
+            if (FindGroup(e.OriginalSource as DependencyObject) is { } group)
+            {
+                GroupMenu(group).ShowAt(e.OriginalSource as FrameworkElement, e.GetPosition(e.OriginalSource as UIElement));
+                e.Handled = true;
+                return;
+            }
             if (FindBook(e.OriginalSource as DependencyObject) is not { } book) return;
             if (!grid.SelectedItems.Contains(book)) grid.SelectedItem = book;
             ContextMenu(book).ShowAt(e.OriginalSource as FrameworkElement, e.GetPosition(e.OriginalSource as UIElement));
@@ -690,7 +703,7 @@ public sealed partial class LibraryWindow : Window
     // MARK: Grid Data & Sorting
 
     CoverCache? covers;
-    List<LibraryBook> shown = [];
+    List<object> shown = [];
     bool HasActiveFilter => filter.Rules.Count > 0;
 
     void ShowGrid() => ShowGrid(userAction: true, Array.Empty<LibraryBook>());
@@ -722,8 +735,21 @@ public sealed partial class LibraryWindow : Window
             var s when s.StartsWith("list:", StringComparison.Ordinal) =>
                 library.ReadingListBooks(s[5..]),
             _ when smart is not null => library.Books.Where(SmartMatch(smart)),
+            "series" or "authors" or "publishers" => Array.Empty<LibraryBook>(),
+            "folders" => library.Books.Where(b => b.File.Folder.Length == 0),
+            var s when s.StartsWith("series:", StringComparison.Ordinal) || s.StartsWith("author:", StringComparison.Ordinal)
+                || s.StartsWith("publisher:", StringComparison.Ordinal) || s.StartsWith("folder:", StringComparison.Ordinal) =>
+                LibraryCatalog.BooksOf(library.Books, s),
             _ => library.Books,
         };
+
+        // Series, author, publisher and folder tiles, narrowed by the search.
+        var groups = GroupsFor(section);
+        if (groups.Count > 0 && query.Length > 0)
+        {
+            var words = LibraryFilter.Fold(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            groups = groups.Where(g => words.All(LibraryFilter.Fold(g.DisplayName).Contains)).ToList();
+        }
 
         // The Filter panel's rules and the typed search together, as on the iPad.
         var active = filter.Combined(LibraryFilter.Parse(query));
@@ -735,6 +761,7 @@ public sealed partial class LibraryWindow : Window
         }
 
         var preserveOrder = section is "continue" or "upnext" || section.StartsWith("list:", StringComparison.Ordinal)
+            || section.StartsWith("series:", StringComparison.Ordinal)
             || smart?.Sort is not null && smart.Sort == "listOrder";
         var list = preserveOrder ? books.ToList()
             : smart?.Sort is { } smartSort ? SortBooks(books, smartSort, smart.Ascending ?? DefaultAscending(smartSort))
@@ -760,7 +787,12 @@ public sealed partial class LibraryWindow : Window
         UpdateTopIcons();
         if (sidebarOpen) BuildSidebarRows();
 
-        if (list.Count == 0)
+        UpdateBackButton();
+        var items = new List<object>(groups.Count + list.Count);
+        items.AddRange(groups);
+        items.AddRange(list);
+
+        if (items.Count == 0)
         {
             emptyTitle.Text = query.Length > 0 ? $"No results for “{query}”" : HasActiveFilter ? "No Matching Books" : section == "all" ? "No Books" : $"No Books in {title}";
             emptySubtitle.Text = query.Length > 0 || HasActiveFilter ? "Try a different search or clear your filters." : "Books matching this section appear here.";
@@ -771,7 +803,7 @@ public sealed partial class LibraryWindow : Window
             emptyState.Visibility = Visibility.Collapsed;
         }
 
-        if (!userAction && list.Count == shown.Count && !list.Where((b, i) => !ReferenceEquals(b, shown[i])).Any())
+        if (!userAction && items.Count == shown.Count && !items.Where((b, i) => !ReferenceEquals(b, shown[i])).Any())
         {
             foreach (var book in changed) Refresh(book);
             return;
@@ -779,8 +811,8 @@ public sealed partial class LibraryWindow : Window
 
         var offset = userAction ? 0 : Scroller?.VerticalOffset ?? 0;
         var selected = grid.SelectedItems.OfType<LibraryBook>().ToHashSet();
-        shown = list;
-        grid.ItemsSource = list;
+        shown = items;
+        grid.ItemsSource = items;
         foreach (var book in list.Where(selected.Contains)) grid.SelectedItems.Add(book);
 
         if (offset > 0)
@@ -808,6 +840,14 @@ public sealed partial class LibraryWindow : Window
             library?.Lists?.Shown.FirstOrDefault(l => l.Id == s[5..])?.Name ?? "Reading List",
         var s when s.StartsWith("smart:", StringComparison.Ordinal) =>
             library?.Lists?.Shown.FirstOrDefault(l => l.Id == s[6..])?.Name ?? "Smart List",
+        "series" => "Series",
+        "authors" => "Authors",
+        "publishers" => "Publishers",
+        "folders" => "Folders",
+        var s when s.StartsWith("series:", StringComparison.Ordinal) => s[7..],
+        var s when s.StartsWith("author:", StringComparison.Ordinal) => s.Length == 7 ? "Unknown Author" : s[7..],
+        var s when s.StartsWith("publisher:", StringComparison.Ordinal) => s.Length == 10 ? "Unknown Publisher" : s[10..],
+        var s when s.StartsWith("folder:", StringComparison.Ordinal) => s.Contains('/') ? s[(s.LastIndexOf('/') + 1)..] : s[7..],
         _ => "All Books",
     };
 
@@ -1023,11 +1063,13 @@ public sealed partial class LibraryWindow : Window
             Add("Book Info", "\uE946", () => ShowBookInfoModal(book));
         }
         if (library is not { } lib) return menu;
+        AddTopActions(menu, book, books);
 
         menu.Items.Add(new MenuFlyoutSeparator());
         var favorite = books.Any(b => !b.IsFavorite);
         Add(favorite ? "Favorite" : "Remove from Favorites", favorite ? "\uEB51" : "\uEA92",
             () => Each(books, b => lib.SetFavorite(b, favorite)));
+        AddMarkActions(menu, book, books);
 
         if (books.Any(b => !b.IsFinished)) Add("Mark as Read", "\uE73E", () => Each(books, lib.MarkRead));
         if (books.Any(b => b.Latest is not null)) Add("Mark as Unread", "\uE7C3", () => Each(books, lib.MarkUnread));
@@ -1133,6 +1175,7 @@ public sealed partial class LibraryWindow : Window
         rescan.Click += (_, _) => _ = library?.ReloadAsync();
         var folders = new MenuFlyoutItem { Text = "Library Folders…", Icon = new FontIcon { Glyph = "\uE8B7" } };
         folders.Click += (_, _) => ShowSetup();
+        menu.Items.Add(Item("New Reading List…", "\uE710", () => _ = NewReadingListAsync(new List<LibraryBook>())));
         menu.Items.Add(rescan);
         menu.Items.Add(folders);
 

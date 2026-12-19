@@ -21,6 +21,8 @@ public sealed class AppSettings
     public Dictionary<string, DateTimeOffset> UpNextHidden { get; set; } = [];
     /// <summary>The iPad's sort names: "title", "author", "releaseYear", "recentlyAdded", "recentlyRead", "dateFinished", "fileSize", "pageCount", "rating".</summary>
     public string SortOrder { get; set; } = "title";
+    /// <summary>Series, authors, publishers, folders and lists pinned to the sidebar ("series:ARIA", "folder:Manga"), kept on this PC as on the iPad.</summary>
+    public List<string> Pinned { get; set; } = [];
     public bool? SortAscending { get; set; }
 
     public static string Directory =>

@@ -225,6 +225,7 @@ public sealed partial class LibraryWindow
 
     void SelectSection(string key)
     {
+        backStack.Clear();
         section = key;
         CloseSidebar();
         ShowGrid();
@@ -322,6 +323,33 @@ public sealed partial class LibraryWindow
         AddRow("all", "All Books", "\uE8F1", all.Count);
         AddRow("continue", "Continue Reading", "\uE768", contCount);
         AddRow("upnext", "Up Next", "\uE893", upNextCount);
+        if (library is { } catalogLib)
+        {
+            AddRow("series", "Series", GlyphFor("series"), catalogLib.SeriesGroups.Count);
+            AddRow("authors", "Authors", GlyphFor("authors"), catalogLib.AuthorGroups.Count(g => g.Name.Length > 0));
+            AddRow("publishers", "Publishers", GlyphFor("publishers"), catalogLib.PublisherGroups.Count(g => g.Name.Length > 0));
+            AddRow("folders", "Folders", GlyphFor("folders"), LibraryCatalog.Subfolders(all, "").Count);
+        }
+
+        // Series, authors, publishers and folders pinned here, in the order they were pinned.
+        var pins = settings.Pinned.Where(key => LibraryCatalog.BooksOf(all, key).Count > 0 || GroupsFor(key).Count > 0).ToList();
+        if (pins.Count > 0)
+        {
+            AddSectionHeader("Pinned");
+            foreach (var key in pins)
+            {
+                var count = key.StartsWith("folder:", StringComparison.Ordinal)
+                    ? all.Count(b => b.File.Folder == key[7..] || b.File.Folder.StartsWith(key[7..] + "/", StringComparison.Ordinal))
+                    : LibraryCatalog.BooksOf(all, key).Count;
+                var row = AddRow(key, SectionTitle(key), GlyphFor(key), count);
+                var menu = new MenuFlyout();
+                var unpin = new MenuFlyoutItem { Text = "Unpin from Sidebar", Icon = new FontIcon { Glyph = "\uE77A" } };
+                var pinKey = key;
+                unpin.Click += (_, _) => SetPinned(pinKey, false);
+                menu.Items.Add(unpin);
+                row.ContextFlyout = menu;
+            }
+        }
 
         AddSectionHeader("Status");
         AddRow("unread", "Unread", "\uE7C3", unreadCount);
@@ -339,17 +367,7 @@ public sealed partial class LibraryWindow
             {
                 var matches = all.Count(SmartMatch(list));
                 var row = AddRow($"smart:{list.Id}", list.Name, "\uE71C", list.Limit is > 0 and var limit ? Math.Min(limit, matches) : matches);
-                var menu = new MenuFlyout();
-                var delete = new MenuFlyoutItem { Text = "Delete Smart List", Icon = new FontIcon { Glyph = "\uE74D" } };
-                var id = list.Id;
-                delete.Click += (_, _) =>
-                {
-                    lib.DeleteList(id);
-                    if (section == $"smart:{id}") SelectSection("all");
-                    else BuildSidebarRows();
-                };
-                menu.Items.Add(delete);
-                row.ContextFlyout = menu;
+                row.ContextFlyout = ListMenu(list);
             }
         }
 
@@ -358,7 +376,7 @@ public sealed partial class LibraryWindow
         {
             AddSectionHeader("Reading Lists");
             foreach (var list in readingLists)
-                AddRow($"list:{list.Id}", list.Name, "\uE8FD", list.BookIds?.Count ?? 0);
+                AddRow($"list:{list.Id}", list.Name, "\uE8FD", list.BookIds?.Count ?? 0).ContextFlyout = ListMenu(list);
         }
 
         var tags = library?.TagSummary() ?? [];

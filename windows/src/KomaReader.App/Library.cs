@@ -86,6 +86,7 @@ public sealed class Library : IDisposable
             {
                 // First load: show the books before their records are read.
                 Books = LibraryBooks.Join(files, []);
+                catalog = null;
                 Changed?.Invoke(true, Array.Empty<LibraryBook>());
             }
         }
@@ -122,6 +123,7 @@ public sealed class Library : IDisposable
         }
         var structural = merged.Count != Books.Count || merged.Where((b, i) => !ReferenceEquals(b, Books[i])).Any();
         Books = merged;
+        catalog = null;
         Changed?.Invoke(structural, changed);
         if (cloudOnly.Count > 0 && downloading is null) downloading = DownloadAsync(cloudOnly);
     }
@@ -248,9 +250,21 @@ public sealed class Library : IDisposable
     }
 
     /// <summary>A series' volumes in reading order: by number, then by title.</summary>
-    public static List<LibraryBook> InReadingOrder(IEnumerable<LibraryBook> books) =>
-        books.OrderBy(b => double.TryParse(b.Number, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : double.MaxValue)
-            .ThenBy(b => b.Title, NaturalSortKey.Comparer).ToList();
+    public static List<LibraryBook> InReadingOrder(IEnumerable<LibraryBook> books) => LibraryCatalog.InReadingOrder(books);
+
+    // MARK: Series, authors, publishers
+
+    (List<BookGroup> Series, List<BookGroup> Authors, List<BookGroup> Publishers)? catalog;
+
+    (List<BookGroup> Series, List<BookGroup> Authors, List<BookGroup> Publishers) Catalog =>
+        catalog ??= (LibraryCatalog.Series(Books), LibraryCatalog.Authors(Books), LibraryCatalog.Publishers(Books));
+
+    public List<BookGroup> SeriesGroups => Catalog.Series;
+    public List<BookGroup> AuthorGroups => Catalog.Authors;
+    public List<BookGroup> PublisherGroups => Catalog.Publishers;
+
+    /// <summary>Works the groups out again (after an edit to a book's series, authors or publisher).</summary>
+    public void InvalidateCatalog() => catalog = null;
 
     /// <summary>Most recently read books (in-progress or finished), for the Resume button.</summary>
     public List<LibraryBook> RecentBooks(int limit = 8) =>
@@ -315,6 +329,49 @@ public sealed class Library : IDisposable
         return id;
     }
 
+    /// <summary>A new reading list (lists.json, synced) holding the books given. Returns its id.</summary>
+    public string CreateReadingList(string name, IEnumerable<string> bookIds)
+    {
+        var id = Guid.NewGuid().ToString().ToUpperInvariant();
+        Lists = Store.UpdateLists(lists =>
+        {
+            var position = lists.Shown.Where(l => l.Kind == "reading").Select(l => l.Position).DefaultIfEmpty(0).Max() + 1;
+            lists.Put(new LibraryLists.Entry
+            {
+                Id = id, Name = name, Kind = "reading", BookIds = bookIds.Distinct().ToList(),
+                Position = position, UpdatedAt = DateTimeOffset.UtcNow,
+            });
+        });
+        return id;
+    }
+
+    /// <summary>Adds books to the end of a reading list (ones already in it stay where they are).</summary>
+    public void AddToReadingList(string id, IEnumerable<string> bookIds) => ChangeList(id, entry =>
+    {
+        var ids = entry.BookIds ?? [];
+        foreach (var bookId in bookIds) if (!ids.Contains(bookId)) ids.Add(bookId);
+        entry.BookIds = ids;
+    });
+
+    public void RemoveFromReadingList(string id, IEnumerable<string> bookIds)
+    {
+        var gone = bookIds.ToHashSet();
+        ChangeList(id, entry => entry.BookIds = (entry.BookIds ?? []).Where(b => !gone.Contains(b)).ToList());
+    }
+
+    public void RenameList(string id, string name) => ChangeList(id, entry => entry.Name = name);
+
+    void ChangeList(string id, Action<LibraryLists.Entry> change)
+    {
+        Lists = Store.UpdateLists(lists =>
+        {
+            if (lists.Shown.FirstOrDefault(l => l.Id == id) is not { } entry) return;
+            change(entry);
+            entry.UpdatedAt = DateTimeOffset.UtcNow;
+            lists.Put(entry);
+        });
+    }
+
     /// <summary>Deletes a list everywhere (it keeps a deleted entry so older copies can't bring it back).</summary>
     public void DeleteList(string id)
     {
@@ -340,6 +397,7 @@ public sealed class Library : IDisposable
         if (JsonNode.DeepEquals(json, nameRulesJson) && LibraryBook.NameRules is not null) return;
         nameRulesJson = json?.DeepClone();
         LibraryBook.NameRules = FileNameRules.From(json);
+        catalog = null;
     }
 
     /// <summary>A value from a shared settings group.</summary>
@@ -483,6 +541,27 @@ public sealed class Library : IDisposable
             r.ReaderSettings = legacy;
         }
     });
+
+    /// <summary>1 to 5 stars, or null to remove the rating.</summary>
+    public void SetRating(LibraryBook book, int? stars) => Update(book, r =>
+        r.Rating = new Rating { Value = stars, UpdatedAt = DateTimeOffset.UtcNow });
+
+    /// <summary>The book's own tags, replaced as a whole (as the iPad's tag editor does).</summary>
+    public void SetTags(LibraryBook book, IEnumerable<string> tags) => Update(book, r =>
+        r.Tags = new TagsGroup { Value = tags.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), UpdatedAt = DateTimeOffset.UtcNow });
+
+    /// <summary>The user's edits to the book's data (Edit Info); the series, author and publisher groups follow.</summary>
+    public void SetMetadata(LibraryBook book, Action<Metadata> change)
+    {
+        Update(book, r =>
+        {
+            var metadata = r.Metadata ?? new Metadata();
+            change(metadata);
+            metadata.UpdatedAt = DateTimeOffset.UtcNow;
+            r.Metadata = metadata;
+        });
+        InvalidateCatalog();
+    }
 
     public void SetBookmarked(LibraryBook book, bool bookmarked) => Update(book, r =>
     {

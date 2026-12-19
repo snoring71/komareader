@@ -90,6 +90,13 @@ public sealed partial class LibraryWindow
 
     void FillCell(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
+        if (!args.InRecycleQueue && args.Item is BookGroup group && args.ItemContainer.ContentTemplateRoot is StackPanel groupCell)
+        {
+            groupCell.DataContext = group;
+            FillGroup(groupCell, group);
+            args.Handled = true;
+            return;
+        }
         if (args.InRecycleQueue || args.Item is not LibraryBook book || args.ItemContainer.ContentTemplateRoot is not StackPanel cell) return;
         cell.DataContext = book;
         if (args.Phase == 0)
@@ -136,6 +143,8 @@ public sealed partial class LibraryWindow
             {
                 if (item is SelectorItem { ContentTemplateRoot: StackPanel cell } && cell.DataContext is LibraryBook book)
                     Fill(cell, book, withCover: true, allowCoverInfo: true);
+                else if (item is SelectorItem { ContentTemplateRoot: StackPanel groupCell } && groupCell.DataContext is BookGroup group)
+                    FillGroup(groupCell, group);
             }
         }
         foreach (var row in new[] { continueRow, upNextRow })
@@ -220,6 +229,7 @@ public sealed partial class LibraryWindow
         var edgeInset = Math.Max(radius, 3) + iconSize * 0.18;
 
         cell.Width = width;
+        ClearGroupLook(cell);
 
         // Row 0: Status mark row ABOVE the cover (fixed height, zero overlap/clipping).
         var marks = (Grid)cell.Children[0];
