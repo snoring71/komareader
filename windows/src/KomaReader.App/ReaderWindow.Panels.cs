@@ -366,11 +366,18 @@ public sealed partial class ReaderWindow
             p,
             v =>
             {
-                if (NightMode == "invert" || v == "invert") cache.Clear();
-                SetOption(o => o.NightMode = v == "off" ? null : v);
-                if (resetBtn is not null) resetBtn.Visibility = v != "off" ? Visibility.Visible : Visibility.Collapsed;
+                // Off is saved too, so a book can turn off a Night Mode set in Book Defaults.
+                SetOption(o => o.NightMode = v);
+                if (resetBtn is not null) resetBtn.Visibility = Visibility.Visible;
             });
         panel.Children.Add(nightChoice.Root);
+
+        var onlyInDark = new MonoToggleRow("Only in Dark Mode", NightOnlyInDark, p, v =>
+        {
+            SetOption(o => o.NightOnlyInDark = v);
+            if (resetBtn is not null) resetBtn.Visibility = Visibility.Visible;
+        });
+        panel.Children.Add(onlyInDark.Root);
 
         panel.Children.Add(new TextBlock
         {
@@ -397,13 +404,13 @@ public sealed partial class ReaderWindow
 
         resetBtn = MonoActionButton("Reset Adjustments", primary: false, (_, _) =>
         {
-            if (NightMode == "invert") cache.Clear();
-            SetOption(o => o.NightMode = null);
-            nightChoice.SetSelection("off");
+            SetOption(o => { o.NightMode = null; o.NightOnlyInDark = null; });
+            nightChoice.SetSelection(NightMode);
+            onlyInDark.IsOn = NightOnlyInDark;
             resetBtn!.Visibility = Visibility.Collapsed;
         });
         resetBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-        resetBtn.Visibility = NightMode != "off" ? Visibility.Visible : Visibility.Collapsed;
+        resetBtn.Visibility = Own?.NightMode is not null || Own?.NightOnlyInDark is not null ? Visibility.Visible : Visibility.Collapsed;
         panel.Children.Add(resetBtn);
 
         return panel;

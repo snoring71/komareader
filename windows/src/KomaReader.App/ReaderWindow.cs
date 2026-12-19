@@ -35,8 +35,6 @@ public sealed partial class ReaderWindow : Window
     readonly Grid root = new() { Background = Look.Brush(Colors.Black), IsTabStop = true };
     readonly Canvas canvas = new();
     readonly Grid stage = new();
-    // Lightweight Night Mode overlay (Sepia warmth or Dim darkening) over the page stage.
-    readonly Border lookOverlay = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     readonly DispatcherTimer saveSoon = new() { Interval = TimeSpan.FromSeconds(1) };
 
     readonly Dictionary<int, (int Width, int Height)> sizes = [];
@@ -83,7 +81,6 @@ public sealed partial class ReaderWindow : Window
 
         canvas.Children.Add(stage);
         root.Children.Add(canvas);
-        root.Children.Add(lookOverlay);
         BuildChrome();
         BuildOverlays();
         PaintChrome();
@@ -149,6 +146,8 @@ public sealed partial class ReaderWindow : Window
             if (!isActive) { EndReading(); return; }
             activatedAt = DateTime.UtcNow;
             NoteReading(resumed: true);
+            // Windows may have turned dark or light meanwhile ("Only in Dark Mode").
+            if (source is not null && laidOutWith != LayoutKey) Relayout();
             if (!PanelOpen) root.Focus(FocusState.Programmatic);
         };
         _ = LoadAsync();
@@ -212,6 +211,16 @@ public sealed partial class ReaderWindow : Window
 
     string NightMode => Own?.NightMode ?? library.Default("nightMode") ?? "off";
 
+    bool NightOnlyInDark => Own?.NightOnlyInDark ?? library.DefaultFlag("nightOnlyInDark") ?? false;
+
+    bool KeepColorPages => Own?.KeepColorPages ?? library.DefaultFlag("keepColorPages") ?? true;
+
+    /// <summary>The Night Mode in effect now: "Only in Dark Mode" turns it off while Windows is light.</summary>
+    string ActiveNightMode => NightOnlyInDark && !SystemDark ? "off" : NightMode;
+
+    static readonly Windows.UI.ViewManagement.UISettings uiSettings = new();
+    static bool SystemDark => uiSettings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background).R < 128;
+
     PageCrop? Crop => editingCrop ?? Own?.Crop;
 
     bool Landscape => root.ActualWidth >= root.ActualHeight;
@@ -237,7 +246,6 @@ public sealed partial class ReaderWindow : Window
         current = SpreadLayout.SpreadIndex(page, spreads);
         laidOutWith = LayoutKey;
         ApplyPageBackground(CurrentPage);
-        ApplyLookOverlay();
         _ = ShowAsync();
     }
 
@@ -252,7 +260,7 @@ public sealed partial class ReaderWindow : Window
 
     static string Describe(List<List<DisplayPage>> list) => string.Join(" ", list.Select(s => string.Join("+", s)));
 
-    string LayoutKey => string.Join("|", Direction, Fit, Background, BindingShadow, SplitDoublePages, NightMode, LayoutNow,
+    string LayoutKey => string.Join("|", Direction, Fit, Background, BindingShadow, SplitDoublePages, PageLookKey, LayoutNow,
         Own?.UpdatedAt, book.Record?.PageTable?.UpdatedAt);
 
     bool IsWide(int page) => sizes.TryGetValue(page, out var s) && s.Width > s.Height * 1.1;
@@ -389,7 +397,6 @@ public sealed partial class ReaderWindow : Window
         startAtEnd = false;
         PlaceStage();
         ApplyPageBackground(spread[0].Page);
-        ApplyLookOverlay();
         UpdateBar();
         NoteReading();
         Prefetch();
@@ -444,27 +451,11 @@ public sealed partial class ReaderWindow : Window
         root.Background = Look.Brush(bg);
     }
 
-    void ApplyLookOverlay()
-    {
-        switch (NightMode)
-        {
-            case "sepia":
-                lookOverlay.Background = Look.Brush(Color.FromArgb(0x2E, 0xD8, 0xA4, 0x52));
-                lookOverlay.Visibility = Visibility.Visible;
-                break;
-            case "dim":
-                lookOverlay.Background = Look.Brush(Color.FromArgb(0x52, 0x00, 0x00, 0x00));
-                lookOverlay.Visibility = Visibility.Visible;
-                break;
-            default:
-                lookOverlay.Visibility = Visibility.Collapsed;
-                break;
-        }
-    }
-
     Color BackgroundColor(int page) => Background switch
     {
-        "white" => NightMode == "invert" ? Colors.Black : Colors.White,
+        "white" => ActiveNightMode == "invert" ? Colors.Black : Colors.White,
+        var hex when hex.Length == 7 && hex[0] == '#' && uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out var rgb) =>
+            Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb),
         "gray" => Color.FromArgb(255, 0x6E, 0x6E, 0x73),
         "dynamic" => edgeColors.TryGetValue(page, out var color) ? color : Colors.Black,
         _ => Colors.Black,
@@ -510,8 +501,14 @@ public sealed partial class ReaderWindow : Window
 
     // MARK: Page Decoding & Invert Filter
 
+    /// <summary>The Night Mode pages are decoded with; a change (here or synced) clears the page cache.</summary>
+    string PageLookKey => $"{ActiveNightMode}|{KeepColorPages}";
+    string? cachedLook;
+
     async Task<ImageSource?> ImageAsync(int page)
     {
+        var look = PageLookKey;
+        if (cachedLook != look) { cache.Clear(); cachedLook = look; }
         if (cache.TryGetValue(page, out var cached)) return cached;
         var bytes = source is null ? null : await source.PageAsync(page);
         if (bytes is null) return null;
@@ -530,7 +527,8 @@ public sealed partial class ReaderWindow : Window
                 stream.Seek(0);
             }
 
-            if (NightMode == "invert")
+            var night = ActiveNightMode;
+            if (PageFilter.Changes(night))
             {
                 var decoder = await BitmapDecoder.CreateAsync(stream);
                 w = (int)decoder.OrientedPixelWidth;
@@ -538,12 +536,8 @@ public sealed partial class ReaderWindow : Window
                 var data = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                     new BitmapTransform(), ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
                 var pixels = data.DetachPixelData();
-                for (var i = 0; i < pixels.Length; i += 4)
-                {
-                    pixels[i] = (byte)(255 - pixels[i]);
-                    pixels[i + 1] = (byte)(255 - pixels[i + 1]);
-                    pixels[i + 2] = (byte)(255 - pixels[i + 2]);
-                }
+                var keepColor = KeepColorPages;
+                await Task.Run(() => PageFilter.Apply(pixels, night, keepColor));
                 var wb = new WriteableBitmap(Math.Max(1, w), Math.Max(1, h));
                 using (var pxStream = wb.PixelBuffer.AsStream())
                     await pxStream.WriteAsync(pixels, 0, pixels.Length);
@@ -564,6 +558,7 @@ public sealed partial class ReaderWindow : Window
         }
 
         sizes[page] = (w, h);
+        if (cachedLook != look) return result;
         cache[page] = result;
         if (cache.Count > 12)
         {
