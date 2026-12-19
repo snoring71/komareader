@@ -7,12 +7,40 @@ public sealed class LibraryBook(ScannedBook file, string bookId, BookRecord? rec
 {
     public ScannedBook File { get; } = file;
     public string BookId { get; } = bookId;
-    public BookRecord? Record { get; set; } = record;
+    BookRecord? current = record;
+
+    /// <summary>The synced record. Setting it (every change does) clears the values read from it.</summary>
+    public BookRecord? Record
+    {
+        get => current;
+        set { current = value; state = null; }
+    }
+
+    /// <summary>
+    /// The record's values the library reads over and over (status, flags, tags), read from its
+    /// JSON once per record rather than on every access: sorting, counting and filtering
+    /// thousands of books otherwise parses the same JSON many times over.
+    /// </summary>
+    sealed record State((string Device, Progress Progress)? Latest, bool Favorite, bool Bookmarked, bool HasPageBookmarks,
+        IReadOnlyList<string> Tags, int? Rating);
+
+    State? state;
+
+    State Read()
+    {
+        if (state is { } cached) return cached;
+        var r = current;
+        var flags = r?.Flags;
+        var made = new State(r?.LatestProgress, flags?.Favorite == true, flags?.Bookmarked == true,
+            r?.PageBookmarks?.Pages.Count > 0, (IReadOnlyList<string>?)r?.Tags?.Value ?? Array.Empty<string>(), r?.Rating?.Value);
+        state = made;
+        return made;
+    }
 
     /// <summary>What the library shows under the cover: the file name, as on the iPad.</summary>
     public string Title => File.Title;
 
-    public (string Device, Progress Progress)? Latest => Record?.LatestProgress;
+    public (string Device, Progress Progress)? Latest => Read().Latest;
 
     public bool IsFinished => Latest?.Progress.Finished == true;
 
@@ -24,15 +52,15 @@ public sealed class LibraryBook(ScannedBook file, string bookId, BookRecord? rec
         ? l.Progress.Finished ? 1 : Math.Clamp((double)l.Progress.Page / (l.Progress.PageCount - 1), 0, 1)
         : 0;
 
-    public bool IsFavorite => Record?.Flags?.Favorite == true;
+    public bool IsFavorite => Read().Favorite;
 
-    public bool IsBookmarked => Record?.Flags?.Bookmarked == true;
+    public bool IsBookmarked => Read().Bookmarked;
 
-    public bool HasBookmarks => IsBookmarked || Record?.PageBookmarks?.Pages.Count > 0;
+    public bool HasBookmarks => IsBookmarked || Read().HasPageBookmarks;
 
-    public IReadOnlyList<string> Tags => (IReadOnlyList<string>?)Record?.Tags?.Value ?? Array.Empty<string>();
+    public IReadOnlyList<string> Tags => Read().Tags;
 
-    public int? Rating => Record?.Rating?.Value;
+    public int? Rating => Read().Rating;
 
     /// <summary>
     /// The file name rules books are read with (settings.json › fileNames), the same for every

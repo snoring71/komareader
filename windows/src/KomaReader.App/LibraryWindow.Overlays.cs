@@ -166,7 +166,7 @@ public sealed partial class LibraryWindow
         resumeHeading.Foreground = Look.Brush(p.OnAccent);
         resumeTitle.Foreground = Look.Brush(p.OnAccent);
 
-        modalCard.Background = Look.Brush(p.PanelFill);
+        modalCard.Background = Look.PanelGlass(p);
         modalCard.BorderBrush = Look.Brush(p.PanelBorder);
     }
 
@@ -407,7 +407,7 @@ public sealed partial class LibraryWindow
     {
         modalCard.MaxWidth = maxWidth;
         modalCard.Child = content;
-        modalCard.Background = Look.Brush(palette.PanelFill);
+        modalCard.Background = Look.PanelGlass(palette);
         modalCard.BorderBrush = Look.Brush(palette.PanelBorder);
         modalBackdrop.Visibility = Visibility.Visible;
         modalCard.Visibility = Visibility.Visible;

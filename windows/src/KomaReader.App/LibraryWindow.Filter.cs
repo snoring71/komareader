@@ -86,6 +86,16 @@ public sealed partial class LibraryWindow
                 FilterChanged();
             }));
 
+            // Author, publisher and release year: searched rather than listed, since a library
+            // can have thousands of authors.
+            panel.Children.Add(Look.SoftDivider(p));
+            panel.Children.Add(Heading("Author"));
+            panel.Children.Add(NameSearch(LibraryFilter.Fields.Author, "Any author", () => library?.Books.SelectMany(b => b.Authors) ?? Enumerable.Empty<string>()));
+            panel.Children.Add(Heading("Publisher"));
+            panel.Children.Add(NameSearch(LibraryFilter.Fields.Publisher, "Any publisher", () => library?.Books.Select(b => b.Publisher).OfType<string>() ?? Enumerable.Empty<string>()));
+            panel.Children.Add(Heading("Release Year"));
+            panel.Children.Add(YearRange());
+
             // Formats, when the library has more than one.
             var formats = library?.Books.Select(b => b.File.Format).Distinct().Order().ToList() ?? [];
             if (formats.Count > 1)
@@ -117,15 +127,6 @@ public sealed partial class LibraryWindow
                         FilterChanged();
                     }).Root);
             }
-
-            // Author, publisher and release year.
-            panel.Children.Add(Look.SoftDivider(p));
-            panel.Children.Add(Heading("Author"));
-            panel.Children.Add(NamePicker(LibraryFilter.Fields.Author, library?.Books.SelectMany(b => b.Authors) ?? []));
-            panel.Children.Add(Heading("Publisher"));
-            panel.Children.Add(NamePicker(LibraryFilter.Fields.Publisher, library?.Books.Select(b => b.Publisher).OfType<string>() ?? []));
-            panel.Children.Add(Heading("Release Year"));
-            panel.Children.Add(YearRange());
 
             if (HasActiveFilter)
             {
@@ -173,17 +174,51 @@ public sealed partial class LibraryWindow
             return combo;
         }
 
-        ComboBox NamePicker(string field, IEnumerable<string> names)
+        // Type to find an author or publisher; picking one filters by it, clearing the box removes it.
+        AutoSuggestBox NameSearch(string field, string placeholder, Func<IEnumerable<string>> source)
         {
-            var choices = new List<(string, string)> { ("", "Any") };
-            choices.AddRange(names.Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
-                .Order(NaturalSortKey.Comparer).Select(n => (n, n)));
-            return Combo(choices, filter.RuleFor(field)?.Values.FirstOrDefault() ?? "", name =>
+            List<string>? names = null;
+            List<string> Names() => names ??= source().Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Order(NaturalSortKey.Comparer).ToList();
+            var box = new AutoSuggestBox
+            {
+                PlaceholderText = placeholder,
+                Text = filter.RuleFor(field)?.Values.FirstOrDefault() ?? "",
+                QueryIcon = new SymbolIcon(Symbol.Find),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            void Suggest(string text)
+            {
+                var folded = LibraryFilter.Fold(text.Trim());
+                box.ItemsSource = folded.Length == 0
+                    ? Names().Take(30).ToList()
+                    : Names().Where(n => LibraryFilter.Fold(n).Contains(folded, StringComparison.Ordinal))
+                        .OrderBy(n => LibraryFilter.Fold(n).StartsWith(folded, StringComparison.Ordinal) ? 0 : 1).Take(30).ToList();
+            }
+            void Pick(string name)
             {
                 if (name.Length == 0) filter.Remove(field);
                 else filter.Set(field, LibraryFilter.Ops.Is, new[] { name });
                 FilterChanged();
-            });
+            }
+            box.GotFocus += (_, _) => { Suggest(box.Text); box.IsSuggestionListOpen = true; };
+            box.TextChanged += (_, e) =>
+            {
+                if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+                Suggest(box.Text);
+                if (box.Text.Trim().Length == 0 && filter.RuleFor(field) is not null) Pick("");
+            };
+            box.SuggestionChosen += (_, e) => box.Text = e.SelectedItem as string ?? "";
+            box.QuerySubmitted += (_, e) =>
+            {
+                var typed = (e.ChosenSuggestion as string ?? e.QueryText).Trim();
+                // A typed name picks the matching one, as written in the library.
+                var match = typed.Length == 0 ? "" : Names().FirstOrDefault(n => string.Equals(n, typed, StringComparison.OrdinalIgnoreCase))
+                    ?? Names().FirstOrDefault(n => LibraryFilter.Fold(n).Contains(LibraryFilter.Fold(typed), StringComparison.Ordinal)) ?? typed;
+                box.Text = match;
+                Pick(match);
+            };
+            return box;
         }
 
         Grid YearRange()
@@ -211,8 +246,10 @@ public sealed partial class LibraryWindow
                 else filter.Remove(LibraryFilter.Fields.Year);
                 FilterChanged();
             }
-            fromBox.TextChanged += (_, _) => Apply();
-            toBox.TextChanged += (_, _) => Apply();
+            // Applied once a year is complete (or cleared), not on every digit.
+            void Changed(TextBox box) { var t = box.Text.Trim(); if (t.Length == 0 || t.Length == 4) Apply(); }
+            fromBox.TextChanged += (_, _) => Changed(fromBox);
+            toBox.TextChanged += (_, _) => Changed(toBox);
             var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

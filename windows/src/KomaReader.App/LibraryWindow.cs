@@ -879,7 +879,8 @@ public sealed partial class LibraryWindow : Window
         var cont = showShelves ? library!.ContinueReading().Take(12).ToList() : [];
         var next = showShelves ? library!.UpNextUnread().Take(12).ToList() : [];
         // Rebuilt only when the books on them change: their cells are refreshed in place otherwise.
-        var key = string.Join(",", cont.Select(b => b.BookId)) + "|" + string.Join(",", next.Select(b => b.BookId));
+        // The zoom is part of the key, so the shelves' covers follow the grid's size.
+        var key = $"{settings.GridScale:0.###}|" + string.Join(",", cont.Select(b => b.BookId)) + "|" + string.Join(",", next.Select(b => b.BookId));
         if (!force && key == shelvesKey) return;
         shelvesKey = key;
         continueRow.Children.Clear();

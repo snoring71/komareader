@@ -469,12 +469,18 @@ public static class Look
         </Style>
         """);
 
+    /// <summary>The frosted glass of popovers and panels, the same as the sidebar's.</summary>
+    public static AcrylicBrush PanelGlass(Palette p) => GlassBrush(p.SidebarTint, p.SidebarFallback, p.Dark, opacity: 0.88);
+
     /// <summary>A rounded, frosted FlyoutPresenter style matching iPadOS popovers.</summary>
     public static Style PopoverPresenterStyle(Palette p)
     {
         var style = new Style(typeof(FlyoutPresenter));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, Brush(p.PanelFill)));
+        // Frosted like the sidebar and the title bar: what is behind the popover is blurred.
+        style.Setters.Add(new Setter(Control.BackgroundProperty, PanelGlass(p)));
         style.Setters.Add(new Setter(Control.BorderBrushProperty, Brush(p.PanelBorder)));
+        // The panel scrolls itself; the default presenter height would cut off its end.
+        style.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, 4000.0));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
         style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(16)));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));

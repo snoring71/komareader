@@ -214,6 +214,8 @@ public sealed class Library : IDisposable
         var found = new List<(LibraryBook Book, DateTimeOffset Last)>();
         foreach (var group in Books.GroupBy(b => b.Series.ToLowerInvariant()))
         {
+            // Only series with something read need sorting.
+            if (!group.Any(b => b.Latest is not null)) continue;
             var members = InReadingOrder(group);
             if (members.Count < 2) continue;
             DateTimeOffset? lastRead = null;
