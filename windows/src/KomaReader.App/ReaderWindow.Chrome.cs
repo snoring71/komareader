@@ -605,9 +605,26 @@ public sealed partial class ReaderWindow
         menu.Items.Add(new MenuFlyoutSeparator());
 
         if (!book.IsFinished)
-            menu.Items.Add(Item("Mark as Read", "\uE73E", () => { Save(() => library.MarkRead(book)); UpdateBar(); Announce("Marked as Read"); }));
+            menu.Items.Add(Item("Mark as Read", "\uE73E", () =>
+            {
+                // The open book knows its page count even when no device has saved one yet.
+                if (source is { PageCount: > 0 } s) Save(() => library.SaveProgress(book, s.PageCount - 1, s.PageCount, finished: true));
+                else Save(() => library.MarkRead(book));
+                savedSpread = current;
+                UpdateBar();
+                Announce("Marked as Read");
+            }));
         if (book.Latest is not null)
-            menu.Items.Add(Item("Reset Progress", "\uE72C", () => { Save(() => library.MarkUnread(book)); GoTo(0); UpdateBar(); Announce("Progress Reset"); }));
+            menu.Items.Add(Item("Reset Progress", "\uE72C", () =>
+            {
+                Save(() => library.MarkUnread(book));
+                GoTo(0);
+                // Back on page 1 without saving it: the book stays Unread until a page is turned.
+                saveSoon.Stop();
+                savedSpread = current;
+                UpdateBar();
+                Announce("Progress Reset");
+            }));
 
         var bookmarked = book.IsBookmarked;
         menu.Items.Add(Item(bookmarked ? "Remove Book Bookmark" : "Bookmark Book", "\uE8A4",

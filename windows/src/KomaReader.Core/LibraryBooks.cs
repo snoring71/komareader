@@ -34,17 +34,110 @@ public sealed class LibraryBook(ScannedBook file, string bookId, BookRecord? rec
 
     public int? Rating => Record?.Rating?.Value;
 
-    public string? Series => Record?.Metadata?.Series ?? Record?.Online?.Values?.Series;
+    /// <summary>
+    /// The file name rules books are read with (settings.json › fileNames), the same for every
+    /// book. Set by the app when the shared settings load.
+    /// </summary>
+    public static FileNameRules NameRules { get; set; } = FileNameRules.Standard;
 
-    public string? Author => Record?.Metadata?.Writers?.FirstOrDefault() ?? Record?.Online?.Values?.Writers?.FirstOrDefault();
+    (BookRecord? Record, FileNameRules Rules, BookInfo Info)? info;
 
-    public string? Publisher => Record?.Metadata?.Publisher ?? Record?.Online?.Values?.Publisher;
+    /// <summary>
+    /// What the library files the book under, as the iPad works it out: the user's edits, else
+    /// the online match, else what the file name says (the iPad also reads ComicInfo.xml,
+    /// which this PC doesn't yet).
+    /// </summary>
+    public BookInfo Info
+    {
+        get
+        {
+            if (info is { } cached && ReferenceEquals(cached.Record, Record) && ReferenceEquals(cached.Rules, NameRules)) return cached.Info;
+            var made = BookInfo.Make(File.Title, File.Folder, Record, NameRules);
+            info = (Record, NameRules, made);
+            return made;
+        }
+    }
+
+    /// <summary>The series name (the title when nothing names one).</summary>
+    public string Series => Info.Series;
+
+    public string? Number => Info.Number;
+
+    public IReadOnlyList<string> Authors => Info.Authors;
+
+    /// <summary>All the authors, comma-separated, or null.</summary>
+    public string? Author => Info.Authors.Count == 0 ? null : string.Join(", ", Info.Authors);
+
+    public string? Publisher => Info.Publisher;
+
+    public int? Year => Info.Year;
+
+    /// <summary>"Series 3", or the title when the book has no number.</summary>
+    public string DisplayTitle => Number is { Length: > 0 } n ? $"{Series} {n}" : Title;
+
+    /// <summary>The book's status as the iPad files it.</summary>
+    public string Status => IsFinished ? "read" : Latest is not null ? "reading" : "unread";
+
+    /// <summary>When it was finished, if it is Read.</summary>
+    public DateTimeOffset? FinishedAt => IsFinished ? LastReadAt : null;
 
     public int? PageCount => Latest?.Progress.PageCount;
 
     public DateTimeOffset? LastReadAt => Latest?.Progress.UpdatedAt;
 
     public string IndexLetter => IndexKey.Of(Title);
+}
+
+/// <summary>A book's data as the library shows it (the iPad's <c>Book.info</c>).</summary>
+public sealed class BookInfo
+{
+    public string Series { get; init; } = "";
+    public string? Number { get; init; }
+    public string? Title { get; init; }
+    public IReadOnlyList<string> Authors { get; init; } = [];
+    public IReadOnlyList<string> Creators { get; init; } = [];
+    public string? Publisher { get; init; }
+    public string? Imprint { get; init; }
+    public int? Year { get; init; }
+    public int? Month { get; init; }
+    public int? Day { get; init; }
+    public string? Language { get; init; }
+    public IReadOnlyList<string> Genres { get; init; } = [];
+    public IReadOnlyList<string> OnlineTags { get; init; } = [];
+
+    public static BookInfo Make(string title, string folder, BookRecord? record, FileNameRules rules)
+    {
+        var name = FileNameReader.Read(title, folder, rules);
+        var online = record?.Online?.Values;
+        var mine = record?.Metadata;
+        static string? Text(params string?[] values) =>
+            values.Select(v => v?.Trim()).FirstOrDefault(v => !string.IsNullOrEmpty(v));
+        static List<string>? List(params List<string>?[] values) => values.FirstOrDefault(v => v is { Count: > 0 });
+        var writers = List(mine?.Writers, online?.Writers, name.Writers);
+        var pencillers = List(mine?.Pencillers, online?.Pencillers);
+        var authors = writers is { Count: > 0 } ? writers : pencillers ?? [];
+        var creators = new List<string>();
+        foreach (var list in new[] { writers, pencillers, List(mine?.Inkers, online?.Inkers), List(mine?.Colorists, online?.Colorists),
+                     List(mine?.Letterers, online?.Letterers), List(mine?.CoverArtists, online?.CoverArtists),
+                     List(mine?.Editors, online?.Editors), List(mine?.Translators, online?.Translators) })
+            if (list is not null) creators.AddRange(list);
+        return new BookInfo
+        {
+            Series = Text(mine?.Series, online?.Series, name.Series) ?? title,
+            Number = Text(mine?.Number, online?.Number, name.Number),
+            Title = Text(mine?.Title, online?.Title),
+            Authors = authors.Select(a => a.Trim()).Where(a => a.Length > 0).ToList(),
+            Creators = creators,
+            Publisher = Text(mine?.Publisher, online?.Publisher, name.Publisher),
+            Imprint = Text(mine?.Imprint, online?.Imprint),
+            Year = mine?.Year ?? online?.Year ?? name.Year,
+            Month = mine?.Month ?? online?.Month,
+            Day = mine?.Day ?? online?.Day,
+            Language = Text(mine?.Language, online?.Language),
+            Genres = List(mine?.Genres, online?.Genres) ?? [],
+            OnlineTags = online?.Tags ?? [],
+        };
+    }
 }
 
 public static class LibraryBooks
