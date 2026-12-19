@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using System.Text.Json.Nodes;
 using Windows.UI;
 
 namespace KomaReader.App;
@@ -236,8 +237,8 @@ public sealed partial class LibraryWindow
         var all = library?.Books ?? [];
         var contCount = library?.ContinueReading().Count ?? 0;
         var upNextCount = library?.UpNext().Count ?? 0;
-        var unreadCount = all.Count(b => b.Latest is null);
-        var readingCount = all.Count(b => b.IsInProgress);
+        var unreadCount = all.Count(b => b.Status == "unread");
+        var readingCount = all.Count(b => b.Status == "reading");
         var readCount = all.Count(b => b.IsFinished);
         var favCount = all.Count(b => b.IsFavorite);
         var markCount = all.Count(b => b.HasBookmarks);
@@ -255,7 +256,7 @@ public sealed partial class LibraryWindow
             });
         }
 
-        void AddRow(string key, string label, string glyph, int? count, Action? customAction = null)
+        Button AddRow(string key, string label, string glyph, int? count, Action? customAction = null)
         {
             var selected = customAction is null && section == key;
             var row = new Grid { Height = 38, Padding = new Thickness(18, 0, 18, 0) };
@@ -315,6 +316,7 @@ public sealed partial class LibraryWindow
                 else SelectSection(key);
             };
             sidebarRows.Children.Add(btn);
+            return btn;
         }
 
         AddRow("all", "All Books", "\uE8F1", all.Count);
@@ -328,7 +330,30 @@ public sealed partial class LibraryWindow
         AddRow("favorites", "Favorites", "\uEB51", favCount);
         AddRow("bookmarked", "Bookmarked", "\uE8A4", markCount);
 
-        var readingLists = library?.Lists?.Shown.Where(l => l.Kind == "reading").ToList() ?? [];
+        // Smart lists saved here or on the iPad (Filter › Save as Smart List…).
+        var smartLists = library?.SmartLists ?? [];
+        if (smartLists.Count > 0 && library is { } lib)
+        {
+            AddSectionHeader("Smart Lists");
+            foreach (var list in smartLists)
+            {
+                var matches = all.Count(SmartMatch(list));
+                var row = AddRow($"smart:{list.Id}", list.Name, "\uE71C", list.Limit is > 0 and var limit ? Math.Min(limit, matches) : matches);
+                var menu = new MenuFlyout();
+                var delete = new MenuFlyoutItem { Text = "Delete Smart List", Icon = new FontIcon { Glyph = "\uE74D" } };
+                var id = list.Id;
+                delete.Click += (_, _) =>
+                {
+                    lib.DeleteList(id);
+                    if (section == $"smart:{id}") SelectSection("all");
+                    else BuildSidebarRows();
+                };
+                menu.Items.Add(delete);
+                row.ContextFlyout = menu;
+            }
+        }
+
+        var readingLists = library?.ReadingLists ?? [];
         if (readingLists.Count > 0)
         {
             AddSectionHeader("Reading Lists");
@@ -376,108 +401,11 @@ public sealed partial class LibraryWindow
         resumePill.Visibility = Visibility.Visible;
     }
 
-    // MARK: Filter Popover & Active Chips
-
-    void ShowFilterPopover(FrameworkElement anchor)
-    {
-        var p = palette;
-        var flyout = new Flyout
-        {
-            FlyoutPresenterStyle = Look.PopoverPresenterStyle(p),
-            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
-        };
-
-        var panel = new StackPanel { Spacing = 14, Padding = new Thickness(18), Width = 310, RequestedTheme = root.ActualTheme };
-        panel.Children.Add(new TextBlock { Text = "Filter Books", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Look.Brush(p.Text) });
-
-        var statusChoice = new MonoChoiceBar<string>(
-            new[] { ("any", "Any"), ("unread", "Unread"), ("reading", "Reading"), ("read", "Read") },
-            filterStatus ?? "any",
-            p,
-            v => { filterStatus = v == "any" ? null : v; ShowGrid(); });
-        panel.Children.Add(statusChoice.Root);
-
-        panel.Children.Add(new MonoToggleRow("Favorites Only", filterFavoritesOnly, p, on => { filterFavoritesOnly = on; ShowGrid(); }).Root);
-        panel.Children.Add(new MonoToggleRow("Bookmarked Only", filterBookmarkedOnly, p, on => { filterBookmarkedOnly = on; ShowGrid(); }).Root);
-
-        var tags = library?.TagSummary() ?? [];
-        if (tags.Count > 0)
-        {
-            panel.Children.Add(new TextBlock { Text = "Tag", FontSize = 13.5, FontWeight = FontWeights.Medium, Foreground = Look.Brush(p.Secondary) });
-            var tagCombo = new ComboBox
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                PlaceholderText = "Any tag",
-            };
-            tagCombo.Items.Add("Any tag");
-            foreach (var (name, _) in tags) tagCombo.Items.Add(name);
-            tagCombo.SelectedIndex = filterTag is null ? 0 : Math.Max(0, tags.FindIndex(t => string.Equals(t.Name, filterTag, StringComparison.OrdinalIgnoreCase)) + 1);
-            tagCombo.SelectionChanged += (_, _) =>
-            {
-                filterTag = tagCombo.SelectedIndex <= 0 ? null : tags[tagCombo.SelectedIndex - 1].Name;
-                ShowGrid();
-            };
-            panel.Children.Add(tagCombo);
-        }
-
-        if (HasActiveFilter)
-        {
-            var clear = ActionPillButton("Clear Filters", primary: false);
-            clear.HorizontalAlignment = HorizontalAlignment.Stretch;
-            clear.Click += (_, _) =>
-            {
-                filterStatus = null;
-                filterFavoritesOnly = false;
-                filterBookmarkedOnly = false;
-                filterTag = null;
-                flyout.Hide();
-                ShowGrid();
-            };
-            panel.Children.Add(clear);
-        }
-
-        flyout.Content = panel;
-        flyout.ShowAt(anchor);
-    }
-
-    void RebuildFilterChips()
-    {
-        filterChipsRow.Children.Clear();
-        if (!HasActiveFilter)
-        {
-            filterChipsRow.Visibility = Visibility.Collapsed;
-            return;
-        }
-        var p = palette;
-        void AddChip(string text, Action onClear)
-        {
-            var stack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            stack.Children.Add(new TextBlock { Text = text, FontSize = 12.5, FontWeight = FontWeights.Medium, Foreground = Look.Brush(p.OnAccent) });
-            stack.Children.Add(Look.CloseIcon(10, p.OnAccent));
-            var btn = new Button
-            {
-                Style = Look.PlainButtonStyle,
-                Content = stack,
-                Height = 28,
-                Padding = new Thickness(12, 0, 10, 0),
-                CornerRadius = new CornerRadius(14),
-                Background = Look.Brush(p.Text),
-            };
-            btn.Click += (_, _) => { onClear(); ShowGrid(); };
-            filterChipsRow.Children.Add(btn);
-        }
-
-        if (filterStatus is { } s) AddChip(s switch { "unread" => "Unread", "reading" => "Reading", _ => "Read" }, () => filterStatus = null);
-        if (filterFavoritesOnly) AddChip("Favorites", () => filterFavoritesOnly = false);
-        if (filterBookmarkedOnly) AddChip("Bookmarked", () => filterBookmarkedOnly = false);
-        if (filterTag is { } t) AddChip($"Tag: {t}", () => filterTag = null);
-        filterChipsRow.Visibility = Visibility.Visible;
-    }
-
     // MARK: Reading Stats & Book Info Modals
 
-    void ShowModal(UIElement content)
+    void ShowModal(UIElement content, double maxWidth = 520)
     {
+        modalCard.MaxWidth = maxWidth;
         modalCard.Child = content;
         modalCard.Background = Look.Brush(palette.PanelFill);
         modalCard.BorderBrush = Look.Brush(palette.PanelBorder);
@@ -491,69 +419,8 @@ public sealed partial class LibraryWindow
         modalBackdrop.Visibility = Visibility.Collapsed;
         modalCard.Visibility = Visibility.Collapsed;
         modalCard.Child = null;
+        statsState = null;
         UpdatePassThrough();
-    }
-
-    void ShowStatsModal()
-    {
-        var p = palette;
-        var all = library?.Books ?? [];
-        var finished = all.Count(b => b.IsFinished);
-        var inProgress = all.Count(b => b.IsInProgress);
-        var unread = all.Count(b => b.Latest is null);
-        var favorites = all.Count(b => b.IsFavorite);
-        var pagesRead = all.Sum(b => b.Latest is { } l ? (l.Progress.Finished ? l.Progress.PageCount : l.Progress.Page + 1) : 0);
-
-        var rootPanel = new StackPanel { Spacing = 18 };
-        var top = new Grid();
-        top.Children.Add(new TextBlock { Text = "Reading Stats", FontSize = 22, FontWeight = FontWeights.Bold, FontFamily = Look.DisplayFont, Foreground = Look.Brush(p.Text), VerticalAlignment = VerticalAlignment.Center });
-        var close = new PillButton(Look.CloseIcon(14, p.Text), "Close", p, 34);
-        close.Button.HorizontalAlignment = HorizontalAlignment.Right;
-        close.Button.Click += (_, _) => CloseModal();
-        top.Children.Add(close.Button);
-        rootPanel.Children.Add(top);
-
-        var statsGrid = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
-        statsGrid.ColumnDefinitions.Add(new ColumnDefinition());
-        statsGrid.ColumnDefinitions.Add(new ColumnDefinition());
-        statsGrid.RowDefinitions.Add(new RowDefinition());
-        statsGrid.RowDefinitions.Add(new RowDefinition());
-        statsGrid.RowDefinitions.Add(new RowDefinition());
-
-        Border Tile(string value, string label) => new()
-        {
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(16, 14, 16, 14),
-            Background = Look.Brush(p.Hover),
-            Child = new StackPanel
-            {
-                Spacing = 2,
-                Children =
-                {
-                    new TextBlock { Text = value, FontSize = 26, FontWeight = FontWeights.Bold, FontFamily = Look.DisplayFont, Foreground = Look.Brush(p.Text) },
-                    new TextBlock { Text = label, FontSize = 13, Foreground = Look.Brush(p.Secondary) },
-                },
-            },
-        };
-
-        var tiles = new[]
-        {
-            ($"{all.Count:N0}", "Total Books"),
-            ($"{finished:N0}", "Finished"),
-            ($"{inProgress:N0}", "Reading"),
-            ($"{unread:N0}", "Unread"),
-            ($"{favorites:N0}", "Favorites"),
-            ($"{pagesRead:N0}", "Pages Read"),
-        };
-        for (var i = 0; i < tiles.Length; i++)
-        {
-            var tile = Tile(tiles[i].Item1, tiles[i].Item2);
-            Grid.SetRow(tile, i / 2);
-            Grid.SetColumn(tile, i % 2);
-            statsGrid.Children.Add(tile);
-        }
-        rootPanel.Children.Add(statsGrid);
-        ShowModal(rootPanel);
     }
 
     void ShowBookInfoModal(LibraryBook book)
@@ -657,6 +524,8 @@ public sealed partial class LibraryWindow
         panel.Children.Add(top);
 
         var syncing = false;
+        var pendingShadow = ShadowStrength;
+        var shadowWrite = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         var lastNonZeroShadow = ShadowStrength > 0.001 ? ShadowStrength : 0.35;
 
         var strengthValueLabel = new TextBlock
@@ -696,8 +565,7 @@ public sealed partial class LibraryWindow
             if (syncing) return;
             syncing = true;
             var next = on ? lastNonZeroShadow : 0.0;
-            settings.CoverShadow = next;
-            settings.Save();
+            SetLibrarySetting("libraryAppearance", "library.coverShadow", JsonValue.Create(next));
             strengthSlider.Value = Math.Round(next * 100);
             SyncShadowControls(next);
             syncing = false;
@@ -724,12 +592,18 @@ public sealed partial class LibraryWindow
             syncing = true;
             var s = Math.Round(strengthSlider.Value) / 100.0;
             if (s > 0.001) lastNonZeroShadow = s;
-            settings.CoverShadow = s;
-            settings.Save();
+            pendingShadow = s;
+            // Written once the slider rests, so dragging doesn't rewrite the synced file at every step.
+            shadowWrite.Stop();
+            shadowWrite.Start();
             shadowToggle.IsOn = s > 0.001;
             SyncShadowControls(s);
             syncing = false;
-            RefreshVisibleCells();
+        };
+        shadowWrite.Tick += (_, _) =>
+        {
+            shadowWrite.Stop();
+            SetLibrarySetting("libraryAppearance", "library.coverShadow", JsonValue.Create(pendingShadow));
         };
         strengthSection.Children.Add(strengthSlider);
         panel.Children.Add(strengthSection);
@@ -752,12 +626,7 @@ public sealed partial class LibraryWindow
             },
             ShadowDirection,
             p,
-            dir =>
-            {
-                settings.CoverShadowDirection = dir;
-                settings.Save();
-                RefreshVisibleCells();
-            });
+            dir => SetLibrarySetting("libraryAppearance", "library.coverShadowDirection", JsonValue.Create(dir)));
         directionSection.Children.Add(directionChoice.Root);
         SyncShadowControls(ShadowStrength);
         panel.Children.Add(directionSection);
@@ -777,22 +646,12 @@ public sealed partial class LibraryWindow
             new[] { ("comic", "Comic (2:3)"), ("manga", "Manga (B6)") },
             CoverShapeName,
             p,
-            shape =>
-            {
-                settings.CoverShape = shape;
-                settings.Save();
-                bitmaps.Clear();
-                ShowGrid(userAction: false, Array.Empty<LibraryBook>());
-            });
+            shape => SetLibrarySetting("libraryAppearance", "library.coverShape", JsonValue.Create(shape), relayout: true));
         shapeSection.Children.Add(shapeChoice.Root);
         panel.Children.Add(shapeSection);
 
         roundedToggle = new MonoToggleRow("Rounded Corners", UseRoundedCorners, p, on =>
-        {
-            settings.RoundedCorners = on;
-            settings.Save();
-            RefreshVisibleCells();
-        });
+            SetLibrarySetting("libraryAppearance", "library.roundedCorners", JsonValue.Create(on)));
         panel.Children.Add(roundedToggle.Root);
 
         var footer = new Grid { Margin = new Thickness(0, 6, 0, 0) };
@@ -801,11 +660,15 @@ public sealed partial class LibraryWindow
         resetBtn.Click += (_, _) =>
         {
             syncing = true;
-            settings.CoverShadow = null;
-            settings.CoverShadowDirection = null;
-            settings.CoverShape = null;
-            settings.RoundedCorners = null;
-            settings.Save();
+            shadowWrite.Stop();
+            // The iPad's defaults, for every device.
+            library?.SetShared("libraryAppearance", values =>
+            {
+                values["library.coverShadow"] = 0.35;
+                values["library.coverShadowDirection"] = "around";
+                values["library.coverShape"] = "comic";
+                values["library.roundedCorners"] = true;
+            });
             var effStrength = ShadowStrength;
             if (effStrength > 0.001) lastNonZeroShadow = effStrength;
             shadowToggle.IsOn = effStrength > 0.001;

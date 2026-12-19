@@ -4,7 +4,7 @@ namespace KomaReader.App;
 
 /// <summary>
 /// Settings that belong to this PC only, in %LOCALAPPDATA%\KomaReader\settings.json: where the
-/// data folder and the comics folder are, appearance theme, and grid preferences. Settings
+/// data folder and the comics folder are, appearance theme, cover size and sort order. Settings
 /// shared with other devices live in the data folder's settings.json instead.
 /// </summary>
 public sealed class AppSettings
@@ -17,17 +17,9 @@ public sealed class AppSettings
     public double GridScale { get; set; } = 1;
     /// <summary>"system", "light", "charcoal", or "dark".</summary>
     public string Theme { get; set; } = "system";
-    public bool ShowTitles { get; set; } = true;
-    public bool ShowCoverInfo { get; set; }
-    /// <summary>Optional local override for cover shadow strength (0 = off, 1 = strongest); null follows synced settings.</summary>
-    public double? CoverShadow { get; set; }
-    /// <summary>Optional local override: "around", "below", "belowRight", or "belowLeft".</summary>
-    public string? CoverShadowDirection { get; set; }
-    /// <summary>Optional local override: "comic" or "manga".</summary>
-    public string? CoverShape { get; set; }
-    /// <summary>Optional local override for rounded cover corners.</summary>
-    public bool? RoundedCorners { get; set; }
-    /// <summary>"title", "recentlyRead", "recentlyAdded", "fileSize", "pageCount", "rating".</summary>
+    /// <summary>Series hidden from Up Next (lower-cased name) and when; kept on this PC, as on the iPad.</summary>
+    public Dictionary<string, DateTimeOffset> UpNextHidden { get; set; } = [];
+    /// <summary>The iPad's sort names: "title", "author", "releaseYear", "recentlyAdded", "recentlyRead", "dateFinished", "fileSize", "pageCount", "rating".</summary>
     public string SortOrder { get; set; } = "title";
     public bool? SortAscending { get; set; }
 

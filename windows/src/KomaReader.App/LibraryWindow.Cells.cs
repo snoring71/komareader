@@ -73,7 +73,7 @@ public sealed partial class LibraryWindow
         """);
 
     /// <summary>Creates a standalone cell for the Continue Reading and Up Next horizontal shelves.</summary>
-    StackPanel MakeShelfCell(LibraryBook book)
+    StackPanel MakeShelfCell(LibraryBook book, bool upNext)
     {
         var cell = (StackPanel)BookCellTemplate().LoadContent();
         cell.Margin = new Thickness(0, 4, 0, 2);
@@ -82,7 +82,7 @@ public sealed partial class LibraryWindow
         cell.DoubleTapped += (_, e) => { QueueOpen(book); e.Handled = true; };
         cell.RightTapped += (_, e) =>
         {
-            ContextMenu(book).ShowAt(cell, e.GetPosition(cell));
+            ContextMenu(book, inUpNext: upNext).ShowAt(cell, e.GetPosition(cell));
             e.Handled = true;
         };
         return cell;
@@ -290,7 +290,7 @@ public sealed partial class LibraryWindow
         // Transparent once bitmap is ready so no placeholder fringe ever appears around rounded corners.
         frame.Background = Look.Brush(bitmap is null ? p.Placeholder : Colors.Transparent);
 
-        var showInfo = allowCoverInfo && settings.ShowCoverInfo;
+        var showInfo = allowCoverInfo && ShowCoverInfo;
         infoOverlay.Visibility = showInfo ? Visibility.Visible : Visibility.Collapsed;
         if (showInfo)
         {
@@ -299,7 +299,13 @@ public sealed partial class LibraryWindow
             var details = CoverInfoDetails(book);
             topBand.Visibility = details.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             ((TextBlock)topBand.Child).Text = details;
-            ((TextBlock)bottomBand.Child).Text = book.Title;
+            var lines = new List<string>();
+            if (CoverInfoNameText(book) is { } name) lines.Add(name);
+            if (CoverInfoLocation) lines.Add(book.File.Folder.Length == 0 ? System.IO.Path.GetFileName(library?.Folder ?? "") : book.File.Folder);
+            bottomBand.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var bottomText = (TextBlock)bottomBand.Child;
+            bottomText.MaxLines = lines.Count + 1;
+            bottomText.Text = string.Join("\n", lines);
         }
 
         var isCloudOnly = !showInfo && CloudFiles.IsCloudOnly(book.File.FullPath);
@@ -314,7 +320,7 @@ public sealed partial class LibraryWindow
 
         // Row 2: Two-line title below cover.
         var title = (TextBlock)cell.Children[2];
-        var showTitle = settings.ShowTitles && !showInfo;
+        var showTitle = ShowTitles && !showInfo;
         title.Visibility = showTitle ? Visibility.Visible : Visibility.Collapsed;
         if (showTitle)
         {
@@ -328,15 +334,27 @@ public sealed partial class LibraryWindow
             ToolTipService.SetToolTip(cell, book.File.RelativePath);
     }
 
-    static string CoverInfoDetails(LibraryBook book)
+    /// <summary>The top band: pages, size, format and rating, as chosen in Cover Info.</summary>
+    string CoverInfoDetails(LibraryBook book)
     {
         var parts = new List<string>();
-        if (book.PageCount is { } pages and > 0) parts.Add(pages == 1 ? "1 page" : $"{pages} pages");
-        if (book.File.Size is { } size and > 0) parts.Add(FormatFileSize(size));
-        parts.Add(book.File.Format.ToString().ToUpperInvariant());
-        if (book.Rating is { } r and > 0) parts.Add(new string('★', Math.Clamp(r, 1, 5)));
+        if (CoverInfoPages && book.PageCount is { } pages and > 0) parts.Add(pages == 1 ? "1 page" : $"{pages} pages");
+        if (CoverInfoSize && book.File.Size is { } size and > 0) parts.Add(FormatFileSize(size));
+        if (CoverInfoFormat) parts.Add(LibraryFilter.FormatDisplayName(book.File.Format));
+        if (CoverInfoRating && book.Rating is { } r and > 0) parts.Add(new string('★', Math.Clamp(r, 1, 5)));
         return string.Join(" · ", parts);
     }
+
+    /// <summary>The bottom band's name line, or null for None; a dash when the book doesn't say.</summary>
+    string? CoverInfoNameText(LibraryBook book) => CoverInfoName switch
+    {
+        "none" => null,
+        "fileName" => System.IO.Path.GetFileName(book.File.RelativePath),
+        "series" => book.Number is { } n ? $"{book.Series} {n}" : book.Series,
+        "author" => book.Author ?? "–",
+        "publisher" => book.Publisher ?? "–",
+        _ => book.Info.Title ?? book.Title,
+    };
 
     static string FormatFileSize(long bytes)
     {

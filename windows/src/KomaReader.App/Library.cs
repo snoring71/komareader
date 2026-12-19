@@ -98,6 +98,7 @@ public sealed class Library : IDisposable
         Shared = shared;
         Tags = tags;
         Lists = lists;
+        ApplyNameRules();
         PendingDownloads = cloudOnly.Count;
         // Keep each book's object, so windows showing it stay in step; note whose record changed.
         var old = Books.ToDictionary(b => b.BookId);
@@ -202,42 +203,52 @@ public sealed class Library : IDisposable
             .ToList();
 
     /// <summary>
-    /// The next unread volume after the latest read/in-progress volume in each series or folder,
-    /// matching the iPad's "Up Next" shelf.
+    /// For each series with a volume Read or Reading: the volume part-way through (the one read
+    /// last, if several), else the first unread volume after the last one read; ordered by when
+    /// the series was last read. The same as the iPad's Up Next. Series hidden with Not
+    /// Interested stay out until a volume of them is read again.
     /// </summary>
     public List<LibraryBook> UpNext()
     {
-        var results = new List<(LibraryBook Book, DateTimeOffset LastActivity)>();
-        var groups = Books.GroupBy(b =>
-            !string.IsNullOrWhiteSpace(b.Series) ? $"s:{b.Series!.Trim().ToLowerInvariant()}"
-            : !string.IsNullOrEmpty(b.File.Folder) ? $"f:{b.File.Folder.ToLowerInvariant()}"
-            : null);
-
-        foreach (var group in groups)
+        var hidden = Settings.UpNextHidden;
+        var found = new List<(LibraryBook Book, DateTimeOffset Last)>();
+        foreach (var group in Books.GroupBy(b => b.Series.ToLowerInvariant()))
         {
-            if (group.Key is null) continue;
-            var ordered = group.NaturallySorted(b => b.Title);
-            if (ordered.Count < 2) continue;
-            var lastReadIndex = -1;
-            var latestTime = DateTimeOffset.MinValue;
-            for (var i = 0; i < ordered.Count; i++)
+            var members = InReadingOrder(group);
+            if (members.Count < 2) continue;
+            DateTimeOffset? lastRead = null;
+            LibraryBook? reading = null;
+            var lastFinished = -1;
+            for (var i = 0; i < members.Count; i++)
             {
-                var b = ordered[i];
-                if (b.IsFinished || b.IsInProgress)
-                {
-                    if (b.IsFinished && i > lastReadIndex) lastReadIndex = i;
-                    if ((b.LastReadAt ?? DateTimeOffset.MinValue) > latestTime)
-                        latestTime = b.LastReadAt ?? DateTimeOffset.MinValue;
-                }
+                var book = members[i];
+                if (book.LastReadAt is { } date && date > (lastRead ?? DateTimeOffset.MinValue)) lastRead = date;
+                if (book.IsFinished) lastFinished = i;
+                else if (book.IsInProgress && (book.LastReadAt ?? DateTimeOffset.MinValue) >= (reading?.LastReadAt ?? DateTimeOffset.MinValue)) reading = book;
             }
-            if (lastReadIndex < 0 || lastReadIndex + 1 >= ordered.Count) continue;
-            var candidate = ordered[lastReadIndex + 1];
-            if (candidate.Latest is null)
-                results.Add((candidate, latestTime));
+            if (reading is null && lastFinished < 0) continue;
+            var last = lastRead ?? DateTimeOffset.MinValue;
+            if (hidden.TryGetValue(group.Key, out var hiddenAt) && last <= hiddenAt) continue;
+            var next = reading ?? members.Skip(lastFinished + 1).FirstOrDefault(b => b.Latest is null);
+            if (next is not null) found.Add((next, last));
         }
-
-        return results.OrderByDescending(r => r.LastActivity).Select(r => r.Book).ToList();
+        return found.OrderByDescending(f => f.Last).Select(f => f.Book).ToList();
     }
+
+    /// <summary>The next unread volumes of series in progress, for the Up Next shelf (ones part-way through are in Continue Reading).</summary>
+    public List<LibraryBook> UpNextUnread() => UpNext().Where(b => b.Latest is null).ToList();
+
+    /// <summary>Hides a series from Up Next until a volume of it is read again (kept on this PC, as on the iPad).</summary>
+    public void HideFromUpNext(string series)
+    {
+        Settings.UpNextHidden[series.ToLowerInvariant()] = DateTimeOffset.UtcNow;
+        Settings.Save();
+    }
+
+    /// <summary>A series' volumes in reading order: by number, then by title.</summary>
+    public static List<LibraryBook> InReadingOrder(IEnumerable<LibraryBook> books) =>
+        books.OrderBy(b => double.TryParse(b.Number, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : double.MaxValue)
+            .ThenBy(b => b.Title, NaturalSortKey.Comparer).ToList();
 
     /// <summary>Most recently read books (in-progress or finished), for the Resume button.</summary>
     public List<LibraryBook> RecentBooks(int limit = 8) =>
@@ -279,6 +290,135 @@ public sealed class Library : IDisposable
             if (byId.TryGetValue(id, out var book)) result.Add(book);
         return result;
     }
+
+    /// <summary>Smart lists, in sidebar order.</summary>
+    public List<LibraryLists.Entry> SmartLists => Lists?.Shown.Where(l => l.Kind == "smart").ToList() ?? [];
+
+    /// <summary>Reading lists, in sidebar order.</summary>
+    public List<LibraryLists.Entry> ReadingLists => Lists?.Shown.Where(l => l.Kind == "reading").ToList() ?? [];
+
+    /// <summary>Saves the filter as a new smart list (lists.json, synced). Returns its id.</summary>
+    public string SaveSmartList(string name, LibraryFilter filter, string? sort = null, bool? ascending = null)
+    {
+        var id = Guid.NewGuid().ToString().ToUpperInvariant();
+        Lists = Store.UpdateLists(lists =>
+        {
+            var position = lists.Shown.Where(l => l.Kind == "smart").Select(l => l.Position).DefaultIfEmpty(0).Max() + 1;
+            lists.Put(new LibraryLists.Entry
+            {
+                Id = id, Name = name, Kind = "smart", Filter = filter.ToJson(), Sort = sort, Ascending = ascending,
+                Position = position, UpdatedAt = DateTimeOffset.UtcNow,
+            });
+        });
+        return id;
+    }
+
+    /// <summary>Deletes a list everywhere (it keeps a deleted entry so older copies can't bring it back).</summary>
+    public void DeleteList(string id)
+    {
+        Lists = Store.UpdateLists(lists =>
+        {
+            if (lists.Shown.FirstOrDefault(l => l.Id == id) is not { } entry) return;
+            entry.Deleted = true;
+            entry.BookIds = null;
+            entry.Filter = null;
+            entry.UpdatedAt = DateTimeOffset.UtcNow;
+            lists.Put(entry);
+        });
+    }
+
+    // MARK: Shared settings (settings.json)
+
+    JsonNode? nameRulesJson;
+
+    /// <summary>Reads books' series and numbers with the file name rules from the shared settings.</summary>
+    void ApplyNameRules()
+    {
+        var json = Shared?.Values("fileNames")?["fileNameRules"];
+        if (JsonNode.DeepEquals(json, nameRulesJson) && LibraryBook.NameRules is not null) return;
+        nameRulesJson = json?.DeepClone();
+        LibraryBook.NameRules = FileNameRules.From(json);
+    }
+
+    /// <summary>A value from a shared settings group.</summary>
+    public JsonNode? SharedValue(string group, string key) => Shared?.Values(group)?[key];
+
+    /// <summary>
+    /// Changes one shared settings group (the iPad's SettingsSync groups) and writes it to
+    /// settings.json, so the change reaches every device. A group is replaced as a whole, so
+    /// its other values are kept.
+    /// </summary>
+    public void SetShared(string group, Action<JsonObject> change)
+    {
+        var values = (Shared?.Values(group)?.DeepClone() as JsonObject) ?? new JsonObject();
+        change(values);
+        if (Shared?.Values(group) is { } before && JsonNode.DeepEquals(before, values)) return;
+        var changes = new SyncedSettings();
+        changes.SetGroup(group, values, DateTimeOffset.UtcNow);
+        try
+        {
+            Shared = RecordStore.WriteSettings(DataRoot, changes);
+        }
+        catch (IOException e)
+        {
+            Log.Error("Saving shared settings", e);
+        }
+    }
+
+    // MARK: Reading history
+
+    ReadingHistoryStore? history;
+    public ReadingHistoryStore History => history ??= new ReadingHistoryStore(DataRoot);
+
+    /// <summary>This library's id in the data folder (Libraries/&lt;id&gt;).</summary>
+    public string LibraryId => Store.Info.LibraryId;
+
+    /// <summary>The name other devices show for this PC in the stats.</summary>
+    public const string DeviceName = "Windows PC";
+
+    /// <summary>Saves a reading session to this PC's history file (off the UI thread, one at a time).</summary>
+    public void SaveSession(ReadingSession session)
+    {
+        var store = History;
+        var device = DeviceId;
+        lock (historyLock)
+        {
+            historyWrites = historyWrites.ContinueWith(_ =>
+            {
+                try { store.Save(session, device, DeviceName); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("Saving reading history", e); }
+            }, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Deletes sessions from the history on every device.</summary>
+    public Task DeleteSessionsAsync(IReadOnlyCollection<string> ids)
+    {
+        var store = History;
+        var device = DeviceId;
+        lock (historyLock)
+        {
+            historyWrites = historyWrites.ContinueWith(_ =>
+            {
+                try { store.Delete(ids, device, DeviceName, DateTimeOffset.UtcNow); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("Deleting reading history", e); }
+            }, TaskScheduler.Default);
+            return historyWrites;
+        }
+    }
+
+    /// <summary>Every device's history, after any save still under way.</summary>
+    public async Task<(List<ReadingSession> Sessions, Dictionary<string, string> DeviceNames)> LoadHistoryAsync()
+    {
+        Task pending;
+        lock (historyLock) pending = historyWrites;
+        await pending;
+        var store = History;
+        return await Task.Run(store.Load);
+    }
+
+    readonly object historyLock = new();
+    Task historyWrites = Task.CompletedTask;
 
     // MARK: Changes from this PC
 

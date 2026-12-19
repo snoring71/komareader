@@ -618,6 +618,7 @@ public sealed partial class ReaderWindow
             menu.Items.Add(Item("Reset Progress", "\uE72C", () =>
             {
                 Save(() => library.MarkUnread(book));
+                tracker?.ReadingAgain();
                 GoTo(0);
                 // Back on page 1 without saving it: the book stays Unread until a page is turned.
                 saveSoon.Stop();

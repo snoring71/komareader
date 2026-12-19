@@ -138,14 +138,17 @@ public sealed partial class ReaderWindow : Window
             Look.ThemeChanged -= OnThemePreferenceChanged;
             library.Changed -= OnLibraryChanged;
             SaveProgress();
+            checkpoint.Stop();
+            EndReading();
             Open.Remove(book.BookId);
             source?.Dispose();
         };
         Activated += (_, e) =>
         {
             isActive = e.WindowActivationState != WindowActivationState.Deactivated;
-            if (!isActive) return;
+            if (!isActive) { EndReading(); return; }
             activatedAt = DateTime.UtcNow;
+            NoteReading(resumed: true);
             if (!PanelOpen) root.Focus(FocusState.Programmatic);
         };
         _ = LoadAsync();
@@ -183,6 +186,7 @@ public sealed partial class ReaderWindow : Window
             start = latest.Progress.Finished ? source.PageCount - 1 : Math.Clamp(latest.Progress.Page, 0, source.PageCount - 1);
             handledProgress = latest.Progress.UpdatedAt;
         }
+        StartTracking();
         Relayout(start);
         _ = LoadCoverThumbnailAsync();
         // Start with controls hidden unless the CI smoke test requests them on screen.
@@ -387,6 +391,7 @@ public sealed partial class ReaderWindow : Window
         ApplyPageBackground(spread[0].Page);
         ApplyLookOverlay();
         UpdateBar();
+        NoteReading();
         Prefetch();
     }
 

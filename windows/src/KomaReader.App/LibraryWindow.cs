@@ -112,12 +112,10 @@ public sealed partial class LibraryWindow : Window
     PillButton sidebarBtn = null!, statsBtn = null!, coverInfoBtn = null!, optionsBtn = null!, filterBtn = null!;
     CleanSearchPill searchPill = null!;
 
-    // Current view & filter state.
+    // Current view & filter state. The filter is the same value the iPad's Filter panel and
+    // smart lists use; a typed search adds its own rules (author:, year:, is:favorite…).
     string section = "all";
-    string? filterStatus;
-    bool filterFavoritesOnly;
-    bool filterBookmarkedOnly;
-    string? filterTag;
+    LibraryFilter filter = new();
 
     const double BaseWidth = 136;
 
@@ -394,12 +392,14 @@ public sealed partial class LibraryWindow : Window
         // Right action pill: [(i) Cover Info | ... Options | Filter] — matching iPadOS screenshots.
         var actionStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         coverInfoBtn = new PillButton(Look.InfoCircleIcon(20, palette.Text), "Show Info on Covers", palette, 38);
-        coverInfoBtn.Button.Click += (_, _) =>
+        coverInfoBtn.Button.Click += (_, _) => SetLibrarySetting("libraryLabels", "library.coverInfo", JsonValue.Create(!ShowCoverInfo));
+        // Right-click: what Cover Info shows, as in the iPad's Cover Info menu.
+        coverInfoBtn.Button.RightTapped += (_, e) =>
         {
-            settings.ShowCoverInfo = !settings.ShowCoverInfo;
-            settings.Save();
-            UpdateTopIcons();
-            RefreshVisibleCells();
+            var menu = new MenuFlyout();
+            foreach (var item in CoverInfoMenuItems()) menu.Items.Add(item);
+            menu.ShowAt(coverInfoBtn.Button, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
+            e.Handled = true;
         };
         optionsBtn = new PillButton(Look.EllipsisIcon(20, palette.Text), "Options", palette, 38);
         optionsBtn.Button.Click += (_, _) =>
@@ -481,7 +481,7 @@ public sealed partial class LibraryWindow : Window
 
         if (shown.Count > 0)
         {
-            RebuildShelves();
+            RebuildShelves(force: true);
             RefreshVisibleCells();
         }
     }
@@ -495,8 +495,8 @@ public sealed partial class LibraryWindow : Window
         statsBtn.SetIcon(Look.StatsIcon(19, p.Text));
 
         coverInfoBtn.ApplyTheme(p);
-        coverInfoBtn.SetState(settings.ShowCoverInfo);
-        coverInfoBtn.SetIcon(Look.InfoCircleIcon(20, settings.ShowCoverInfo ? p.OnAccent : p.Text, filled: settings.ShowCoverInfo));
+        coverInfoBtn.SetState(ShowCoverInfo);
+        coverInfoBtn.SetIcon(Look.InfoCircleIcon(20, ShowCoverInfo ? p.OnAccent : p.Text, filled: ShowCoverInfo));
 
         optionsBtn.ApplyTheme(p);
         optionsBtn.SetIcon(Look.EllipsisIcon(20, p.Text));
@@ -691,7 +691,7 @@ public sealed partial class LibraryWindow : Window
 
     CoverCache? covers;
     List<LibraryBook> shown = [];
-    bool HasActiveFilter => filterStatus is not null || filterFavoritesOnly || filterBookmarkedOnly || filterTag is not null;
+    bool HasActiveFilter => filter.Rules.Count > 0;
 
     void ShowGrid() => ShowGrid(userAction: true, Array.Empty<LibraryBook>());
 
@@ -707,12 +707,13 @@ public sealed partial class LibraryWindow : Window
         if (library is null) return;
 
         var query = searchPill.Text.Trim();
+        var smart = section.StartsWith("smart:", StringComparison.Ordinal) ? library.SmartLists.FirstOrDefault(l => l.Id == section[6..]) : null;
         IEnumerable<LibraryBook> books = section switch
         {
             "continue" => library.ContinueReading(),
             "upnext" => library.UpNext(),
-            "unread" => library.Books.Where(b => b.Latest is null),
-            "reading" => library.Books.Where(b => b.IsInProgress),
+            "unread" => library.Books.Where(b => b.Status == "unread"),
+            "reading" => library.Books.Where(b => b.Status == "reading"),
             "read" => library.Books.Where(b => b.IsFinished),
             "favorites" => library.Books.Where(b => b.IsFavorite),
             "bookmarked" => library.Books.Where(b => b.HasBookmarks),
@@ -720,29 +721,25 @@ public sealed partial class LibraryWindow : Window
                 library.Books.Where(b => b.Tags.Any(t => string.Equals(t, s[4..], StringComparison.OrdinalIgnoreCase))),
             var s when s.StartsWith("list:", StringComparison.Ordinal) =>
                 library.ReadingListBooks(s[5..]),
+            _ when smart is not null => library.Books.Where(SmartMatch(smart)),
             _ => library.Books,
         };
 
-        if (filterStatus == "unread") books = books.Where(b => b.Latest is null);
-        else if (filterStatus == "reading") books = books.Where(b => b.IsInProgress);
-        else if (filterStatus == "read") books = books.Where(b => b.IsFinished);
-        if (filterFavoritesOnly) books = books.Where(b => b.IsFavorite);
-        if (filterBookmarkedOnly) books = books.Where(b => b.HasBookmarks);
-        if (filterTag is { } tag)
-            books = books.Where(b => b.Tags.Any(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)));
-
-        if (query.Length > 0)
+        // The Filter panel's rules and the typed search together, as on the iPad.
+        var active = filter.Combined(LibraryFilter.Parse(query));
+        if (!active.IsEmpty)
         {
-            var words = NaturalSortKey.Fold(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            books = books.Where(b =>
-            {
-                var text = NaturalSortKey.Fold($"{b.Title} {b.Series} {b.Author} {b.File.RelativePath}");
-                return words.All(text.Contains);
-            });
+            var now = DateTimeOffset.UtcNow;
+            var words = LibraryFilter.Fold(active.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            books = books.Where(b => active.Matches(b, now, book => words.All(SearchText(book).Contains), IsDownloaded)).ToList();
         }
 
-        var preserveOrder = section is "continue" or "upnext" || section.StartsWith("list:", StringComparison.Ordinal);
-        var list = preserveOrder ? books.ToList() : SortBooks(books);
+        var preserveOrder = section is "continue" or "upnext" || section.StartsWith("list:", StringComparison.Ordinal)
+            || smart?.Sort is not null && smart.Sort == "listOrder";
+        var list = preserveOrder ? books.ToList()
+            : smart?.Sort is { } smartSort ? SortBooks(books, smartSort, smart.Ascending ?? DefaultAscending(smartSort))
+            : SortBooks(books, settings.SortOrder, IsAscending);
+        if (smart?.Limit is int limit and > 0) list = list.Take(limit).ToList();
 
         var title = SectionTitle(section);
         largeTitle.Text = title;
@@ -765,8 +762,8 @@ public sealed partial class LibraryWindow : Window
 
         if (list.Count == 0)
         {
-            emptyTitle.Text = query.Length > 0 ? $"No results for “{query}”" : $"No {title}";
-            emptySubtitle.Text = query.Length > 0 ? "Try a different search or clear your filters." : "Books matching this section appear here.";
+            emptyTitle.Text = query.Length > 0 ? $"No results for “{query}”" : HasActiveFilter ? "No Matching Books" : section == "all" ? "No Books" : $"No Books in {title}";
+            emptySubtitle.Text = query.Length > 0 || HasActiveFilter ? "Try a different search or clear your filters." : "Books matching this section appear here.";
             emptyState.Visibility = Visibility.Visible;
         }
         else
@@ -809,41 +806,84 @@ public sealed partial class LibraryWindow : Window
         var s when s.StartsWith("tag:", StringComparison.Ordinal) => s[4..],
         var s when s.StartsWith("list:", StringComparison.Ordinal) =>
             library?.Lists?.Shown.FirstOrDefault(l => l.Id == s[5..])?.Name ?? "Reading List",
+        var s when s.StartsWith("smart:", StringComparison.Ordinal) =>
+            library?.Lists?.Shown.FirstOrDefault(l => l.Id == s[6..])?.Name ?? "Smart List",
         _ => "All Books",
     };
 
-    bool DefaultAscending(string sort) => sort == "title";
+    /// <summary>A to Z, oldest year first; newest date, biggest and best rated first (the iPad's defaults).</summary>
+    static bool DefaultAscending(string sort) => sort is "title" or "author" or "releaseYear" or "listOrder";
     bool IsAscending => settings.SortAscending ?? DefaultAscending(settings.SortOrder);
 
-    List<LibraryBook> SortBooks(IEnumerable<LibraryBook> books)
+    static List<LibraryBook> SortBooks(IEnumerable<LibraryBook> books, string sort, bool asc)
     {
-        var asc = IsAscending;
-        return settings.SortOrder switch
+        // Books with no value for the order go last either way, in title order.
+        List<LibraryBook> By<T>(Func<LibraryBook, T?> key) where T : struct, IComparable<T>
         {
-            "recentlyRead" => (asc
-                ? books.OrderBy(b => b.LastReadAt ?? DateTimeOffset.MaxValue)
-                : books.OrderByDescending(b => b.LastReadAt ?? DateTimeOffset.MinValue)).ToList(),
-            "recentlyAdded" => (asc
-                ? books.OrderBy(b => b.File.Modified ?? DateTimeOffset.MaxValue)
-                : books.OrderByDescending(b => b.File.Modified ?? DateTimeOffset.MinValue)).ToList(),
-            "fileSize" => (asc
-                ? books.OrderBy(b => b.File.Size ?? long.MaxValue)
-                : books.OrderByDescending(b => b.File.Size ?? -1)).ToList(),
-            "pageCount" => (asc
-                ? books.OrderBy(b => b.PageCount ?? int.MaxValue)
-                : books.OrderByDescending(b => b.PageCount ?? -1)).ToList(),
-            "rating" => (asc
-                ? books.OrderBy(b => b.Rating ?? int.MaxValue)
-                : books.OrderByDescending(b => b.Rating ?? -1)).ToList(),
-            _ => asc ? books.ToList() : books.Reverse().ToList(),
-        };
+            var all = books.ToList();
+            var with = all.Where(b => key(b) is not null);
+            var ordered = asc
+                ? with.OrderBy(b => key(b)!.Value).ThenBy(b => b.Title, NaturalSortKey.Comparer)
+                : with.OrderByDescending(b => key(b)!.Value).ThenBy(b => b.Title, NaturalSortKey.Comparer);
+            return ordered.Concat(all.Where(b => key(b) is null)).ToList();
+        }
+        switch (sort)
+        {
+            case "author":
+                // By the first author's name, then series and volume; books with no author last.
+                var all = books.ToList();
+                var withAuthor = all.Where(b => b.Authors.Count > 0);
+                var byAuthor = asc
+                    ? withAuthor.OrderBy(b => b.Authors[0], NaturalSortKey.Comparer)
+                    : withAuthor.OrderByDescending(b => b.Authors[0], NaturalSortKey.Comparer);
+                return byAuthor.ThenBy(b => b.Series, NaturalSortKey.Comparer).ThenBy(b => VolumeNumber(b)).ThenBy(b => b.Title, NaturalSortKey.Comparer)
+                    .Concat(all.Where(b => b.Authors.Count == 0)).ToList();
+            case "releaseYear": return By(b => b.Year.HasValue ? b.Year.Value * 10_000 + (b.Info.Month ?? 0) * 100 + (b.Info.Day ?? 0) : (int?)null);
+            case "recentlyRead": return By(b => b.LastReadAt);
+            case "dateFinished": return By(b => b.FinishedAt);
+            // This PC has no date a book was added; the file's date stands in for it.
+            case "recentlyAdded": return By(b => b.File.Modified);
+            case "fileSize": return By(b => b.File.Size);
+            case "pageCount": return By(b => b.PageCount);
+            case "rating": return By(b => b.Rating);
+            default:
+                var titled = books.ToList();
+                return asc ? titled : Enumerable.Reverse(titled).ToList();
+        }
     }
 
-    void RebuildShelves()
+    static double VolumeNumber(LibraryBook book) =>
+        double.TryParse(book.Number, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : double.MaxValue;
+
+    /// <summary>Everything plain search words are looked for in: titles, series, authors, publishers, folders and tags.</summary>
+    static string SearchText(LibraryBook book) => LibraryFilter.Fold(string.Join(" ",
+        new[] { book.Title, book.Info.Title, book.Series, book.Author, book.Publisher, book.File.Folder }.Concat(book.Tags).OfType<string>()));
+
+    static bool IsDownloaded(LibraryBook book) => !CloudFiles.IsCloudOnly(book.File.FullPath);
+
+    /// <summary>Whether a book is in a smart list (its saved filter).</summary>
+    static Func<LibraryBook, bool> SmartMatch(LibraryLists.Entry entry)
     {
+        var saved = LibraryFilter.FromJson(entry.Filter);
+        var now = DateTimeOffset.UtcNow;
+        var words = LibraryFilter.Fold(saved.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return book => saved.Matches(book, now, b => words.All(SearchText(b).Contains), IsDownloaded);
+    }
+
+    /// <summary>The ids on the shelves last drawn, so a change elsewhere doesn't rebuild them.</summary>
+    string? shelvesKey;
+
+    void RebuildShelves(bool force = false)
+    {
+        var showShelves = library is not null && section == "all" && string.IsNullOrWhiteSpace(searchPill.Text) && !HasActiveFilter;
+        var cont = showShelves ? library!.ContinueReading().Take(12).ToList() : [];
+        var next = showShelves ? library!.UpNextUnread().Take(12).ToList() : [];
+        // Rebuilt only when the books on them change: their cells are refreshed in place otherwise.
+        var key = string.Join(",", cont.Select(b => b.BookId)) + "|" + string.Join(",", next.Select(b => b.BookId));
+        if (!force && key == shelvesKey) return;
+        shelvesKey = key;
         continueRow.Children.Clear();
         upNextRow.Children.Clear();
-        var showShelves = library is not null && section == "all" && string.IsNullOrWhiteSpace(searchPill.Text) && !HasActiveFilter;
         if (!showShelves)
         {
             continueSection.Visibility = Visibility.Collapsed;
@@ -852,14 +892,11 @@ public sealed partial class LibraryWindow : Window
             return;
         }
 
-        var cont = library!.ContinueReading().Take(12).ToList();
-        var next = library.UpNext().Take(12).ToList();
-
         continueSection.Visibility = cont.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var book in cont) continueRow.Children.Add(MakeShelfCell(book));
+        foreach (var book in cont) continueRow.Children.Add(MakeShelfCell(book, upNext: false));
 
         upNextSection.Visibility = next.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var book in next) upNextRow.Children.Add(MakeShelfCell(book));
+        foreach (var book in next) upNextRow.Children.Add(MakeShelfCell(book, upNext: true));
 
         allBooksHeader.Visibility = cont.Count > 0 || next.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         dividerHost.Child = Look.SoftDivider(palette);
@@ -880,8 +917,10 @@ public sealed partial class LibraryWindow : Window
         return null;
     }
 
-    // Library appearance: local Windows overrides fall back to synced iPad settings in settings.json.
+    // Library appearance and Cover Info come from the shared settings (settings.json groups
+    // libraryAppearance and libraryLabels), so they are the same on every device, as on the iPad.
     JsonValueReader Appearance => new(library?.Shared?.Values("libraryAppearance"));
+    JsonValueReader Labels => new(library?.Shared?.Values("libraryLabels"));
 
     readonly record struct JsonValueReader(JsonObject? Values)
     {
@@ -890,12 +929,39 @@ public sealed partial class LibraryWindow : Window
         public double? Number(string key) => Values?[key] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
     }
 
-    string CoverShapeName => settings.CoverShape ?? Appearance.Text("library.coverShape") ?? "comic";
+    string CoverShapeName => Appearance.Text("library.coverShape") ?? "comic";
     double CoverAspect => CoverShapeName == "manga" ? 128.0 / 182.0 : 2.0 / 3.0;
-    bool UseRoundedCorners => settings.RoundedCorners ?? Appearance.Flag("library.roundedCorners") ?? true;
+    bool UseRoundedCorners => Appearance.Flag("library.roundedCorners") ?? true;
     double CornerRadius => UseRoundedCorners ? 6 : 0;
-    double ShadowStrength => Math.Clamp(settings.CoverShadow ?? Appearance.Number("library.coverShadow") ?? 0.35, 0, 1);
-    string ShadowDirection => settings.CoverShadowDirection ?? Appearance.Text("library.coverShadowDirection") ?? "around";
+    double ShadowStrength => Math.Clamp(Appearance.Number("library.coverShadow") ?? 0.35, 0, 1);
+    string ShadowDirection => Appearance.Text("library.coverShadowDirection") ?? "around";
+
+    bool ShowCoverInfo => Labels.Flag("library.coverInfo") ?? false;
+    bool ShowTitles => Labels.Flag("library.showTitles.books") ?? true;
+    /// <summary>The Cover Info name line: none, fileName, title, series, author or publisher.</summary>
+    string CoverInfoName => Labels.Text("library.coverInfo.name") ?? "title";
+    bool CoverInfoPages => Labels.Flag("library.coverInfo.pages") ?? true;
+    bool CoverInfoSize => Labels.Flag("library.coverInfo.size") ?? true;
+    bool CoverInfoFormat => Labels.Flag("library.coverInfo.format") ?? true;
+    bool CoverInfoLocation => Labels.Flag("library.coverInfo.location") ?? false;
+    bool CoverInfoRating => Labels.Flag("library.coverInfo.rating") ?? false;
+
+    /// <summary>Changes a shared library setting (it reaches the iPad too) and redraws the covers.</summary>
+    void SetLibrarySetting(string group, string key, JsonNode value, bool relayout = false)
+    {
+        if (library is null) return;
+        library.SetShared(group, values => values[key] = value);
+        if (relayout)
+        {
+            bitmaps.Clear();
+            ShowGrid(userAction: false, Array.Empty<LibraryBook>());
+        }
+        else
+        {
+            RefreshVisibleCells();
+        }
+        UpdateTopIcons();
+    }
 
     double Snap(double value)
     {
@@ -937,7 +1003,7 @@ public sealed partial class LibraryWindow : Window
         if (library is { } lib) DispatcherQueue.TryEnqueue(() => ReaderWindow.Show(lib, book));
     }
 
-    MenuFlyout ContextMenu(LibraryBook book)
+    MenuFlyout ContextMenu(LibraryBook book, bool inUpNext = false)
     {
         var menu = new MenuFlyout();
         var books = grid.SelectedItems.OfType<LibraryBook>().ToList();
@@ -974,6 +1040,17 @@ public sealed partial class LibraryWindow : Window
         dirSub.Items.Add(rtl);
         menu.Items.Add(dirSub);
 
+        if (inUpNext)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            // Hides the series from Up Next until a volume of it is read again, as on the iPad.
+            Add("Not Interested", "\uE8D8", () =>
+            {
+                lib.HideFromUpNext(book.Series);
+                ShowGrid(userAction: false, Array.Empty<LibraryBook>());
+            });
+        }
+
         if (books.Count == 1)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -990,8 +1067,9 @@ public sealed partial class LibraryWindow : Window
         var sortSub = new MenuFlyoutSubItem { Text = "Sort By", Icon = new FontIcon { Glyph = "\uE8CB" } };
         foreach (var (key, label) in new[]
                  {
-                     ("title", "Title"), ("recentlyRead", "Recently Read"), ("recentlyAdded", "Recently Added"),
-                     ("fileSize", "File Size"), ("pageCount", "Page Count"), ("rating", "Rating"),
+                     ("title", "Title"), ("author", "Author"), ("releaseYear", "Release Year"), ("recentlyAdded", "Recently Added"),
+                     ("recentlyRead", "Recently Read"), ("dateFinished", "Date Finished"), ("fileSize", "File Size"),
+                     ("pageCount", "Page Count"), ("rating", "Rating"),
                  })
         {
             var item = new RadioMenuFlyoutItem { Text = label, GroupName = "sort", IsChecked = settings.SortOrder == key };
@@ -1022,9 +1100,13 @@ public sealed partial class LibraryWindow : Window
         menu.Items.Add(smaller);
 
         menu.Items.Add(new MenuFlyoutSeparator());
-        var titles = new ToggleMenuFlyoutItem { Text = "Show Titles", IsChecked = settings.ShowTitles };
-        titles.Click += (_, _) => { settings.ShowTitles = titles.IsChecked; settings.Save(); RefreshVisibleCells(); };
+        var titles = new ToggleMenuFlyoutItem { Text = "Show Titles", IsChecked = ShowTitles };
+        titles.Click += (_, _) => SetLibrarySetting("libraryLabels", "library.showTitles.books", JsonValue.Create(titles.IsChecked));
         menu.Items.Add(titles);
+
+        var coverInfo = new MenuFlyoutSubItem { Text = "Cover Info", Icon = new FontIcon { Glyph = "\uE946" } };
+        foreach (var item in CoverInfoMenuItems()) coverInfo.Items.Add(item);
+        menu.Items.Add(coverInfo);
 
         var coverAppearance = new MenuFlyoutItem { Text = "Cover Appearance…", Icon = new FontIcon { Glyph = "\uE790" } };
         coverAppearance.Click += (_, _) => ShowCoverAppearanceModal();
@@ -1054,6 +1136,36 @@ public sealed partial class LibraryWindow : Window
         menu.Items.Add(folders);
 
         return menu;
+    }
+
+    /// <summary>Cover Info on or off, its name line, and its fields (the iPad's CoverInfoFieldControls).</summary>
+    List<MenuFlyoutItemBase> CoverInfoMenuItems()
+    {
+        var items = new List<MenuFlyoutItemBase>();
+        var on = new ToggleMenuFlyoutItem { Text = "Show Info on Covers", IsChecked = ShowCoverInfo };
+        on.Click += (_, _) => SetLibrarySetting("libraryLabels", "library.coverInfo", JsonValue.Create(on.IsChecked));
+        items.Add(on);
+        items.Add(new MenuFlyoutSeparator());
+        var name = new MenuFlyoutSubItem { Text = "Name" };
+        foreach (var (key, label) in new[] { ("none", "None"), ("fileName", "File Name"), ("title", "Title"), ("series", "Series"), ("author", "Author"), ("publisher", "Publisher") })
+        {
+            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "coverInfoName", IsChecked = CoverInfoName == key };
+            item.Click += (_, _) => SetLibrarySetting("libraryLabels", "library.coverInfo.name", JsonValue.Create(key));
+            name.Items.Add(item);
+        }
+        items.Add(name);
+        foreach (var (key, label, value) in new[]
+                 {
+                     ("library.coverInfo.pages", "Pages", CoverInfoPages), ("library.coverInfo.size", "File Size", CoverInfoSize),
+                     ("library.coverInfo.format", "Format", CoverInfoFormat), ("library.coverInfo.location", "Location", CoverInfoLocation),
+                     ("library.coverInfo.rating", "Rating", CoverInfoRating),
+                 })
+        {
+            var toggle = new ToggleMenuFlyoutItem { Text = label, IsChecked = value };
+            toggle.Click += (_, _) => SetLibrarySetting("libraryLabels", key, JsonValue.Create(toggle.IsChecked));
+            items.Add(toggle);
+        }
+        return items;
     }
 
     void Each(List<LibraryBook> books, Action<LibraryBook> action)
