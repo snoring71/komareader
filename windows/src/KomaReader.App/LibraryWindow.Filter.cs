@@ -80,8 +80,8 @@ public sealed partial class LibraryWindow
                 switch (v)
                 {
                     case 0: filter.Remove(LibraryFilter.Fields.Rating); break;
-                    case -1: filter.Set(LibraryFilter.Fields.Rating, LibraryFilter.Ops.AtMost, ["0"]); break;
-                    default: filter.Set(LibraryFilter.Fields.Rating, LibraryFilter.Ops.AtLeast, [v.ToString()]); break;
+                    case -1: filter.Set(LibraryFilter.Fields.Rating, LibraryFilter.Ops.AtMost, new[] { "0" }); break;
+                    default: filter.Set(LibraryFilter.Fields.Rating, LibraryFilter.Ops.AtLeast, new[] { v.ToString() }); break;
                 }
                 FilterChanged();
             }));
@@ -181,7 +181,7 @@ public sealed partial class LibraryWindow
             return Combo(choices, filter.RuleFor(field)?.Values.FirstOrDefault() ?? "", name =>
             {
                 if (name.Length == 0) filter.Remove(field);
-                else filter.Set(field, LibraryFilter.Ops.Is, [name]);
+                else filter.Set(field, LibraryFilter.Ops.Is, new[] { name });
                 FilterChanged();
             });
         }
@@ -205,9 +205,9 @@ public sealed partial class LibraryWindow
             void Apply()
             {
                 int? a = int.TryParse(fromBox.Text, out var x) ? x : null, b = int.TryParse(toBox.Text, out var y) ? y : null;
-                if (a is { } lo && b is { } hi) filter.Set(LibraryFilter.Fields.Year, LibraryFilter.Ops.Between, [Math.Min(lo, hi).ToString(), Math.Max(lo, hi).ToString()]);
-                else if (a is { } only) filter.Set(LibraryFilter.Fields.Year, LibraryFilter.Ops.AtLeast, [only.ToString()]);
-                else if (b is { } upTo) filter.Set(LibraryFilter.Fields.Year, LibraryFilter.Ops.AtMost, [upTo.ToString()]);
+                if (a is { } lo && b is { } hi) filter.Set(LibraryFilter.Fields.Year, LibraryFilter.Ops.Between, new[] { Math.Min(lo, hi).ToString(), Math.Max(lo, hi).ToString() });
+                else if (a is { } only) filter.Set(LibraryFilter.Fields.Year, LibraryFilter.Ops.AtLeast, new[] { only.ToString() });
+                else if (b is { } upTo) filter.Set(LibraryFilter.Fields.Year, LibraryFilter.Ops.AtMost, new[] { upTo.ToString() });
                 else filter.Remove(LibraryFilter.Fields.Year);
                 FilterChanged();
             }
