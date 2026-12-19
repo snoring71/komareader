@@ -28,6 +28,28 @@ public sealed class AppSettings
     /// <summary>The Series, Authors, Publishers and Folders views' own sorts: "title", "recentlyAdded" or "recentlyRead".</summary>
     public Dictionary<string, string> GroupSort { get; set; } = [];
     public bool? SortAscending { get; set; }
+    /// <summary>Online lookup preferences, in the iPad's LookupSettings JSON (kept per device, as on the iPad).</summary>
+    public string? OnlineLookup { get; set; }
+    /// <summary>The weekly automatic backup (on by default, as on the iPad) and when it last ran.</summary>
+    public bool AutomaticBackup { get; set; } = true;
+    public DateTimeOffset? LastAutomaticBackup { get; set; }
+    /// <summary>Every library added on this PC; the open one is <see cref="LibraryFolder"/>.</summary>
+    public List<LibraryPlace> Libraries { get; set; } = [];
+
+    /// <summary>Keeps <see cref="Libraries"/> holding the open library.</summary>
+    public LibraryPlace? CurrentPlace()
+    {
+        if (LibraryFolder is null) return null;
+        var place = Libraries.FirstOrDefault(l => string.Equals(l.Folder, LibraryFolder, StringComparison.OrdinalIgnoreCase));
+        if (place is null)
+        {
+            place = new LibraryPlace { Folder = LibraryFolder, Name = System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(LibraryFolder)) };
+            Libraries.Add(place);
+        }
+        place.FolderName = LibraryFolderName;
+        place.SourceKey = LibrarySourceKey;
+        return place;
+    }
 
     public static string Directory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KomaReader");
@@ -53,4 +75,13 @@ public sealed class AppSettings
         System.IO.Directory.CreateDirectory(Directory);
         Core.AtomicFile.Write(FilePath, JsonSerializer.SerializeToUtf8Bytes(this, Options));
     }
+}
+
+/// <summary>A library on this PC: its comics folder, the name shown, and its match in the shared data.</summary>
+public sealed class LibraryPlace
+{
+    public string Folder { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? FolderName { get; set; }
+    public string? SourceKey { get; set; }
 }

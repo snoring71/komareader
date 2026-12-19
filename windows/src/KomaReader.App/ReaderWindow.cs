@@ -56,6 +56,12 @@ public sealed partial class ReaderWindow : Window
     DateTimeOffset handledProgress;
     string? laidOutWith;
 
+    /// <summary>Closes every open book (before another library opens).</summary>
+    public static void CloseAll()
+    {
+        foreach (var window in Open.Values.ToList()) window.Close();
+    }
+
     /// <summary>Opens the book, or brings its window forward if it is already open.</summary>
     public static void Show(Library library, LibraryBook book)
     {

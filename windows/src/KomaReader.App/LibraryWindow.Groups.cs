@@ -208,6 +208,12 @@ public sealed partial class LibraryWindow
             menu.Items.Add(read);
         }
         menu.Items.Add(new MenuFlyoutSeparator());
+        if (group.Kind == "series")
+        {
+            var lookUp = new MenuFlyoutItem { Text = "Look Up Series Online…", Icon = new FontIcon { Glyph = "\uE721" } };
+            lookUp.Click += (_, _) => ShowLookup(group.Books, group.Name);
+            menu.Items.Add(lookUp);
+        }
         menu.Items.Add(PinItem(group.Section, group.Kind switch { "series" => "Series", "author" => "Author", "publisher" => "Publisher", _ => "Folder" }));
         if (group.Kind == "folder" && library?.Folder is { } root)
         {

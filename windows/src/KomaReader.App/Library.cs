@@ -418,6 +418,14 @@ public sealed class Library : IDisposable
         catalog = null;
     }
 
+    /// <summary>Reads the file name rules again after they changed here.</summary>
+    public void RefreshNameRules()
+    {
+        ApplyNameRules();
+        catalog = null;
+        Changed?.Invoke(true, Array.Empty<LibraryBook>());
+    }
+
     /// <summary>A value from a shared settings group.</summary>
     public JsonNode? SharedValue(string group, string key) => Shared?.Values(group)?[key];
 
@@ -507,6 +515,63 @@ public sealed class Library : IDisposable
         change(record);
         book.Record = Store.Write(record);
         Changed?.Invoke(false, new[] { book });
+    }
+
+    /// <summary>Changes many books' records, with one Changed for them all.</summary>
+    public void UpdateMany(IEnumerable<LibraryBook> books, Action<LibraryBook, BookRecord> change)
+    {
+        var changed = new List<LibraryBook>();
+        foreach (var book in books)
+        {
+            var record = LibraryBooks.RecordFor(book);
+            change(book, record);
+            book.Record = Store.Write(record);
+            changed.Add(book);
+        }
+        if (changed.Count == 0) return;
+        catalog = null;
+        Changed?.Invoke(false, changed);
+    }
+
+    // MARK: Online lookup (#173, #174)
+
+    /// <summary>The lookup preferences, kept on this PC as the iPad keeps them on each device.</summary>
+    public LookupSettings LookupSettings
+    {
+        get => KomaReader.Core.LookupSettings.From(Settings.OnlineLookup);
+        set { Settings.OnlineLookup = value.ToJson(); Settings.Save(); }
+    }
+
+    /// <summary>Puts confirmed matches on the books (the synced <c>online</c> group).</summary>
+    public void ApplyOnlineMatches(IReadOnlyDictionary<string, Online> matches)
+    {
+        var books = Books.Where(b => matches.ContainsKey(b.BookId)).ToList();
+        UpdateMany(books, (book, record) => record.Online = matches[book.BookId]);
+    }
+
+    /// <summary>Takes the books' matches off, on every device (a dated empty group, so a new volume never inherits it).</summary>
+    public void RemoveOnlineMatch(IEnumerable<LibraryBook> books)
+    {
+        var now = DateTimeOffset.UtcNow;
+        UpdateMany(books, (_, record) => record.Online = new Online { UpdatedAt = now });
+    }
+
+    /// <summary>
+    /// Gives books new to a matched series the series' match (Settings › Online Lookup › Match New
+    /// Volumes, #174), worked out off the UI thread.
+    /// </summary>
+    public async Task MatchNewVolumesAsync()
+    {
+        if (!LookupSettings.MatchNewVolumes) return;
+        var books = Books;
+        if (!books.Any(b => b.Record?.Online is { IsMatched: true }) || !books.Any(b => b.Record?.Online is null)) return;
+        var rules = LibraryBook.NameRules;
+        var found = await Task.Run(() => LookupMatcher.InheritedMatches(
+            books.Select(b => (b.BookId, b.Title, b.File.Folder, b.Record?.Online)), rules, DateTimeOffset.UtcNow));
+        // Only books still unmatched: one may have been matched meanwhile.
+        var still = found.Where(p => Books.FirstOrDefault(b => b.BookId == p.Key) is { } b && b.Record?.Online is null)
+            .ToDictionary(p => p.Key, p => p.Value);
+        if (still.Count > 0) ApplyOnlineMatches(still);
     }
 
     public void SaveProgress(LibraryBook book, int page, int pageCount, bool finished)

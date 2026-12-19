@@ -148,6 +148,7 @@ public sealed partial class LibraryWindow : Window
         root.KeyboardAccelerators.Add(Accelerator((VirtualKey)187, VirtualKeyModifiers.Control, () => Zoom(1.1)));
         root.KeyboardAccelerators.Add(Accelerator((VirtualKey)189, VirtualKeyModifiers.Control, () => Zoom(1 / 1.1)));
         root.KeyboardAccelerators.Add(Accelerator(VirtualKey.F5, VirtualKeyModifiers.None, () => _ = library?.ReloadAsync()));
+        root.KeyboardAccelerators.Add(Accelerator((VirtualKey)188, VirtualKeyModifiers.Control, ShowSettings));
         root.KeyboardAccelerators.Add(Accelerator(VirtualKey.S, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, ToggleSidebar));
         root.KeyboardAccelerators.Add(Accelerator(VirtualKey.Escape, VirtualKeyModifiers.None, () =>
         {
@@ -556,9 +557,17 @@ public sealed partial class LibraryWindow : Window
         covers = new CoverCache(library);
         covers.Ready += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
         covers.Outdated += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
-        library.Changed += (structural, changed) => ShowGrid(userAction: false, changed);
+        library.Changed += (structural, changed) =>
+        {
+            ShowGrid(userAction: false, changed);
+            if (structural) _ = library?.MatchNewVolumesAsync();
+        };
         await library.ReloadAsync();
+        settings.CurrentPlace();
+        settings.Save();
+        UpdateSidebarTitle();
         OpenFromCommandLine();
+        _ = BackUpIfDueAsync();
     }
 
     void OpenFromCommandLine()
@@ -1189,6 +1198,9 @@ public sealed partial class LibraryWindow : Window
         menu.Items.Add(Item("New Reading List…", "\uE710", () => _ = NewReadingListAsync(new List<LibraryBook>())));
         menu.Items.Add(rescan);
         menu.Items.Add(folders);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(new MenuFlyoutItem { Text = "Settings…", Icon = new FontIcon { Glyph = "\uE713" }, KeyboardAcceleratorTextOverride = "Ctrl+," });
+        ((MenuFlyoutItem)menu.Items[^1]).Click += (_, _) => ShowSettings();
 
         return menu;
     }

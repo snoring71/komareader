@@ -25,6 +25,9 @@ public sealed partial class LibraryWindow
         // Edit Info…, Tags…, Add to Reading List… and Pin…, as at the top of the iPad's menu.
         var top = new List<MenuFlyoutItemBase>();
         if (books.Count == 1) top.Add(Item("Edit Info…", "\uE70F", () => _ = EditInfoAsync(book)));
+        top.Add(Item("Look Up Online…", "\uE721", () => ShowLookup(books)));
+        if (books.Any(b => b.Record?.Online is { IsMatched: true }))
+            top.Add(Item("Remove Online Match", "\uE711", () => lib.RemoveOnlineMatch(books)));
         top.Add(Item("Tags…", "\uE8EC", () => _ = EditTagsAsync(books)));
 
         var lists = new MenuFlyoutSubItem { Text = "Add to Reading List", Icon = new FontIcon { Glyph = "\uE8FD" } };

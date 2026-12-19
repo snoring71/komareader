@@ -50,6 +50,7 @@ public sealed partial class LibraryWindow
         VerticalAlignment = VerticalAlignment.Center,
         HorizontalAlignment = HorizontalAlignment.Center,
     };
+    readonly FontIcon sidebarTitleChevron = new() { Glyph = "\uE70D", FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     PillButton sidebarCloseBtn = null!;
     readonly StackPanel sidebarRows = new() { Spacing = 1, Padding = new Thickness(0, 0, 0, 24) };
 
@@ -106,7 +107,24 @@ public sealed partial class LibraryWindow
         sidebarGrid.RowDefinitions.Add(new RowDefinition());
 
         var header = new Grid { Height = 64, Padding = new Thickness(16, 12, 14, 6) };
-        header.Children.Add(sidebarTitle);
+        // The title is the open library's name; with several libraries it is a menu to switch (as on the iPad).
+        var titleStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        titleStack.Children.Add(sidebarTitle);
+        titleStack.Children.Add(sidebarTitleChevron);
+        var titleButton = new Button
+        {
+            Style = Look.PlainButtonStyle,
+            Content = titleStack,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Padding = new Thickness(8, 2, 8, 2),
+            CornerRadius = new CornerRadius(10),
+            MaxWidth = 200,
+        };
+        titleButton.Click += (_, _) =>
+        {
+            if (settings.Libraries.Count > 1) LibrariesMenu().ShowAt(titleButton, new FlyoutShowOptions { Placement = FlyoutPlacementMode.Bottom });
+        };
+        header.Children.Add(titleButton);
         sidebarCloseBtn = new PillButton(Look.SidebarIcon(18, palette.Text), "Close Sidebar", palette, 36);
         sidebarCloseBtn.Button.HorizontalAlignment = HorizontalAlignment.Right;
         sidebarCloseBtn.Button.Click += (_, _) => CloseSidebar();
@@ -157,6 +175,7 @@ public sealed partial class LibraryWindow
         sidebar.Background = Look.GlassBrush(p.SidebarTint, p.SidebarFallback, p.Dark, opacity: p.Dark ? 0.88 : 0.88);
         sidebar.BorderBrush = Look.Brush(p.PillBorder);
         sidebarTitle.Foreground = Look.Brush(p.Text);
+        sidebarTitleChevron.Foreground = Look.Brush(p.Secondary);
         sidebarCloseBtn.ApplyTheme(p);
         sidebarCloseBtn.SetIcon(Look.SidebarIcon(18, p.Text));
         BuildSidebarRows();
