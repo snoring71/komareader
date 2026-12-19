@@ -49,6 +49,28 @@ public sealed partial class LibraryWindow
                 lib.RemoveFromReadingList(listId, books.Select(b => b.BookId));
                 AfterListChange();
             }));
+            // Reorder: the list's books are shown in list order.
+            var order = lib.ReadingListBooks(listId);
+            var ids = books.Select(b => b.BookId).ToList();
+            var first = order.FindIndex(b => ids.Contains(b.BookId));
+            var last = order.FindLastIndex(b => ids.Contains(b.BookId));
+            var move = new MenuFlyoutSubItem { Text = "Move", Icon = new FontIcon { Glyph = "\uE8CB" } };
+            void Move(string text, string glyph, int index) => move.Items.Add(Item(text, glyph, () =>
+            {
+                lib.MoveInReadingList(listId, ids, index < order.Count ? order[index].BookId : null);
+                AfterListChange();
+            }));
+            if (first > 0)
+            {
+                Move("To Top", "\uE74A", 0);
+                Move("Up", "\uE70E", first - 1);
+            }
+            if (last >= 0 && last < order.Count - 1)
+            {
+                Move("Down", "\uE70D", last + 2);
+                Move("To Bottom", "\uE74B", order.Count);
+            }
+            if (move.Items.Count > 0) top.Add(move);
         }
 
         if (books.Count == 1)
@@ -150,12 +172,23 @@ public sealed partial class LibraryWindow
         else if (sidebarOpen) BuildSidebarRows();
     }
 
-    /// <summary>Rename and Delete for a reading or smart list's sidebar row.</summary>
+    /// <summary>Rename and Delete for a reading or smart list's sidebar row; for a smart list, its rules and sort too.</summary>
     MenuFlyout ListMenu(LibraryLists.Entry list)
     {
         var menu = new MenuFlyout();
+        if (list.Kind == "smart")
+        {
+            menu.Items.Add(Item("Edit Rules", "\uE71C", () => EditSmartListRules(list)));
+            menu.Items.Add(Item("Name, Sort and Limit…", "\uE70F", () => _ = EditSmartListOptionsAsync(list)));
+            AddMoveListItems(menu, list);
+            var deleteSmart = new MenuFlyoutItem { Text = "Delete Smart List", Icon = new FontIcon { Glyph = "\uE74D" } };
+            deleteSmart.Click += (_, _) => _ = DeleteListAsync(list);
+            menu.Items.Add(deleteSmart);
+            return menu;
+        }
         var rename = new MenuFlyoutItem { Text = "Rename…", Icon = new FontIcon { Glyph = "\uE8AC" } };
         rename.Click += (_, _) => _ = RenameListAsync(list);
+        AddMoveListItems(menu, list);
         var delete = new MenuFlyoutItem { Text = list.Kind == "smart" ? "Delete Smart List" : "Delete Reading List", Icon = new FontIcon { Glyph = "\uE74D" } };
         delete.Click += (_, _) => _ = DeleteListAsync(list);
         menu.Items.Add(rename);
@@ -274,5 +307,94 @@ public sealed partial class LibraryWindow
             if (sidebarOpen) BuildSidebarRows();
         }
         catch (IOException e) { Log.Error("Saving book info", e); }
+    }
+
+    /// <summary>Move Up and Move Down for a list's sidebar row (the order syncs).</summary>
+    void AddMoveListItems(MenuFlyout menu, LibraryLists.Entry list)
+    {
+        if (library is not { } lib) return;
+        var same = (list.Kind == "smart" ? lib.SmartLists : lib.ReadingLists).Select(l => l.Id).ToList();
+        var index = same.IndexOf(list.Id);
+        if (index > 0) menu.Items.Add(Item("Move Up", "\uE70E", () => { lib.MoveList(list.Id, -1); BuildSidebarRows(); }));
+        if (index >= 0 && index < same.Count - 1) menu.Items.Add(Item("Move Down", "\uE70D", () => { lib.MoveList(list.Id, 1); BuildSidebarRows(); }));
+    }
+
+    // MARK: Smart lists
+
+    /// <summary>The smart list whose rules the Filter panel is editing, if any.</summary>
+    LibraryLists.Entry? editingSmartList;
+
+    /// <summary>Puts a smart list's rules in the Filter panel (plain words in the search) to change them there.</summary>
+    void EditSmartListRules(LibraryLists.Entry list)
+    {
+        var rules = LibraryFilter.FromJson(list.Filter);
+        editingSmartList = list;
+        searchPill.Text = rules.Text ?? "";
+        rules.Text = null;
+        filter = rules;
+        CloseSidebar();
+        backStack.Clear();
+        section = "all";
+        ShowGrid();
+        UpdateTopIcons();
+        ShowFilterPopover(filterBtn.Button);
+    }
+
+    void UpdateEditedSmartList()
+    {
+        if (library is not { } lib || editingSmartList is not { } list) return;
+        var rules = filter.Combined(LibraryFilter.Parse(searchPill.Text.Trim()));
+        // A filter that matched any of its rules keeps doing so.
+        if (LibraryFilter.FromJson(list.Filter).Match == "any") rules.Match = "any";
+        try { lib.UpdateSmartList(list.Id, rules); }
+        catch (IOException e) { Log.Error("Updating a smart list", e); return; }
+        editingSmartList = null;
+        filter = new LibraryFilter();
+        searchPill.Text = "";
+        SelectSection("smart:" + list.Id);
+        FilterChanged();
+    }
+
+    /// <summary>A smart list's name, sort (its own or the library's) and how many books it shows at most.</summary>
+    async Task EditSmartListOptionsAsync(LibraryLists.Entry list)
+    {
+        if (library is not { } lib) return;
+        var name = new TextBox { Header = "Name", Text = list.Name };
+        var sorts = new (string? Key, string Label)[]
+        {
+            (null, "Library order"), ("title", "Title"), ("author", "Author"), ("releaseYear", "Release Year"),
+            ("recentlyAdded", "Recently Added"), ("recentlyRead", "Recently Read"), ("dateFinished", "Date Finished"),
+            ("fileSize", "File Size"), ("pageCount", "Page Count"), ("rating", "Rating"),
+        };
+        var sort = new ComboBox { Header = "Sort By", HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var (_, label) in sorts) sort.Items.Add(label);
+        sort.SelectedIndex = Math.Max(0, Array.FindIndex(sorts, x => x.Key == list.Sort));
+        var ascending = new ToggleSwitch { Header = "Ascending", IsOn = list.Ascending ?? DefaultAscending(list.Sort ?? settings.SortOrder) };
+        var limit = new NumberBox
+        {
+            Header = "Show at most (0 for all)", Value = list.Limit ?? 0, Minimum = 0, Maximum = 10000,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+        };
+        var panel = new StackPanel { Spacing = 12, MinWidth = 340 };
+        panel.Children.Add(name);
+        panel.Children.Add(sort);
+        panel.Children.Add(ascending);
+        panel.Children.Add(limit);
+        if (await Dialog("Smart List", panel, "Save").ShowAsync() != ContentDialogResult.Primary) return;
+        var key = sorts[Math.Max(0, sort.SelectedIndex)].Key;
+        var max = double.IsNaN(limit.Value) ? 0 : (int)Math.Round(limit.Value);
+        try
+        {
+            lib.ChangeSmartList(list.Id, entry =>
+            {
+                if (name.Text.Trim().Length > 0) entry.Name = name.Text.Trim();
+                entry.Sort = key;
+                entry.Ascending = key is null ? null : ascending.IsOn;
+                entry.Limit = max > 0 ? max : null;
+            });
+        }
+        catch (IOException e) { Log.Error("Changing a smart list", e); return; }
+        if (sidebarOpen) BuildSidebarRows();
+        if (section == "smart:" + list.Id) ShowGrid();
     }
 }

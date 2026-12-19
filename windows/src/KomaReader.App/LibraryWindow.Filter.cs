@@ -277,7 +277,7 @@ public sealed partial class LibraryWindow
     {
         filterChipsRow.Children.Clear();
         var typed = LibraryFilter.Parse(searchPill.Text.Trim());
-        if (!HasActiveFilter && typed.Rules.Count == 0)
+        if (!HasActiveFilter && typed.Rules.Count == 0 && editingSmartList is null)
         {
             filterChipsRow.Visibility = Visibility.Collapsed;
             return;
@@ -333,7 +333,27 @@ public sealed partial class LibraryWindow
                 FilterChanged();
             }));
         }
-        filterChipsRow.Children.Add(TextButton("Save as Smart List…", () => _ = SaveSmartListAsync()));
+        if (editingSmartList is { } editing)
+        {
+            // Editing a smart list's rules: the filter is its rules until Update or Cancel.
+            var update = TextButton($"Update “{editing.Name}”", UpdateEditedSmartList);
+            update.Background = Look.Brush(p.Text);
+            if (update.Content is TextBlock label) label.Foreground = Look.Brush(p.OnAccent);
+            update.Padding = new Thickness(12, 0, 12, 0);
+            filterChipsRow.Children.Add(update);
+            filterChipsRow.Children.Add(TextButton("Cancel", () =>
+            {
+                editingSmartList = null;
+                filter = new LibraryFilter();
+                searchPill.Text = "";
+                SelectSection("smart:" + editing.Id);
+                FilterChanged();
+            }));
+        }
+        else
+        {
+            filterChipsRow.Children.Add(TextButton("Save as Smart List…", () => _ = SaveSmartListAsync()));
+        }
         filterChipsRow.Visibility = Visibility.Visible;
     }
 

@@ -1094,9 +1094,11 @@ public sealed partial class LibraryWindow : Window
             });
         }
 
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(CoverMenu(book, books));
+
         if (books.Count == 1)
         {
-            menu.Items.Add(new MenuFlyoutSeparator());
             Add("Show in File Explorer", "\uEC50", () =>
                 System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{book.File.FullPath}\""));
         }

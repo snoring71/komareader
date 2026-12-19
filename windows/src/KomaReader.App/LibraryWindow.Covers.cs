@@ -1,0 +1,256 @@
+using System.Runtime.InteropServices.WindowsRuntime;
+using KomaReader.Core;
+using Microsoft.UI;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
+using Windows.Storage.Streams;
+using Windows.UI;
+
+namespace KomaReader.App;
+
+/// <summary>
+/// The book menu's Cover submenu, as on the iPad: Edit Cover… (any page, turned and cropped),
+/// Use Default Cover and Regenerate Cover. An edit is saved as the book's cover recipe and the
+/// cover made from it (covers/&lt;id&gt;.custom.jpg), so every device shows it.
+/// </summary>
+public sealed partial class LibraryWindow
+{
+    MenuFlyoutSubItem CoverMenu(LibraryBook book, List<LibraryBook> books)
+    {
+        var menu = new MenuFlyoutSubItem { Text = "Cover", Icon = new FontIcon { Glyph = "\uEB9F" } };
+        if (library is not { } lib) return menu;
+        if (books.Count == 1) menu.Items.Add(Item("Edit Cover…", "\uE7A8", () => _ = EditCoverAsync(book)));
+        if (books.Any(b => b.Record?.Cover is { IsDefault: false }))
+            menu.Items.Add(Item("Use Default Cover", "\uE7A7", () => Each(books.Where(b => b.Record?.Cover is { IsDefault: false }).ToList(), b =>
+            {
+                lib.ResetCover(b);
+                covers?.Invalidate(b.BookId);
+            })));
+        menu.Items.Add(Item(books.Count == 1 ? "Regenerate Cover" : "Regenerate Covers", "\uE72C", () => _ = RegenerateCoversAsync(books)));
+        return menu;
+    }
+
+    async Task RegenerateCoversAsync(List<LibraryBook> books)
+    {
+        if (library is not { } lib) return;
+        // An edited cover is lost: ask first, as the iPad does.
+        if (books.Any(b => b.Record?.Cover is { IsDefault: false }))
+        {
+            var text = new TextBlock { Text = "Edited covers go back to the first page, on all your devices.", TextWrapping = TextWrapping.Wrap };
+            if (await Dialog(books.Count == 1 ? "Regenerate Cover?" : $"Regenerate {books.Count} Covers?", text, "Regenerate").ShowAsync() != ContentDialogResult.Primary) return;
+        }
+        foreach (var book in books)
+        {
+            try
+            {
+                lib.RegenerateCover(book);
+                covers?.Invalidate(book.BookId);
+            }
+            catch (IOException e) { Log.Error("Regenerating a cover", e); }
+        }
+    }
+
+    async Task EditCoverAsync(LibraryBook book)
+    {
+        if (library is not { } lib) return;
+        BookSource source;
+        try { source = await Task.Run(() => BookSource.Open(book.File)); }
+        catch (Exception e) { Log.Error("Opening a book for its cover", e); return; }
+        using var openBook = source;
+
+        var edit = book.Record?.Cover;
+        var page = Math.Clamp(edit?.Page ?? 0, 0, Math.Max(0, source.PageCount - 1));
+        var rotation = ((edit?.Rotation ?? 0) % 360 + 360) % 360;
+        var crop = edit?.Crop is { Length: 4 } c ? (double[])c.Clone() : [0, 0, 1, 1];
+
+        const double boxW = 440, boxH = 520, handle = 14, minSize = 0.05;
+        var canvas = new Canvas { Width = boxW, Height = boxH, Background = Look.Brush(Colors.Transparent) };
+        var image = new Image { Stretch = Stretch.Fill };
+        canvas.Children.Add(image);
+        var shades = Enumerable.Range(0, 4).Select(_ => new Rectangle { Fill = Look.Brush(Color.FromArgb(0x99, 0, 0, 0)), IsHitTestVisible = false }).ToList();
+        foreach (var shade in shades) canvas.Children.Add(shade);
+        var frame = new Rectangle { Stroke = Look.Brush(Colors.White), StrokeThickness = 2, IsHitTestVisible = false };
+        canvas.Children.Add(frame);
+        var knobs = Enumerable.Range(0, 4).Select(_ => new Ellipse
+        {
+            Width = handle, Height = handle, Fill = Look.Brush(Colors.White),
+            Stroke = Look.Brush(Color.FromArgb(0x80, 0, 0, 0)), StrokeThickness = 1, IsHitTestVisible = false,
+        }).ToList();
+        foreach (var knob in knobs) canvas.Children.Add(knob);
+
+        // The page on screen: where it is and how big, inside the box.
+        double left = 0, top = 0, width = boxW, height = boxH;
+
+        void Place()
+        {
+            var x = left + crop[0] * width;
+            var y = top + crop[1] * height;
+            var w = crop[2] * width;
+            var h = crop[3] * height;
+            void Put(FrameworkElement e, double ex, double ey, double ew, double eh)
+            {
+                Canvas.SetLeft(e, ex); Canvas.SetTop(e, ey);
+                e.Width = Math.Max(0, ew); e.Height = Math.Max(0, eh);
+            }
+            Put(shades[0], left, top, width, y - top);
+            Put(shades[1], left, y + h, width, top + height - y - h);
+            Put(shades[2], left, y, x - left, h);
+            Put(shades[3], x + w, y, left + width - x - w, h);
+            Put(frame, x, y, w, h);
+            var corners = new[] { (x, y), (x + w, y), (x, y + h), (x + w, y + h) };
+            for (var i = 0; i < 4; i++)
+            {
+                Canvas.SetLeft(knobs[i], corners[i].Item1 - handle / 2);
+                Canvas.SetTop(knobs[i], corners[i].Item2 - handle / 2);
+            }
+        }
+
+        var pageLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.75 };
+        var loading = 0;
+        async Task LoadPage()
+        {
+            var ticket = ++loading;
+            pageLabel.Text = $"Page {page + 1} of {source.PageCount}";
+            var bytes = await source.PageAsync(page);
+            if (bytes is null || ticket != loading) return;
+            // The page turned, as it will be cropped (a fraction of the turned page).
+            var turned = await CoverCache.ScaleAsync(bytes, new CoverEdit { Rotation = rotation }, 1000);
+            if (ticket != loading) return;
+            var bitmap = new BitmapImage();
+            using (var stream = new InMemoryRandomAccessStream())
+            {
+                await stream.WriteAsync(turned.AsBuffer());
+                stream.Seek(0);
+                await bitmap.SetSourceAsync(stream);
+            }
+            if (ticket != loading) return;
+            var aspect = bitmap.PixelWidth / (double)Math.Max(1, bitmap.PixelHeight);
+            (width, height) = aspect > boxW / boxH ? (boxW, boxW / aspect) : (boxH * aspect, boxH);
+            left = (boxW - width) / 2;
+            top = (boxH - height) / 2;
+            image.Source = bitmap;
+            image.Width = width;
+            image.Height = height;
+            Canvas.SetLeft(image, left);
+            Canvas.SetTop(image, top);
+            Place();
+        }
+
+        // Drag a corner to resize the crop, or inside it to move it.
+        int? corner = null;
+        Point? grabbed = null;
+        double[] startCrop = crop;
+        canvas.PointerPressed += (_, e) =>
+        {
+            var at = e.GetCurrentPoint(canvas).Position;
+            var x = left + crop[0] * width;
+            var y = top + crop[1] * height;
+            var w = crop[2] * width;
+            var h = crop[3] * height;
+            var corners = new[] { (x, y), (x + w, y), (x, y + h), (x + w, y + h) };
+            corner = null;
+            for (var i = 0; i < 4; i++)
+                if (Math.Abs(at.X - corners[i].Item1) <= handle && Math.Abs(at.Y - corners[i].Item2) <= handle) corner = i;
+            if (corner is null && !(at.X >= x && at.X <= x + w && at.Y >= y && at.Y <= y + h)) return;
+            grabbed = at;
+            startCrop = (double[])crop.Clone();
+            canvas.CapturePointer(e.Pointer);
+            e.Handled = true;
+        };
+        canvas.PointerMoved += (_, e) =>
+        {
+            if (grabbed is not { } from) return;
+            var at = e.GetCurrentPoint(canvas).Position;
+            var dx = (at.X - from.X) / width;
+            var dy = (at.Y - from.Y) / height;
+            double x0 = startCrop[0], y0 = startCrop[1], x1 = startCrop[0] + startCrop[2], y1 = startCrop[1] + startCrop[3];
+            switch (corner)
+            {
+                case null:
+                    var mx = Math.Clamp(dx, -x0, 1 - x1);
+                    var my = Math.Clamp(dy, -y0, 1 - y1);
+                    x0 += mx; x1 += mx; y0 += my; y1 += my;
+                    break;
+                case 0: x0 = Math.Clamp(x0 + dx, 0, x1 - minSize); y0 = Math.Clamp(y0 + dy, 0, y1 - minSize); break;
+                case 1: x1 = Math.Clamp(x1 + dx, x0 + minSize, 1); y0 = Math.Clamp(y0 + dy, 0, y1 - minSize); break;
+                case 2: x0 = Math.Clamp(x0 + dx, 0, x1 - minSize); y1 = Math.Clamp(y1 + dy, y0 + minSize, 1); break;
+                default: x1 = Math.Clamp(x1 + dx, x0 + minSize, 1); y1 = Math.Clamp(y1 + dy, y0 + minSize, 1); break;
+            }
+            crop = [x0, y0, x1 - x0, y1 - y0];
+            Place();
+        };
+        canvas.PointerReleased += (_, e) => { grabbed = null; canvas.ReleasePointerCapture(e.Pointer); };
+
+        var slider = new Slider
+        {
+            Minimum = 1, Maximum = Math.Max(1, source.PageCount), Value = page + 1, StepFrequency = 1,
+            HorizontalAlignment = HorizontalAlignment.Stretch, IsThumbToolTipEnabled = true,
+        };
+        var pageTimer = DispatcherQueue.CreateTimer();
+        pageTimer.Interval = TimeSpan.FromMilliseconds(200);
+        pageTimer.IsRepeating = false;
+        pageTimer.Tick += (_, _) => _ = LoadPage();
+        slider.ValueChanged += (_, e) =>
+        {
+            var chosen = (int)e.NewValue - 1;
+            if (chosen == page) return;
+            page = chosen;
+            crop = [0, 0, 1, 1];
+            pageLabel.Text = $"Page {page + 1} of {source.PageCount}";
+            pageTimer.Stop();
+            pageTimer.Start();
+        };
+
+        Button Small(string text, Action action)
+        {
+            var button = new Button { Content = text };
+            button.Click += (_, _) => action();
+            return button;
+        }
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        tools.Children.Add(Small("Rotate Left", () => { rotation = (rotation + 270) % 360; crop = [0, 0, 1, 1]; _ = LoadPage(); }));
+        tools.Children.Add(Small("Rotate Right", () => { rotation = (rotation + 90) % 360; crop = [0, 0, 1, 1]; _ = LoadPage(); }));
+        tools.Children.Add(Small("Whole Page", () => { crop = [0, 0, 1, 1]; Place(); }));
+
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new Border { Child = canvas, Background = Look.Brush(Color.FromArgb(0x18, 0x80, 0x80, 0x80)), CornerRadius = new CornerRadius(8) });
+        var pageRow = new Grid { ColumnSpacing = 12 };
+        pageRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        pageRow.ColumnDefinitions.Add(new ColumnDefinition());
+        pageRow.Children.Add(pageLabel);
+        Grid.SetColumn(slider, 1);
+        pageRow.Children.Add(slider);
+        panel.Children.Add(pageRow);
+        panel.Children.Add(tools);
+
+        await LoadPage();
+        var dialog = Dialog("Edit Cover", panel, "Save");
+        dialog.Resources["ContentDialogMaxWidth"] = 560.0;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var result = new CoverEdit { Page = page, Rotation = rotation, Crop = crop.Select(v => Math.Round(v, 4)).ToArray() };
+        try
+        {
+            if (result.IsDefault)
+            {
+                lib.ResetCover(book);
+            }
+            else if (await source.PageAsync(page) is { } bytes)
+            {
+                var jpeg = await CoverCache.ScaleAsync(bytes, result, 1200);
+                lib.SaveCoverEdit(book, result, jpeg);
+            }
+            covers?.Invalidate(book.BookId);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Error("Saving a cover", e);
+        }
+    }
+}

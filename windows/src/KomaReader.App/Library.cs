@@ -361,6 +361,24 @@ public sealed class Library : IDisposable
 
     public void RenameList(string id, string name) => ChangeList(id, entry => entry.Name = name);
 
+    public void MoveList(string id, int offset) => Lists = Store.UpdateLists(lists => lists.Move(id, offset, DateTimeOffset.UtcNow));
+
+    /// <summary>Moves books within a reading list to just before <paramref name="beforeBookId"/> (null for the end).</summary>
+    public void MoveInReadingList(string id, IReadOnlyCollection<string> bookIds, string? beforeBookId) => ChangeList(id, entry =>
+    {
+        var ids = entry.BookIds ?? [];
+        var moving = ids.Where(bookIds.Contains).ToList();
+        ids.RemoveAll(moving.Contains);
+        var at = beforeBookId is null ? ids.Count : ids.IndexOf(beforeBookId);
+        ids.InsertRange(at < 0 ? ids.Count : at, moving);
+        entry.BookIds = ids;
+    });
+
+    /// <summary>A smart list's new rules.</summary>
+    public void UpdateSmartList(string id, LibraryFilter filter) => ChangeList(id, entry => entry.Filter = filter.ToJson());
+
+    public void ChangeSmartList(string id, Action<LibraryLists.Entry> change) => ChangeList(id, change);
+
     void ChangeList(string id, Action<LibraryLists.Entry> change)
     {
         Lists = Store.UpdateLists(lists =>
@@ -561,6 +579,29 @@ public sealed class Library : IDisposable
             r.Metadata = metadata;
         });
         InvalidateCatalog();
+    }
+
+    /// <summary>Saves a cover edit and the cover made from it (covers/&lt;id&gt;.custom.jpg), as the iPad does.</summary>
+    public void SaveCoverEdit(LibraryBook book, CoverEdit edit, byte[] jpeg)
+    {
+        Store.WriteCover(jpeg, book.BookId, custom: true);
+        edit.UpdatedAt = DateTimeOffset.UtcNow;
+        Update(book, r => r.Cover = edit);
+    }
+
+    /// <summary>Back to the first page: the edited cover goes, on every device.</summary>
+    public void ResetCover(LibraryBook book)
+    {
+        Store.DeleteCover(book.BookId, custom: true);
+        Update(book, r => r.Cover = new CoverEdit { Page = 0, UpdatedAt = DateTimeOffset.UtcNow });
+    }
+
+    /// <summary>Throws away every cover the book has (edited and shared default), so they are made again.</summary>
+    public void RegenerateCover(LibraryBook book)
+    {
+        Store.DeleteCover(book.BookId, custom: true);
+        Store.DeleteCover(book.BookId, custom: false);
+        Update(book, r => r.Cover = new CoverEdit { Page = 0, UpdatedAt = DateTimeOffset.UtcNow });
     }
 
     public void SetBookmarked(LibraryBook book, bool bookmarked) => Update(book, r =>

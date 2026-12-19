@@ -109,6 +109,26 @@ public sealed class LibraryLists(JsonObject? json = null) : KeyedFile<LibraryLis
         .OrderBy(e => e.Position).ThenBy(e => e.Name, NaturalSortKey.Comparer).ToList();
 
     public void Put(Entry entry) => Entries[entry.Id] = JsonSerializer.SerializeToNode(entry, SyncJson.ValueOptions);
+
+    /// <summary>Moves a list up (-1) or down (1) among the lists of its kind, as the iPad's LibraryLists.move.</summary>
+    public void Move(string id, int offset, DateTimeOffset date)
+    {
+        var shown = Shown;
+        if (shown.FirstOrDefault(e => e.Id == id) is not { } entry) return;
+        var order = shown.Where(e => e.Kind == entry.Kind).ToList();
+        var from = order.FindIndex(e => e.Id == id);
+        var to = from + offset;
+        if (to < 0 || to >= order.Count) return;
+        (order[from], order[to]) = (order[to], order[from]);
+        // Whole numbers again, so positions never run out of room.
+        for (var i = 0; i < order.Count; i++)
+        {
+            if (order[i].Position == i + 1) continue;
+            order[i].Position = i + 1;
+            order[i].UpdatedAt = date;
+            Put(order[i]);
+        }
+    }
 }
 
 /// <summary>
