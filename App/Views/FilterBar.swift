@@ -236,16 +236,19 @@ struct FilterPanel: View {
             set: { on in if on { filter.set(field, .isTrue) } else { filter.remove(field) } })
     }
 
+    /// Author or publisher: a row that opens a searchable list, since a library can have
+    /// thousands of names (a menu of them all can't be used).
     private func namePicker(_ title: String, field: LibraryFilter.Field, names: [String]) -> some View {
-        Picker(title, selection: Binding(
+        let selection = Binding(
             get: { filter.rule(for: field)?.values.first ?? "" },
             set: { name in
                 if name.isEmpty { filter.remove(field) } else { filter.set(field, .is, [name]) }
-            })) {
-            Text("Any").tag("")
-            ForEach(names, id: \.self) { Text($0).tag($0) }
+            })
+        return NavigationLink {
+            FilterNameList(title: title, names: names, selection: selection)
+        } label: {
+            LabeledContent(title, value: selection.wrappedValue.isEmpty ? "Any" : selection.wrappedValue)
         }
-        .pickerStyle(.menu)
     }
 
     private func applyYears() {
@@ -255,6 +258,64 @@ struct FilterPanel: View {
         case let (a?, nil): filter.set(.year, .atLeast, [String(a)])
         case let (nil, b?): filter.set(.year, .atMost, [String(b)])
         default: filter.remove(.year)
+        }
+    }
+}
+
+/// A searchable list of authors or publishers for the Filter panel: type to narrow it, tap one
+/// to filter by it, or Any to clear it.
+struct FilterNameList: View {
+    let title: String
+    let names: [String]
+    @Binding var selection: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    /// Each name folded once (kana, width and case, as the library search folds them).
+    private let keys: [String]
+
+    init(title: String, names: [String], selection: Binding<String>) {
+        self.title = title
+        self.names = names
+        _selection = selection
+        keys = names.map { SearchKey.fold($0) }
+    }
+
+    /// The names matching the search, those starting with it first.
+    private var shown: [String] {
+        let typed = SearchKey.fold(search.trimmingCharacters(in: .whitespaces))
+        if typed.isEmpty { return names }
+        var starting: [String] = [], containing: [String] = []
+        for (name, key) in zip(names, keys) where key.contains(typed) {
+            if key.hasPrefix(typed) { starting.append(name) } else { containing.append(name) }
+        }
+        return starting + containing
+    }
+
+    var body: some View {
+        List {
+            if search.isEmpty {
+                row("Any", value: "")
+            }
+            ForEach(shown, id: \.self) { row($0, value: $0) }
+        }
+        .overlay {
+            if !search.isEmpty && shown.isEmpty { ContentUnavailableView.search(text: search) }
+        }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search \(title)s")
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ label: String, value: String) -> some View {
+        Button {
+            selection = value
+            dismiss()
+        } label: {
+            HStack {
+                Text(label).foregroundStyle(.primary)
+                Spacer()
+                if selection == value { Image(systemName: "checkmark").foregroundStyle(.primary) }
+            }
         }
     }
 }
