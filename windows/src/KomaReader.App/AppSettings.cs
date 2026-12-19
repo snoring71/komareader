@@ -23,6 +23,10 @@ public sealed class AppSettings
     public string SortOrder { get; set; } = "title";
     /// <summary>Series, authors, publishers, folders and lists pinned to the sidebar ("series:ARIA", "folder:Manga"), kept on this PC as on the iPad.</summary>
     public List<string> Pinned { get; set; } = [];
+    /// <summary>Recent searches, newest first (up to 50), as the iPad keeps them.</summary>
+    public List<string> SearchHistory { get; set; } = [];
+    /// <summary>The Series, Authors, Publishers and Folders views' own sorts: "title", "recentlyAdded" or "recentlyRead".</summary>
+    public Dictionary<string, string> GroupSort { get; set; } = [];
     public bool? SortAscending { get; set; }
 
     public static string Directory =>

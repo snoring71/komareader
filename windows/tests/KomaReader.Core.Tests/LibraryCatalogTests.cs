@@ -48,3 +48,19 @@ public class LibraryCatalogTests
         Assert.Equal(2, LibraryCatalog.BooksOf(books, "folder:Manga/ARIA").Count);
     }
 }
+
+public class IndexKeyTests
+{
+    [Theory]
+    [InlineData("aria", "A")]
+    [InlineData("Ｚｅｔａ", "Z")]
+    [InlineData("Élan", "E")]
+    [InlineData("がっこう", "か")]
+    [InlineData("ガンダム", "か")]
+    [InlineData("ｶﾞﾝﾀﾞﾑ", "か")]
+    [InlineData("ぁ", "あ")]
+    [InlineData("天野", "漢")]
+    [InlineData("100", "#")]
+    [InlineData("", "#")]
+    public void Keys(string title, string key) => Assert.Equal(key, IndexKey.Of(title));
+}

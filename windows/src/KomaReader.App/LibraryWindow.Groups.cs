@@ -30,8 +30,23 @@ public sealed partial class LibraryWindow
 
     static bool IsGroupGrid(string key) => key is "series" or "authors" or "publishers" or "folders";
 
-    /// <summary>The group tiles a section shows above its books (or instead of them).</summary>
+    /// <summary>The sort a group grid uses (its own, apart from the books'): folders inside a folder go by the Folders view's.</summary>
+    string GroupSortFor(string key) =>
+        settings.GroupSort.GetValueOrDefault(key.StartsWith("folder:", StringComparison.Ordinal) ? "folders" : key, "title");
+
+    /// <summary>The group tiles a section shows above its books (or instead of them), in the grid's sort.</summary>
     List<BookGroup> GroupsFor(string key)
+    {
+        var groups = UnsortedGroupsFor(key);
+        return GroupSortFor(key) switch
+        {
+            "recentlyAdded" => groups.OrderByDescending(g => g.Books.Max(b => b.File.Modified) ?? DateTimeOffset.MinValue).ToList(),
+            "recentlyRead" => groups.OrderByDescending(g => g.Books.Max(b => b.LastReadAt) ?? DateTimeOffset.MinValue).ToList(),
+            _ => groups,
+        };
+    }
+
+    List<BookGroup> UnsortedGroupsFor(string key)
     {
         if (library is not { } lib) return [];
         return key switch
@@ -202,6 +217,25 @@ public sealed partial class LibraryWindow
             menu.Items.Add(show);
         }
         return menu;
+    }
+
+    /// <summary>Sort By for a group grid: by name, recently added or recently read, as on the iPad.</summary>
+    MenuFlyoutSubItem GroupSortMenu()
+    {
+        var key = section.StartsWith("folder:", StringComparison.Ordinal) ? "folders" : section;
+        var sub = new MenuFlyoutSubItem { Text = "Sort By", Icon = new FontIcon { Glyph = "\uE8CB" } };
+        foreach (var (value, label) in new[] { ("title", "Name"), ("recentlyAdded", "Recently Added"), ("recentlyRead", "Recently Read") })
+        {
+            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "groupSort", IsChecked = GroupSortFor(key) == value };
+            item.Click += (_, _) =>
+            {
+                settings.GroupSort[key] = value;
+                settings.Save();
+                ShowGrid();
+            };
+            sub.Items.Add(item);
+        }
+        return sub;
     }
 
     /// <summary>The sidebar glyph of a section.</summary>

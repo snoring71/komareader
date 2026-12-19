@@ -134,6 +134,7 @@ public sealed partial class LibraryWindow : Window
         body.Children.Add(grid);
         body.Children.Add(emptyState);
         root.Children.Add(body);
+        WireLetterIndex();
         root.Children.Add(topBar);
         root.Children.Add(resumePill);
         root.Children.Add(dimmer);
@@ -431,6 +432,7 @@ public sealed partial class LibraryWindow : Window
         // Search pill: [🔍 Search books]
         searchPill = new CleanSearchPill(palette, width: 256, height: 44);
         searchPill.TextChanged += _ => ShowGrid();
+        WireSearchSuggestions();
         Grid.SetColumn(searchPill.Pill, 3);
         row.Children.Add(searchPill.Pill);
 
@@ -570,6 +572,7 @@ public sealed partial class LibraryWindow : Window
 
     void ShowSetup()
     {
+        letterIndex.Visibility = Visibility.Collapsed;
         var p = palette;
         var card = new StackPanel
         {
@@ -791,6 +794,10 @@ public sealed partial class LibraryWindow : Window
         var items = new List<object>(groups.Count + list.Count);
         items.AddRange(groups);
         items.AddRange(list);
+        var sortedBy = smart?.Sort ?? settings.SortOrder;
+        var ascending = smart?.Sort is not null ? smart.Ascending ?? DefaultAscending(sortedBy) : IsAscending;
+        var groupsByName = groups.Count == 0 || GroupSortFor(section) == "title";
+        UpdateLetterIndex(items, query.Length == 0 && groupsByName && (list.Count == 0 || !preserveOrder && sortedBy == "title" && ascending));
 
         if (items.Count == 0)
         {
@@ -1134,7 +1141,9 @@ public sealed partial class LibraryWindow : Window
         descItem.Click += (_, _) => { settings.SortAscending = false; settings.Save(); ShowGrid(); };
         sortSub.Items.Add(ascItem);
         sortSub.Items.Add(descItem);
-        menu.Items.Add(sortSub);
+        // A grid of series, authors, publishers or folders has its own sort.
+        menu.Items.Add(IsGroupGrid(section) || section.StartsWith("folder:", StringComparison.Ordinal) && GroupsFor(section).Count > 0 && !shown.OfType<LibraryBook>().Any()
+            ? GroupSortMenu() : sortSub);
 
         menu.Items.Add(new MenuFlyoutSeparator());
         var larger = new MenuFlyoutItem { Text = "Larger Covers", Icon = new FontIcon { Glyph = "\uE8A3" }, KeyboardAcceleratorTextOverride = "Ctrl++" };
