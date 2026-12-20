@@ -4,6 +4,7 @@ using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -69,7 +70,10 @@ public sealed partial class LibraryWindow
         var rotation = ((edit?.Rotation ?? 0) % 360 + 360) % 360;
         var crop = edit?.Crop is { Length: 4 } c ? (double[])c.Clone() : [0, 0, 1, 1];
 
-        const double boxW = 440, boxH = 520, handle = 14, minSize = 0.05;
+        // The page box fits the window, so the page row, tools and buttons below it always show.
+        const double handle = 14, minSize = 0.05, loupeSize = 130, magnification = 3;
+        var boxH = Math.Round(Math.Clamp(root.ActualHeight - 360, 240, 520));
+        var boxW = Math.Round(boxH * 440 / 520);
         var canvas = new Canvas { Width = boxW, Height = boxH, Background = Look.Brush(Colors.Transparent) };
         var image = new Image { Stretch = Stretch.Fill };
         canvas.Children.Add(image);
@@ -86,6 +90,37 @@ public sealed partial class LibraryWindow
 
         // The page on screen: where it is and how big, inside the box.
         double left = 0, top = 0, width = boxW, height = boxH;
+
+        // The loupe (as on the iPad): while a corner is dragged, the page under the pointer at 3×,
+        // with a cross at the corner, above the pointer so the pointer does not hide it.
+        var loupeOn = true;
+        var loupeBrush = new ImageBrush { Stretch = Stretch.Fill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };
+        var loupeTransform = new CompositeTransform();
+        loupeBrush.Transform = loupeTransform;
+        var loupe = new Grid { Width = loupeSize, Height = loupeSize, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        loupe.Children.Add(new Ellipse { Fill = Look.Brush(Colors.Black) });
+        loupe.Children.Add(new Ellipse { Fill = loupeBrush });
+        const double mid = loupeSize / 2;
+        loupe.Children.Add(new Line { X1 = mid - 9, Y1 = mid, X2 = mid + 9, Y2 = mid, Stroke = Look.Brush(Colors.Yellow), StrokeThickness = 1.5 });
+        loupe.Children.Add(new Line { X1 = mid, Y1 = mid - 9, X2 = mid, Y2 = mid + 9, Stroke = Look.Brush(Colors.Yellow), StrokeThickness = 1.5 });
+        loupe.Children.Add(new Ellipse { Stroke = Look.Brush(Colors.White), StrokeThickness = 3 });
+        canvas.Children.Add(loupe);
+
+        void ShowLoupe(Point at)
+        {
+            if (!loupeOn || loupeBrush.ImageSource is null) { loupe.Visibility = Visibility.Collapsed; return; }
+            // The brush fills the loupe; scale it to the page at 3× and move the point under the pointer to the middle.
+            loupeTransform.ScaleX = width * magnification / loupeSize;
+            loupeTransform.ScaleY = height * magnification / loupeSize;
+            loupeTransform.TranslateX = loupeSize / 2 - (at.X - left) * magnification;
+            loupeTransform.TranslateY = loupeSize / 2 - (at.Y - top) * magnification;
+            var x = Math.Clamp(at.X - loupeSize / 2, 0, boxW - loupeSize);
+            var y = at.Y - loupeSize * 1.45 >= 0 ? at.Y - loupeSize * 1.45 : at.Y + loupeSize * 0.45;
+            Canvas.SetLeft(loupe, x);
+            Canvas.SetTop(loupe, Math.Clamp(y, 0, boxH - loupeSize));
+            loupe.Visibility = Visibility.Visible;
+        }
+
 
         void Place()
         {
@@ -135,6 +170,7 @@ public sealed partial class LibraryWindow
             left = (boxW - width) / 2;
             top = (boxH - height) / 2;
             image.Source = bitmap;
+            loupeBrush.ImageSource = bitmap;
             image.Width = width;
             image.Height = height;
             Canvas.SetLeft(image, left);
@@ -184,8 +220,20 @@ public sealed partial class LibraryWindow
             }
             crop = [x0, y0, x1 - x0, y1 - y0];
             Place();
+            if (corner is { } c)
+            {
+                // The corner's own point, so the cross sits on the crop's corner.
+                var cx = left + (c is 0 or 2 ? x0 : x1) * width;
+                var cy = top + (c is 0 or 1 ? y0 : y1) * height;
+                ShowLoupe(new Point(cx, cy));
+            }
         };
-        canvas.PointerReleased += (_, e) => { grabbed = null; canvas.ReleasePointerCapture(e.Pointer); };
+        canvas.PointerReleased += (_, e) =>
+        {
+            grabbed = null;
+            loupe.Visibility = Visibility.Collapsed;
+            canvas.ReleasePointerCapture(e.Pointer);
+        };
 
         var slider = new Slider
         {
@@ -217,6 +265,10 @@ public sealed partial class LibraryWindow
         tools.Children.Add(Small("Rotate Left", () => { rotation = (rotation + 270) % 360; crop = [0, 0, 1, 1]; _ = LoadPage(); }));
         tools.Children.Add(Small("Rotate Right", () => { rotation = (rotation + 90) % 360; crop = [0, 0, 1, 1]; _ = LoadPage(); }));
         tools.Children.Add(Small("Whole Page", () => { crop = [0, 0, 1, 1]; Place(); }));
+        var magnifier = new ToggleButton { Content = "Magnifier", IsChecked = loupeOn };
+        ToolTipService.SetToolTip(magnifier, "Shows the page larger while you drag a corner");
+        magnifier.Click += (_, _) => loupeOn = magnifier.IsChecked == true;
+        tools.Children.Add(magnifier);
 
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(new Border { Child = canvas, Background = Look.Brush(Color.FromArgb(0x18, 0x80, 0x80, 0x80)), CornerRadius = new CornerRadius(8) });
@@ -231,7 +283,8 @@ public sealed partial class LibraryWindow
 
         await LoadPage();
         var dialog = Dialog("Edit Cover", panel, "Save");
-        dialog.Resources["ContentDialogMaxWidth"] = 560.0;
+        dialog.Resources["ContentDialogMaxWidth"] = Math.Max(560.0, boxW + 120);
+        dialog.Resources["ContentDialogMaxHeight"] = Math.Max(600.0, root.ActualHeight - 24);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
         var result = new CoverEdit { Page = page, Rotation = rotation, Crop = crop.Select(v => Math.Round(v, 4)).ToArray() };

@@ -498,12 +498,22 @@ public sealed partial class LibraryWindow
     string? backupWorking;
     const int KeepAutomaticBackups = 5;
 
+    static string Scratch => Path.Combine(AppSettings.Directory, "Scratch");
+
+    static void DeleteBackup(string path)
+    {
+        if (File.Exists(path)) File.Delete(path);
+        else Directory.Delete(path, true);
+    }
+
     string? BackupsFolder => settings.DataRoot is { } data ? Path.Combine(data, "Backups") : null;
 
     List<(string Folder, DataBackup.Manifest Manifest)> ListBackups()
     {
         if (BackupsFolder is not { } folder || !Directory.Exists(folder)) return [];
+        // The iPad's backups are folders; the PC's are one .zip each.
         return Directory.EnumerateDirectories(folder)
+            .Concat(Directory.EnumerateFiles(folder, "*.zip"))
             .Where(d => !Path.GetFileName(d).StartsWith('.'))
             .Select(d => (d, DataBackup.ReadManifest(d)))
             .Where(x => x.Item2 is not null)
@@ -519,9 +529,9 @@ public sealed partial class LibraryWindow
         if (backupWorking is not null) actions.Add(SettingsValueRow(backupWorking, ""));
         else actions.Add(SettingsNavRow("Back Up Now", null, () => _ = BackUpNowAsync(), chevron: false));
         actions.Add(SettingsToggle("Back Up Every Week", settings.AutomaticBackup, on => { settings.AutomaticBackup = on; settings.Save(); }));
-        actions.Add(SettingsNavRow("Restore from Folder…", null, () => _ = RestorePickedAsync(), chevron: false));
+        actions.Add(SettingsNavRow("Restore from File…", null, () => _ = RestorePickedAsync(), chevron: false));
         body.Children.Add(SettingsCard(actions));
-        body.Children.Add(SettingsFooter($"A backup holds each library's tags, Read and Favorite marks, ratings, book data, edited covers, reader settings, page tables, lists and reading progress, plus your settings. It doesn't hold the comics themselves. Backups are kept in iCloud Drive › Comic Reader › Backups, shared with your other devices. The latest {KeepAutomaticBackups} weekly backups are kept."));
+        body.Children.Add(SettingsFooter($"A backup holds each library's tags, Read and Favorite marks, ratings, book data, edited covers, reader settings, page tables, lists and reading progress, plus your settings. It doesn't hold the comics themselves. Backups are kept in iCloud Drive › Comic Reader › Backups, shared with your other devices; the PC makes each one as a single .zip, which uploads to iCloud far more easily than thousands of small files. The latest {KeepAutomaticBackups} weekly backups are kept."));
 
         body.Children.Add(SettingsHeader("Backups"));
         var list = ListBackups();
@@ -552,7 +562,7 @@ public sealed partial class LibraryWindow
         menu.Items.Add(Item("Restore…", "\uE777", () => _ = RestoreAsync(folder, manifest)));
         menu.Items.Add(Item("Show in File Explorer", "\uE838", () =>
         {
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true }); }
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{folder}\"") { UseShellExecute = true }); }
             catch (Exception e) { Log.Error("Opening a backup folder", e); }
         }));
         menu.Items.Add(new MenuFlyoutSeparator());
@@ -560,7 +570,7 @@ public sealed partial class LibraryWindow
         {
             var text = SettingsText("The backup is deleted from iCloud Drive on every device.");
             if (await Dialog("Delete this backup?", text, "Delete").ShowAsync() != ContentDialogResult.Primary) return;
-            try { Directory.Delete(folder, true); }
+            try { DeleteBackup(folder); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await ShowNotice("Could not delete the backup.", e.Message); }
             ShowBackupSettings();
         }));
@@ -587,14 +597,14 @@ public sealed partial class LibraryWindow
             {
                 Directory.CreateDirectory(folder);
                 var name = "Backup " + now.ToString("yyyy-MM-dd HH.mm", CultureInfo.InvariantCulture);
-                var target = Path.Combine(folder, name);
-                for (var n = 2; Directory.Exists(target); n++) target = Path.Combine(folder, $"{name} ({n})");
-                DataBackup.Make(data, target, now, automatic, Library.DeviceName);
+                var target = Path.Combine(folder, name + ".zip");
+                for (var n = 2; File.Exists(target) || Directory.Exists(target[..^4]); n++) target = Path.Combine(folder, $"{name} ({n}).zip");
+                DataBackup.MakeZip(data, target, Scratch, now, automatic, Library.DeviceName);
                 if (automatic)
                 {
                     foreach (var old in ListBackups().Where(b => b.Manifest.Automatic).Skip(KeepAutomaticBackups))
                     {
-                        try { Directory.Delete(old.Folder, true); } catch (IOException) { }
+                        try { DeleteBackup(old.Folder); } catch (IOException) { }
                     }
                 }
             });
@@ -633,12 +643,17 @@ public sealed partial class LibraryWindow
         await BackUpAsync(automatic: true);
     }
 
+    /// <summary>A backup .zip, or a backup folder's backup.json.</summary>
     async Task RestorePickedAsync()
     {
-        if (await PickFolderAsync() is not { } path) return;
+        var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(AppWindow.Id);
+        picker.FileTypeFilter.Add(".zip");
+        picker.FileTypeFilter.Add(".json");
+        if ((await picker.PickSingleFileAsync())?.Path is not { } path) return;
+        if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) path = Path.GetDirectoryName(path)!;
         if (DataBackup.ReadManifest(path) is not { } manifest)
         {
-            await ShowNotice("Not a backup", "That folder isn't a Comic Reader backup. Pick the folder that holds backup.json.");
+            await ShowNotice("Not a backup", "That isn't a Comic Reader backup. Pick a backup .zip, or the backup.json inside a backup folder.");
             return;
         }
         await RestoreAsync(path, manifest);
@@ -655,12 +670,30 @@ public sealed partial class LibraryWindow
         if (modalCard.Visibility == Visibility.Visible) ShowBackupSettings();
         try
         {
-            await Task.Run(() => DataBackup.Restore(folder, data, DateTimeOffset.UtcNow));
+            await Task.Run(() =>
+            {
+                var source = folder;
+                string? unpacked = null;
+                if (File.Exists(folder))
+                {
+                    Directory.CreateDirectory(Scratch);
+                    unpacked = DataBackup.Unpack(folder, Scratch) ?? throw new IOException("The .zip holds no backup.");
+                    source = unpacked;
+                }
+                try { DataBackup.Restore(source, data, DateTimeOffset.UtcNow); }
+                finally
+                {
+                    // The unpacked copy: Scratch\restore-… (the backup may be a folder inside it).
+                    var work = unpacked;
+                    while (work is not null && !string.Equals(Path.GetDirectoryName(work), Scratch, StringComparison.OrdinalIgnoreCase)) work = Path.GetDirectoryName(work);
+                    if (work is not null) try { Directory.Delete(work, true); } catch (IOException) { }
+                }
+            });
             backupWorking = null;
             if (library is not null) await library.ReloadAsync(scanFolder: false);
             await ShowNotice("Restored", "The library now has the backup's data.");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             Log.Error("Restoring a backup", e);
             backupWorking = null;

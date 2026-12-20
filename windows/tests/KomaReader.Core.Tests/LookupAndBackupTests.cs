@@ -267,6 +267,24 @@ public class BackupTests
     }
 
     [Fact]
+    public void ZipBackupRoundTrip()
+    {
+        var data = Temp();
+        var store = RecordStore.Open(data, "Comics");
+        AtomicFile.Write(store.RecordPath("b1"), Record("""{ "schema": 1, "bookId": "b1", "file": { "relativePath": "a.cbz", "size": 1 }, "rating": { "value": 5, "updatedAt": "2026-12-01T00:00:00.000Z" } }""").Serialize());
+        var zip = Path.Combine(Temp(), "Backups", "Backup 1.zip");
+        var scratch = Temp();
+        DataBackup.MakeZip(data, zip, scratch, DateTimeOffset.UtcNow, true, "Windows PC");
+        Assert.True(File.Exists(zip));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(scratch));
+        var manifest = DataBackup.ReadManifest(zip)!;
+        Assert.True(manifest.Automatic);
+        Assert.Equal(1, manifest.BookCount);
+        var folder = DataBackup.Unpack(zip, scratch)!;
+        Assert.NotNull(DataBackup.ReadManifest(folder));
+    }
+
+    [Fact]
     public void ImportSettingsDatesGroupsNow()
     {
         var data = Temp();

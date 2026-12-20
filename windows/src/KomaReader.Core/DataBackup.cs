@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -51,15 +52,60 @@ public static class DataBackup
         }
     }
 
-    /// <summary>The manifest of the backup in <paramref name="folder"/>, or null if it isn't one.</summary>
+    /// <summary>The manifest of the backup in <paramref name="folder"/> (or in a backup .zip), or null if it isn't one.</summary>
     public static Manifest? ReadManifest(string folder)
     {
         try
         {
+            if (File.Exists(folder) && folder.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                using var zip = ZipFile.OpenRead(folder);
+                if (zip.GetEntry(ManifestName) is not { } entry) return null;
+                using var stream = entry.Open();
+                using var memory = new MemoryStream();
+                stream.CopyTo(memory);
+                return Manifest.From(SyncJson.Parse(memory.ToArray()));
+            }
             var path = Path.Combine(folder, ManifestName);
             return File.Exists(path) ? Manifest.From(SyncJson.Parse(File.ReadAllBytes(path))) : null;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+    }
+
+    /// <summary>
+    /// Makes the backup as one .zip at <paramref name="zipPath"/> (the folder layout, at the top of
+    /// the zip, which the iPad's Restore from File opens too). It is built in <paramref name="scratch"/>
+    /// on this PC and written into place once, so iCloud for Windows uploads one finished file rather
+    /// than thousands of small ones that are still changing.
+    /// </summary>
+    public static Manifest MakeZip(string dataRoot, string zipPath, string scratch, DateTimeOffset createdAt, bool automatic, string device)
+    {
+        var work = Path.Combine(scratch, "backup-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            var folder = Path.Combine(work, "backup");
+            var manifest = Make(dataRoot, folder, createdAt, automatic, device);
+            var zip = Path.Combine(work, "backup.zip");
+            ZipFile.CreateFromDirectory(folder, zip, CompressionLevel.Optimal, includeBaseDirectory: false);
+            Directory.CreateDirectory(Path.GetDirectoryName(zipPath)!);
+            File.Copy(zip, zipPath, overwrite: false);
+            return manifest;
+        }
+        finally
+        {
+            try { Directory.Delete(work, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>A backup .zip unpacked into <paramref name="scratch"/>; returns the folder holding backup.json, or null.</summary>
+    public static string? Unpack(string zipPath, string scratch)
+    {
+        var work = Path.Combine(scratch, "restore-" + Guid.NewGuid().ToString("N"));
+        ZipFile.ExtractToDirectory(zipPath, work);
+        if (File.Exists(Path.Combine(work, ManifestName))) return work;
+        // A zip of the folder holds the folder.
+        return Directory.EnumerateDirectories(work).FirstOrDefault(d => File.Exists(Path.Combine(d, ManifestName)));
     }
 
     static IEnumerable<string> Folders(string dir) =>
