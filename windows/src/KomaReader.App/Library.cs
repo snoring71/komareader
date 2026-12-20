@@ -585,10 +585,7 @@ public sealed class Library : IDisposable
 
     public void SaveProgress(LibraryBook book, int page, int pageCount, bool finished)
     {
-        Update(book, r => r.SetProgress(DeviceId, new Progress
-        {
-            Page = page, PageCount = pageCount, Finished = finished, UpdatedAt = DateTimeOffset.UtcNow,
-        }));
+        Update(book, r => r.SetProgress(DeviceId, page, pageCount, finished, DateTimeOffset.UtcNow));
     }
 
     public void SetFavorite(LibraryBook book, bool favorite) => Update(book, r =>

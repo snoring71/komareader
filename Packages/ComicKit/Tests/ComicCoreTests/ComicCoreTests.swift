@@ -687,6 +687,74 @@ import Testing
         #expect(!merged.wasReset(after: nil))
     }
 
+    // MARK: A stale position can't undo another device's finish
+
+    @Test func staleDeviceReopeningDoesNotUndoAFinish() throws {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        var phone = BookRecord(bookId: "b", file: .init(path: "b.cbz", size: 1, modified: nil))
+        // Yesterday: read part of the book on the phone (an entry from before `seen` existed).
+        phone.progress["iphone"] = .init(page: 150, pageCount: 190, finished: false, updatedAt: t0)
+        // Today: finished on the iPad, which had the phone's position.
+        var ipad = phone
+        let kept1 = ipad.setProgress(device: "ipad", page: 189, pageCount: 190, finished: true, at: t0.addingTimeInterval(100))
+        #expect(!kept1)
+        #expect(ipad.progress["ipad"]?.seen == t0)
+        // The phone reopens at yesterday's page before the iPad's copy has arrived.
+        let kept2 = phone.setProgress(device: "iphone", page: 150, pageCount: 190, finished: false, at: t0.addingTimeInterval(200))
+        #expect(!kept2)
+        #expect(phone.progress["iphone"]?.seen == BookRecord.Progress.nothingSeen)
+        // Both ways round, the finish wins, though the phone's position is newer.
+        for merged in [phone.merged(with: ipad), ipad.merged(with: phone)] {
+            #expect(merged.latestProgress?.device == "ipad")
+            #expect(merged.latestProgress?.progress.finished == true)
+            #expect(merged.progressDate == t0.addingTimeInterval(200))
+            #expect(merged.handOff(for: "ipad", openingAt: 189) == nil)
+        }
+        // Round trip through the file format keeps `seen`.
+        let data = try RecordCoding.encoder().encode(phone.merged(with: ipad))
+        let decoded = try RecordCoding.decoder().decode(BookRecord.self, from: data)
+        #expect(decoded.latestProgress?.device == "ipad")
+
+        // Reading on once the iPad's copy is there: the book stays Read.
+        var later = phone.merged(with: ipad)
+        let kept3 = later.setProgress(device: "iphone", page: 151, pageCount: 190, finished: false, at: t0.addingTimeInterval(300))
+        #expect(kept3)
+        #expect(later.latestProgress?.device == "iphone")
+        #expect(later.latestProgress?.progress.finished == true)
+        #expect(later.latestProgress?.progress.page == 151)
+    }
+
+    @Test func positionsWrittenKnowingTheFinishStillWin() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        var record = BookRecord(bookId: "b", file: .init(path: "b.cbz", size: 1, modified: nil))
+        record.setProgress(device: "ipad", page: 19, pageCount: 20, finished: true, at: t0)
+        // Read again on purpose (the restart prompt, or Reading in Book Info).
+        var again = record
+        let kept4 = again.setProgress(device: "iphone", page: 3, pageCount: 20, finished: false, readAgain: true, at: t0.addingTimeInterval(10))
+        #expect(!kept4)
+        #expect(again.latestProgress?.device == "iphone")
+        #expect(again.latestProgress?.progress.finished == false)
+        // Turning pages after that keeps it Reading.
+        let kept5 = again.setProgress(device: "iphone", page: 4, pageCount: 20, finished: false, at: t0.addingTimeInterval(20))
+        #expect(!kept5)
+        #expect(again.latestProgress?.progress.page == 4)
+        #expect(again.latestProgress?.progress.finished == false)
+
+        // A device that had the finished copy when it last wrote, and later moves on.
+        var known = record
+        known.setProgress(device: "mac", page: 19, pageCount: 20, finished: true, at: t0.addingTimeInterval(5))
+        let kept6 = known.setProgress(device: "mac", page: 10, pageCount: 20, finished: false, readAgain: true, at: t0.addingTimeInterval(6))
+        #expect(!kept6)
+        let kept7 = known.setProgress(device: "mac", page: 11, pageCount: 20, finished: false, at: t0.addingTimeInterval(7))
+        #expect(!kept7)
+        #expect(known.latestProgress?.progress.finished == false)
+
+        // Entries from older versions (no `seen`) count as knowing everything before them.
+        var old = record
+        old.progress["windows"] = .init(page: 2, pageCount: 20, finished: false, updatedAt: t0.addingTimeInterval(30))
+        #expect(old.latestProgress?.device == "windows")
+    }
+
     @Test func pageBookmarksSortAndMergeNewestWins() throws {
         let t0 = Date(timeIntervalSince1970: 1_000)
         #expect(BookRecord.PageBookmarks(pages: [9, 2, 9, -1, 4], updatedAt: t0).pages == [2, 4, 9])

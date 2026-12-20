@@ -355,6 +355,23 @@ import Testing
         #expect(try index.apply(scan: [scanned], records: [merged]).first?.status == .unread)
     }
 
+    @Test func indexTakesAFinishThatAStalePositionCameAfter() throws {
+        let index = try LibraryIndex()
+        let scanned = ScannedBook(url: URL(fileURLWithPath: "/lib/s.cbz"), relativePath: "s.cbz", format: .zip, size: 5, modified: nil, isDownloaded: true)
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        var phone = BookRecord(bookId: StableID.book(path: "s.cbz"), file: .init(path: "s.cbz", size: 5, modified: nil))
+        phone.progress["iphone"] = .init(page: 15, pageCount: 20, finished: false, updatedAt: t0)
+        var ipad = phone
+        ipad.setProgress(device: "ipad", page: 19, pageCount: 20, finished: true, at: t0.addingTimeInterval(100))
+        // The phone reopens at its old page (this row has its date), then the iPad's copy arrives.
+        phone.setProgress(device: "iphone", page: 15, pageCount: 20, finished: false, at: t0.addingTimeInterval(200))
+        #expect(try index.apply(scan: [scanned], records: [phone]).first?.status == .reading)
+        let book = try #require(try index.apply(scan: [scanned], records: [phone.merged(with: ipad)]).first)
+        #expect(book.status == .read)
+        #expect(book.currentPage == 19)
+        #expect(try index.apply(scan: [scanned], records: [phone.merged(with: ipad)]).first?.status == .read)
+    }
+
     @Test func indexStoresPageBookmarks() throws {
         let index = try LibraryIndex()
         let scanned = ScannedBook(url: URL(fileURLWithPath: "/lib/p.cbz"), relativePath: "p.cbz", format: .zip, size: 5, modified: nil, isDownloaded: true)

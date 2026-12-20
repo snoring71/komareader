@@ -273,7 +273,7 @@ public struct BookRecord: Codable, Equatable, Sendable {
         guard let removed else { return false }
         let others: [Date?] = [
             metadata?.updatedAt, tags?.updatedAt, cover?.updatedAt, flags?.updatedAt,
-            readerSettings?.updatedAt, readerOptions?.updatedAt, latestProgress?.progress.updatedAt,
+            readerSettings?.updatedAt, readerOptions?.updatedAt, progressDate,
             progressReset?.updatedAt, pageBookmarks?.updatedAt, rating?.updatedAt, online?.updatedAt, pageTable?.updatedAt,
         ]
         return others.allSatisfy { ($0 ?? .distantPast) <= removed.updatedAt }
@@ -358,11 +358,20 @@ public struct BookRecord: Codable, Equatable, Sendable {
         public var pageCount: Int
         public var finished: Bool
         public var updatedAt: Date
-        public init(page: Int, pageCount: Int, finished: Bool, updatedAt: Date = Date()) {
+        /// The newest `updatedAt` among the other devices' entries that this device had when it
+        /// wrote this one (1970 when it had none). A book finished on another device after
+        /// this date was finished without this device knowing, so an unfinished position
+        /// written here doesn't undo it (see `latestProgress`). Missing in records written
+        /// before this rule: such an entry counts as knowing everything up to `updatedAt`.
+        public var seen: Date?
+        /// `seen` for a device that had no other device's position.
+        public static let nothingSeen = Date(timeIntervalSince1970: 0)
+        public init(page: Int, pageCount: Int, finished: Bool, updatedAt: Date = Date(), seen: Date? = nil) {
             self.page = page
             self.pageCount = pageCount
             self.finished = finished
             self.updatedAt = updatedAt
+            self.seen = seen
         }
     }
 
@@ -372,9 +381,52 @@ public struct BookRecord: Codable, Equatable, Sendable {
         return progress.filter { $0.value.updatedAt > reset }
     }
 
-    /// The most recently updated reading position across all devices (since the last reset).
+    /// The reading position that counts across all devices (since the last reset): the most
+    /// recently updated one, unless that is an unfinished position written by a device that
+    /// hadn't heard yet that another device finished the book. The finish then wins: reading
+    /// on with a stale copy (say a phone reopening at yesterday's page) doesn't make a book
+    /// that was read to the end on another device go back to Reading.
     public var latestProgress: (device: String, progress: Progress)? {
-        currentProgress.max { $0.value.updatedAt < $1.value.updatedAt }.map { ($0.key, $0.value) }
+        let current = currentProgress
+        guard let newest = current.max(by: { $0.value.updatedAt < $1.value.updatedAt }) else { return nil }
+        if newest.value.finished { return (newest.key, newest.value) }
+        let basis = newest.value.seen ?? newest.value.updatedAt
+        let unseenFinish = current
+            .filter { $0.key != newest.key && $0.value.finished && $0.value.updatedAt > basis }
+            .max { $0.value.updatedAt < $1.value.updatedAt }
+        let pick = unseenFinish ?? newest
+        return (pick.key, pick.value)
+    }
+
+    /// When the book's progress last changed on any device (since the last reset). This can be
+    /// newer than `latestProgress`'s date, when an unseen finish wins over a newer position.
+    public var progressDate: Date? {
+        currentProgress.values.map(\.updatedAt).max()
+    }
+
+    /// Saves this device's reading position, noting which other devices' positions it had
+    /// (`Progress.seen`). An unfinished position stays finished when another device finished
+    /// the book since this device last wrote, unknown to it: reading on from a stale page
+    /// doesn't undo that. `readAgain` is the user choosing to read a Read book again (it
+    /// wins over every finish). Returns true when another device's finish kept the book
+    /// finished.
+    @discardableResult
+    public mutating func setProgress(device: String, page: Int, pageCount: Int, finished: Bool,
+                                     readAgain: Bool = false, at date: Date = Date()) -> Bool {
+        let current = currentProgress
+        let others = current.filter { $0.key != device }.map(\.value)
+        let previous = current[device]
+        // What this device knew of the others when it last wrote. Before that rule, an entry
+        // was taken to know everything up to its own date.
+        let basis = previous.map { $0.seen ?? $0.updatedAt } ?? .distantPast
+        let finishedElsewhere = !finished && !readAgain
+            && others.contains { $0.finished && $0.updatedAt > basis }
+        var seen = others.map(\.updatedAt).max() ?? Progress.nothingSeen
+        if let earlier = previous?.seen { seen = max(seen, earlier) }
+        if readAgain { seen = max(seen, date) }
+        progress[device] = Progress(page: page, pageCount: pageCount, finished: finished || finishedElsewhere,
+                                    updatedAt: date, seen: seen)
+        return finishedElsewhere
     }
 
     /// True when the last thing that happened to the book's progress was a reset, newer than
