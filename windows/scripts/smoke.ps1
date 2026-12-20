@@ -13,7 +13,9 @@ $comics = Join-Path $drive "iCloud~com~example~Comics"
 $data = Join-Path $drive "iCloud~com~zach~comicreader"
 New-Item -ItemType Directory -Force (Join-Path $data "Libraries") | Out-Null
 Set-Content (Join-Path $data "SCHEMA.md") "# Comic Reader data format (schema 1)"
-foreach ($series in "ARIA", "Saga", "Yotsuba") {
+# A Japanese title too (惑星の旅), so the log shows whether search readings are made.
+$japanese = -join ([char[]](0x60D1, 0x661F, 0x306E, 0x65C5))
+foreach ($series in "ARIA", "Saga", "Yotsuba", $japanese) {
   foreach ($n in 1..3) {
     $tmp = Join-Path $env:TEMP "pages-$series-$n"
     New-Item -ItemType Directory -Force $tmp | Out-Null

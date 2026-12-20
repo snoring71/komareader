@@ -13,12 +13,20 @@ static class JapaneseReadings
     const int MaxChunk = 100;
 
     /// <summary>Whether the dictionary answers off the UI thread, so keys can be made in the background.</summary>
-    static bool worksInBackground;
+    static Task<bool>? worksInBackground;
+    static Microsoft.UI.Dispatching.DispatcherQueue? ui;
 
-    public static void Install()
+    public static void Install(Microsoft.UI.Dispatching.DispatcherQueue dispatcher)
     {
+        ui = dispatcher;
         SearchKey.Reader = Read;
         Log.Info($"Japanese readings on the UI thread: {Check()}");
+        worksInBackground ??= Task.Run(() =>
+        {
+            var check = Check();
+            Log.Info($"Japanese readings in the background: {check}");
+            return !check.StartsWith("failed", StringComparison.Ordinal);
+        });
     }
 
     /// <summary>How the dictionary reads a test word, for the log.</summary>
@@ -74,15 +82,13 @@ static class JapaneseReadings
     {
         var list = texts.Where(SearchKey.HasJapanese).ToList();
         if (list.Count == 0) return;
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
-            if (!worksInBackground)
+            if (worksInBackground is null || !await worksInBackground)
             {
-                var check = Check();
-                Log.Info($"Japanese readings in the background: {check}");
-                // If the dictionary only answers on the UI thread, keys are made there when searching.
-                if (check.StartsWith("failed", StringComparison.Ordinal)) return;
-                worksInBackground = true;
+                // The dictionary only answers on the UI thread: make the keys there, a few at a time.
+                WarmOnUiThread(list, 0);
+                return;
             }
             var timer = System.Diagnostics.Stopwatch.StartNew();
             var read = 0;
@@ -91,6 +97,19 @@ static class JapaneseReadings
                 if (SearchKey.For(text).Readings.Count > 0) read++;
             }
             Log.Info($"Search readings for {list.Count} books made in {timer.ElapsedMilliseconds} ms; {read} have readings"
+                + (SearchKey.LastReaderError is { } e ? $"; last error: {e.GetType().Name} {e.Message}" : ""));
+        });
+    }
+
+    static void WarmOnUiThread(List<string> list, int start)
+    {
+        if (start >= list.Count || ui is null) return;
+        ui.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            var end = Math.Min(list.Count, start + 40);
+            for (var i = start; i < end; i++) SearchKey.For(list[i]);
+            if (end < list.Count) WarmOnUiThread(list, end);
+            else Log.Info($"Search readings for {list.Count} books made on the UI thread"
                 + (SearchKey.LastReaderError is { } e ? $"; last error: {e.GetType().Name} {e.Message}" : ""));
         });
     }

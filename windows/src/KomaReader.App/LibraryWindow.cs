@@ -554,7 +554,7 @@ public sealed partial class LibraryWindow : Window
             syncStatus.Visibility = Visibility.Visible;
             return;
         }
-        JapaneseReadings.Install();
+        JapaneseReadings.Install(DispatcherQueue);
         covers = new CoverCache(library);
         covers.Ready += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
         covers.Outdated += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
