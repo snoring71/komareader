@@ -86,8 +86,9 @@ static class JapaneseReadings
         {
             if (worksInBackground is null || !await worksInBackground)
             {
-                // The dictionary only answers on the UI thread: make the keys there, a few at a time.
-                WarmOnUiThread(list, 0);
+                // The dictionary only answers on a single-threaded (STA) thread, as on CI: use one of
+                // our own, and the UI thread only if that fails too.
+                WarmOnStaThread(list);
                 return;
             }
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -99,6 +100,30 @@ static class JapaneseReadings
             Log.Info($"Search readings for {list.Count} books made in {timer.ElapsedMilliseconds} ms; {read} have readings"
                 + (SearchKey.LastReaderError is { } e ? $"; last error: {e.GetType().Name} {e.Message}" : ""));
         });
+    }
+
+    static void WarmOnStaThread(List<string> list)
+    {
+        var thread = new Thread(() =>
+        {
+            var check = Check();
+            if (check.StartsWith("failed", StringComparison.Ordinal))
+            {
+                Log.Info($"Japanese readings on an STA thread: {check}");
+                WarmOnUiThread(list, 0);
+                return;
+            }
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var read = 0;
+            foreach (var text in list)
+            {
+                if (SearchKey.For(text).Readings.Count > 0) read++;
+            }
+            Log.Info($"Search readings for {list.Count} books made on an STA thread in {timer.ElapsedMilliseconds} ms; {read} have readings"
+                + (SearchKey.LastReaderError is { } e ? $"; last error: {e.GetType().Name} {e.Message}" : ""));
+        }) { IsBackground = true, Priority = ThreadPriority.BelowNormal };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
     }
 
     static void WarmOnUiThread(List<string> list, int start)
