@@ -239,6 +239,37 @@ public sealed class RemoteTests : IDisposable
         Assert.Equal(3, ServerProgressSync.Apply(progress, records, store, []).Count);
     }
 
+    [Fact]
+    public void TheSameServerWrittenAnotherWayIsOneLibrary()
+    {
+        Assert.True(RecordStore.SameSource("kavita://192.168.0.2:5000/", "kavita://192.168.0.2:5000"));
+        Assert.True(RecordStore.SameSource("kavita://192.168.0.2:5000/", "kavita://localhost:5000"));
+        Assert.True(RecordStore.SameSource("webdav://NAS.local:443/Comics/", "webdav://nas.local/Comics"));
+        Assert.False(RecordStore.SameSource("kavita://192.168.0.2:5000/", "kavita://localhost:5001"));
+        Assert.False(RecordStore.SameSource("kavita://192.168.0.2:5000", "komga://localhost:5000"));
+        Assert.False(RecordStore.SameSource("kavita://192.168.0.2:5000", "kavita://192.168.0.3:5000"));
+        Assert.False(RecordStore.SameSource("smb://localhost/Comics", "smb://pc/Comics"));
+
+        // The iPad added Kavita as 192.168.0.2:5000/, this PC as localhost:5000 (Zach, 2026-12-20).
+        var ipad = RecordStore.Open(root, "Kavita", "kavita://192.168.0.2:5000/");
+        Assert.Equal("91F06611-0AE2-8000-8E6D-992E3A08498F", ipad.Info.LibraryId);
+        var pcOnly = new BookRecord(StableId.Book("ARIA/ARIA 01.cbz"), new FileInfo { Path = "ARIA/ARIA 01.cbz" });
+        pcOnly.SetProgress("windows-1", 9, 100, false, DateTimeOffset.UtcNow);
+        // This PC's own library from before the fix, made beside the iPad's.
+        var dir = Path.Combine(root, "Libraries", StableId.Library("kavita://localhost:5000"));
+        Directory.CreateDirectory(Path.Combine(dir, "books"));
+        File.WriteAllBytes(Path.Combine(dir, "library.json"), new LibraryInfo
+        {
+            LibraryId = StableId.Library("kavita://localhost:5000"), FolderName = "Kavita", SourceKey = "kavita://localhost:5000",
+            CreatedAt = DateTimeOffset.UtcNow,
+        }.Serialize());
+        File.WriteAllBytes(Path.Combine(dir, "books", pcOnly.BookId + ".json"), pcOnly.Serialize());
+
+        var pc = RecordStore.Open(root, "Kavita", "kavita://localhost:5000");
+        Assert.Equal("91F06611-0AE2-8000-8E6D-992E3A08498F", pc.Info.LibraryId);
+        Assert.Equal(9, pc.Read(pcOnly.BookId)!.LatestProgress!.Value.Progress.Page);
+    }
+
     sealed class FakeClient(Dictionary<string, List<RemoteItem>> folders) : IRemoteFileClient
     {
         public Task<List<RemoteItem>> ListAsync(string path, CancellationToken cancel = default) =>
