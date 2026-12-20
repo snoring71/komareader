@@ -81,6 +81,29 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | tee build/xcodebuild-phone.log | grep -E "error:|warning: unhandled|Test Case|\*\* (BUILD|TEST)" || exit ${PIPESTATUS[0]}
 
+      # When the app crashes in a test, print the start of its crash reports (the crashed thread's
+      # stack), since the test log only says "crashed in <external symbol>".
+      - name: Crash reports
+        if: failure()
+        run: |
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/ComicReader*.ips 2>/dev/null | head -2); do
+            echo "=== $f"
+            python3 - "$f" <<'PY' || head -c 6000 "$f"
+          import json, sys
+          text = open(sys.argv[1]).read()
+          header, _, body = text.partition("\n")
+          report = json.loads(body)
+          print(json.dumps(report.get("exception"), indent=1), report.get("termination"), report.get("asi"))
+          images = report.get("usedImages", [])
+          for thread in report.get("threads", []):
+              if not thread.get("triggered"): continue
+              for frame in thread.get("frames", [])[:40]:
+                  image = images[frame.get("imageIndex", 0)].get("name", "?") if images else "?"
+                  print(image, frame.get("symbol", hex(frame.get("imageOffset", 0))), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
+          PY
+          done
+          ls ~/Library/Logs/DiagnosticReports | tail -5 || true
+
       - name: Collect screenshots from the test results
         if: always()
         run: |
