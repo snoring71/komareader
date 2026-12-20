@@ -147,7 +147,7 @@ public sealed partial class LibraryWindow : Window
         root.KeyboardAccelerators.Add(Accelerator(VirtualKey.F, VirtualKeyModifiers.Control, () => searchPill.Focus()));
         root.KeyboardAccelerators.Add(Accelerator((VirtualKey)187, VirtualKeyModifiers.Control, () => Zoom(1.1)));
         root.KeyboardAccelerators.Add(Accelerator((VirtualKey)189, VirtualKeyModifiers.Control, () => Zoom(1 / 1.1)));
-        root.KeyboardAccelerators.Add(Accelerator(VirtualKey.F5, VirtualKeyModifiers.None, () => _ = library?.ReloadAsync()));
+        root.KeyboardAccelerators.Add(Accelerator(VirtualKey.F5, VirtualKeyModifiers.None, () => _ = RefreshLibraryAsync()));
         root.KeyboardAccelerators.Add(Accelerator((VirtualKey)188, VirtualKeyModifiers.Control, ShowSettings));
         root.KeyboardAccelerators.Add(Accelerator(VirtualKey.S, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, ToggleSidebar));
         root.KeyboardAccelerators.Add(Accelerator(VirtualKey.Escape, VirtualKeyModifiers.None, () =>
@@ -530,16 +530,53 @@ public sealed partial class LibraryWindow : Window
         settings.DataRoot ??= DataRootLocator.DefaultICloudDrive() is { } drive
             ? DataRootLocator.Candidates(drive).FirstOrDefault()
             : null;
-        if (settings.DataRoot is null || settings.LibraryFolder is null || !Directory.Exists(settings.LibraryFolder))
+        var place = settings.LibraryFolder is null ? null : settings.CurrentPlace();
+        string? networkError = null;
+        if (place?.Network is not null)
+        {
+            syncStatus.Text = $"Connecting to {place.Name}…";
+            syncStatus.Visibility = Visibility.Visible;
+            networkError = await PrepareNetworkAsync(place);
+        }
+        if (settings.DataRoot is null || settings.LibraryFolder is null || (place?.Network is null && !Directory.Exists(settings.LibraryFolder)))
         {
             ShowSetup();
             return;
         }
         settings.Save();
-        await OpenLibraryAsync();
+        await OpenLibraryAsync(networkError);
     }
 
-    async Task OpenLibraryAsync()
+    /// <summary>
+    /// Gets a network library ready to open: an SMB share is signed in to (so Windows can read
+    /// it), a server's downloads folder is made. Returns why the share can't be reached, or null.
+    /// </summary>
+    static async Task<string?> PrepareNetworkAsync(LibraryPlace place)
+    {
+        if (place.Network is not { } network || place.Id is not { } id) return null;
+        if (network.Downloads)
+        {
+            Directory.CreateDirectory(place.Folder);
+            return null;
+        }
+        var error = await NetworkShare.ConnectAsync(network, Credentials.Read(id));
+        if (error is not null) Log.Info($"SMB: {error}");
+        return error;
+    }
+
+    /// <summary>F5 and Rescan: an SMB share is signed in to again first, a server is listed again.</summary>
+    async Task RefreshLibraryAsync()
+    {
+        if (library is not { } lib) return;
+        if (lib.Network is { Downloads: false } && settings.CurrentPlace() is { } place)
+        {
+            lib.NetworkError = await PrepareNetworkAsync(place);
+            UpdateStatus();
+        }
+        await lib.ReloadAsync();
+    }
+
+    async Task OpenLibraryAsync(string? networkError = null)
     {
         library?.Dispose();
         syncStatus.Text = "Loading your library…";
@@ -558,6 +595,9 @@ public sealed partial class LibraryWindow : Window
         covers = new CoverCache(library);
         covers.Ready += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
         covers.Outdated += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
+        downloadingBooks.Clear();
+        library.NetworkError = networkError;
+        library.DownloadProgress += OnDownloadProgress;
         library.Changed += (structural, changed) =>
         {
             // A cover shape changed on another device: lay every cell out again.
@@ -790,15 +830,7 @@ public sealed partial class LibraryWindow : Window
         var title = SectionTitle(section);
         largeTitle.Text = title;
         compactTitle.Text = title;
-        if (library.PendingDownloads > 0)
-        {
-            syncStatus.Text = $"Downloading {library.PendingDownloads:N0} records from iCloud…";
-            syncStatus.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            syncStatus.Visibility = Visibility.Collapsed;
-        }
+        UpdateStatus();
 
         RebuildFilterChips();
         RebuildShelves();
@@ -922,10 +954,47 @@ public sealed partial class LibraryWindow : Window
     static string SearchText(LibraryBook book) => string.Join(" ",
         new[] { book.Title, book.Info.Title, book.Series, book.Author, book.Publisher, book.File.Folder }.Concat(book.Tags).OfType<string>());
 
-    static bool IsDownloaded(LibraryBook book) => !CloudFiles.IsCloudOnly(book.File.FullPath);
+    bool IsDownloaded(LibraryBook book) => library?.IsDownloaded(book) ?? !CloudFiles.IsCloudOnly(book.File.FullPath);
+
+    // MARK: Status line
+
+    string? notice;
+    DispatcherTimer? noticeTimer;
+    readonly Dictionary<string, (string Title, double Fraction)> downloadingBooks = [];
+
+    /// <summary>Shows a message under the title for a few seconds.</summary>
+    void ShowNotice(string text)
+    {
+        notice = text;
+        noticeTimer?.Stop();
+        noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        noticeTimer.Tick += (_, _) => { noticeTimer?.Stop(); notice = null; UpdateStatus(); };
+        noticeTimer.Start();
+        UpdateStatus();
+    }
+
+    /// <summary>The line under the title: a passing message, a server that can't be reached, downloads, or iCloud still syncing.</summary>
+    void UpdateStatus()
+    {
+        string? text = null;
+        if (notice is not null) text = notice;
+        else if (library?.NetworkError is { } error) text = error;
+        else if (downloadingBooks.Count == 1 && downloadingBooks.Values.First() is var one) text = $"Downloading {one.Title}… {one.Fraction:P0}";
+        else if (downloadingBooks.Count > 1) text = $"Downloading {downloadingBooks.Count} books…";
+        else if (library is { PendingDownloads: > 0 } lib) text = $"Downloading {lib.PendingDownloads:N0} records from iCloud…";
+        syncStatus.Text = text ?? "";
+        syncStatus.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    void OnDownloadProgress(LibraryBook book, double? fraction)
+    {
+        if (fraction is { } f) downloadingBooks[book.BookId] = (book.Title, f);
+        else downloadingBooks.Remove(book.BookId);
+        UpdateStatus();
+    }
 
     /// <summary>Whether a book is in a smart list (its saved filter).</summary>
-    static Func<LibraryBook, bool> SmartMatch(LibraryLists.Entry entry)
+    Func<LibraryBook, bool> SmartMatch(LibraryLists.Entry entry)
     {
         var saved = LibraryFilter.FromJson(entry.Filter);
         var now = DateTimeOffset.UtcNow;
@@ -1122,7 +1191,17 @@ public sealed partial class LibraryWindow : Window
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(CoverMenu(book, books));
 
-        if (books.Count == 1)
+        if (lib.Remote is not null)
+        {
+            // A server's books: fetch them now, or free their space on this PC.
+            var notHere = books.Where(b => !lib.IsDownloaded(b) && !lib.IsDownloading(b)).ToList();
+            var here = books.Where(b => lib.IsDownloaded(b) && !ReaderWindow.IsOpen(b.BookId)).ToList();
+            if (notHere.Count > 0 || here.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
+            if (notHere.Count > 0) Add(notHere.Count == 1 ? "Download" : $"Download {notHere.Count} Books", "\uE896", () => _ = lib.DownloadAsync(notHere));
+            if (here.Count > 0) Add("Remove Download", "\uE74D", () => lib.RemoveDownloads(here));
+        }
+
+        if (books.Count == 1 && IsDownloaded(book))
         {
             Add("Show in File Explorer", "\uEC50", () =>
                 System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{book.File.FullPath}\""));
@@ -1200,8 +1279,8 @@ public sealed partial class LibraryWindow : Window
         menu.Items.Add(themeSub);
 
         menu.Items.Add(new MenuFlyoutSeparator());
-        var rescan = new MenuFlyoutItem { Text = "Rescan Library", Icon = new FontIcon { Glyph = "\uE72C" }, KeyboardAcceleratorTextOverride = "F5" };
-        rescan.Click += (_, _) => _ = library?.ReloadAsync();
+        var rescan = new MenuFlyoutItem { Text = library?.Network is { Downloads: true } ? "Refresh from Server" : "Rescan Library", Icon = new FontIcon { Glyph = "\uE72C" }, KeyboardAcceleratorTextOverride = "F5" };
+        rescan.Click += (_, _) => _ = RefreshLibraryAsync();
         var folders = new MenuFlyoutItem { Text = "Library Folders…", Icon = new FontIcon { Glyph = "\uE8B7" } };
         folders.Click += (_, _) => ShowSetup();
         menu.Items.Add(Item("New Reading List…", "\uE710", () => _ = NewReadingListAsync(new List<LibraryBook>())));

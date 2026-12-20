@@ -24,6 +24,13 @@ The WinUI app itself comes next.
   are merged in with the format's merge rules and deleted when the folder is read. Unknown keys from
   a newer iPad app are kept when a file is written back.
 - **This PC's reading progress** is saved under a `windows-xxxxxxxx` device key.
+- **Network libraries** (Settings › Libraries › Add Network Library), as on the iPad. WebDAV, Komga
+  and Kavita books are listed from the server and downloaded when opened, into
+  `%LOCALAPPDATA%\KomaReader\Network Libraries\<id>`; Komga and Kavita also give covers and take
+  reading progress both ways (kept under the `server` device key). An SMB share is signed in to
+  and read in place as `\\server\share\folder`. Each library's `sourceKey` is worked out as the iPad
+  does (`webdav://…`, `smb://…`, `komga://…`, `kavita://…`), so one added on both shares its data.
+  Passwords and API keys are kept in Windows Credential Manager (`KomaReader/<id>`).
 
 ## Building
 

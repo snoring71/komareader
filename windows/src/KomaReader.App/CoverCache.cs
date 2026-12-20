@@ -163,16 +163,23 @@ public sealed class CoverCache
         if (edit is not null && !edit.IsDefault)
         {
             // The edit's page, from the synced default cover (page 0) or the book itself.
-            byte[]? page = edit.Page == 0 && hasDefault ? await File.ReadAllBytesAsync(defaultCover) : await BookPageAsync(book, edit.Page);
+            byte[]? page = edit.Page == 0 && hasDefault ? await File.ReadAllBytesAsync(defaultCover) : await PageAsync(book, edit.Page);
             if (page is not null) return await ScaleAsync(page, edit);
         }
         if (hasDefault) return await ScaleAsync(await File.ReadAllBytesAsync(defaultCover), null);
-        return await BookPageAsync(book, 0) is { } first ? await ScaleAsync(first, null) : null;
+        // Komga and Kavita have covers of their own, so their books aren't downloaded for one.
+        if (await library.ServerCoverAsync(book) is { Length: > 0 } server) return await ScaleAsync(server, null);
+        return await PageAsync(book, 0) is { } first ? await ScaleAsync(first, null) : null;
     }
 
-    public static async Task<byte[]?> BookPageAsync(LibraryBook book, int page)
+    /// <summary>A page of the book, fetching a network library's book for the purpose when it isn't downloaded.</summary>
+    Task<byte[]?> PageAsync(LibraryBook book, int page) => library.WithBookFileAsync(book, file => BookPageAsync(file, page));
+
+    public static Task<byte[]?> BookPageAsync(LibraryBook book, int page) => BookPageAsync(book.File, page);
+
+    public static async Task<byte[]?> BookPageAsync(ScannedBook file, int page)
     {
-        using var source = BookSource.Open(book.File);
+        using var source = BookSource.Open(file);
         return await source.PageAsync(Math.Min(page, Math.Max(0, source.PageCount - 1)));
     }
 
