@@ -251,7 +251,7 @@ extension Color {
 struct AppStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .appStyle()
+            .toggleStyle(MonoToggleStyle())
             .tint(Color.themeAccent)
             .foregroundStyle(Color.ink)
     }
