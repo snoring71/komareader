@@ -194,7 +194,6 @@ public sealed partial class LibraryWindow
             left = (boxW - width) / 2;
             top = (boxH - height) / 2;
             image.Source = bitmap;
-            loupeBrush.ImageSource = bitmap;
             image.Width = width;
             image.Height = height;
             Canvas.SetLeft(image, left);
