@@ -75,6 +75,35 @@ public class JapaneseSearchTests
         }
     }
 
+    [Fact]
+    public void SearchOnTheUiThreadDoesNotWaitOnTheDictionary()
+    {
+        lock (gate)
+        {
+            var calls = 0;
+            var canRead = false;
+            SearchKey.Reader = t => { calls++; return t == "青空" ? [("青空", "あおぞら")] : []; };
+            SearchKey.CanReadNow = () => canRead;
+            try
+            {
+                // Not now: found by its letters only, and the dictionary isn't asked.
+                Assert.False(SearchQuery.AllWords("aozora")("青空"));
+                Assert.True(SearchQuery.AllWords("青空")("青空"));
+                Assert.Equal(0, calls);
+                // Once the readings are made (in the background), they are kept.
+                canRead = true;
+                Assert.True(SearchKey.For("青空").Readings.Count > 0);
+                canRead = false;
+                Assert.True(SearchQuery.AllWords("aozora")("青空"));
+            }
+            finally
+            {
+                SearchKey.Reader = null;
+                SearchKey.CanReadNow = null;
+            }
+        }
+    }
+
     static readonly object gate = new();
 
     static bool Finds(string search, string text, params (string Text, string? Reading)[] reader)
