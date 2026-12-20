@@ -311,7 +311,7 @@ public sealed partial class LibraryWindow
             ((TextBlock)topBand.Child).Text = details;
             var lines = new List<string>();
             if (CoverInfoNameText(book) is { } name) lines.Add(name);
-            if (CoverInfoLocation) lines.Add(book.File.Folder.Length == 0 ? library?.Name ?? System.IO.Path.GetFileName(library?.Folder ?? "") : book.File.Folder);
+            if (CoverInfoLocation) lines.Add(book.FolderPath.Length == 0 ? library?.Own(book).Name ?? System.IO.Path.GetFileName(library?.Own(book).Folder ?? "") : book.FolderPath);
             bottomBand.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             var bottomText = (TextBlock)bottomBand.Child;
             bottomText.MaxLines = lines.Count + 1;

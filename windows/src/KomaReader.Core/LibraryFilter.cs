@@ -119,7 +119,7 @@ public sealed class LibraryFilter
                         Fields.Series => [book.Series],
                         Fields.Author => book.Info.Creators.ToArray(),
                         Fields.Publisher => new[] { book.Publisher, book.Info.Imprint }.OfType<string>().ToArray(),
-                        Fields.Folder => [book.File.Folder],
+                        Fields.Folder => [book.FolderPath],
                         Fields.Language => book.Info.Language is { } l ? [l] : [],
                         _ => Array.Empty<string>(),
                     };

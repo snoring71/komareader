@@ -530,6 +530,14 @@ public sealed partial class LibraryWindow : Window
         settings.DataRoot ??= DataRootLocator.DefaultICloudDrive() is { } drive
             ? DataRootLocator.Candidates(drive).FirstOrDefault()
             : null;
+        // All Libraries needs two libraries; with fewer, the one left opens.
+        if (settings.IsAllLibraries && settings.Libraries.Count < 2) settings.LibraryFolder = settings.Libraries.FirstOrDefault()?.Folder;
+        if (settings.IsAllLibraries && settings.DataRoot is not null)
+        {
+            settings.Save();
+            await OpenLibraryAsync(await PrepareAllAsync());
+            return;
+        }
         var place = settings.LibraryFolder is null ? null : settings.CurrentPlace();
         string? networkError = null;
         if (place?.Network is not null)
@@ -564,10 +572,30 @@ public sealed partial class LibraryWindow : Window
         return error;
     }
 
+    /// <summary>Gets every network library shown in All Libraries ready; returns why any can't be reached.</summary>
+    async Task<string?> PrepareAllAsync()
+    {
+        var shown = settings.Libraries.Where(l => l.Network is not null && !settings.HiddenFromAll.Contains(l.Folder, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (shown.Count == 0) return null;
+        syncStatus.Text = "Connecting to your network libraries…";
+        syncStatus.Visibility = Visibility.Visible;
+        var errors = await Task.WhenAll(shown.Select(PrepareNetworkAsync));
+        var found = errors.OfType<string>().ToList();
+        return found.Count == 0 ? null : string.Join(" ", found);
+    }
+
     /// <summary>F5 and Rescan: an SMB share is signed in to again first, a server is listed again.</summary>
     async Task RefreshLibraryAsync()
     {
         if (library is not { } lib) return;
+        if (lib.IsAll)
+        {
+            var problem = await PrepareAllAsync();
+            await lib.ReloadAsync();
+            if (problem is not null) lib.NetworkError = problem;
+            UpdateStatus();
+            return;
+        }
         if (lib.Network is { Downloads: false } && settings.CurrentPlace() is { } place)
         {
             lib.NetworkError = await PrepareNetworkAsync(place);
@@ -657,7 +685,7 @@ public sealed partial class LibraryWindow : Window
         var dataLabel = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13.5, Foreground = Look.Brush(p.Secondary) };
         void RefreshLabels()
         {
-            folderLabel.Text = settings.LibraryFolder ?? "Not picked yet";
+            folderLabel.Text = settings.IsAllLibraries ? "All Libraries" : settings.LibraryFolder ?? "Not picked yet";
             dataLabel.Text = settings.DataRoot ?? "Not found automatically. Pick iCloudDrive\\iCloud~com~zach~comicreader.";
         }
         RefreshLabels();
@@ -794,7 +822,7 @@ public sealed partial class LibraryWindow : Window
                 library.ReadingListBooks(s[5..]),
             _ when smart is not null => library.Books.Where(SmartMatch(smart)),
             "series" or "authors" or "publishers" => Array.Empty<LibraryBook>(),
-            "folders" => library.Books.Where(b => b.File.Folder.Length == 0),
+            "folders" => library.Books.Where(b => b.FolderPath.Length == 0),
             var s when s.StartsWith("series:", StringComparison.Ordinal) || s.StartsWith("author:", StringComparison.Ordinal)
                 || s.StartsWith("publisher:", StringComparison.Ordinal) || s.StartsWith("folder:", StringComparison.Ordinal) =>
                 LibraryCatalog.BooksOf(library.Books, s),
@@ -952,7 +980,7 @@ public sealed partial class LibraryWindow : Window
 
     /// <summary>Everything plain search words are looked for in: titles, series, authors, publishers, folders and tags.</summary>
     static string SearchText(LibraryBook book) => string.Join(" ",
-        new[] { book.Title, book.Info.Title, book.Series, book.Author, book.Publisher, book.File.Folder }.Concat(book.Tags).OfType<string>());
+        new[] { book.Title, book.Info.Title, book.Series, book.Author, book.Publisher, book.FolderPath }.Concat(book.Tags).OfType<string>());
 
     bool IsDownloaded(LibraryBook book) => library?.IsDownloaded(book) ?? !CloudFiles.IsCloudOnly(book.File.FullPath);
 
@@ -1135,7 +1163,8 @@ public sealed partial class LibraryWindow : Window
 
     void Read(LibraryBook book)
     {
-        if (library is { } lib) DispatcherQueue.TryEnqueue(() => ReaderWindow.Show(lib, book));
+        // The book's own library, so the reader works the same in All Libraries.
+        if (library is { } lib) DispatcherQueue.TryEnqueue(() => ReaderWindow.Show(lib.Own(book), book));
     }
 
     MenuFlyout ContextMenu(LibraryBook book, bool inUpNext = false)
@@ -1191,11 +1220,11 @@ public sealed partial class LibraryWindow : Window
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(CoverMenu(book, books));
 
-        if (lib.Remote is not null)
+        if (books.Any(lib.IsFromServer))
         {
             // A server's books: fetch them now, or free their space on this PC.
-            var notHere = books.Where(b => !lib.IsDownloaded(b) && !lib.IsDownloading(b)).ToList();
-            var here = books.Where(b => lib.IsDownloaded(b) && !ReaderWindow.IsOpen(b.BookId)).ToList();
+            var notHere = books.Where(b => lib.IsFromServer(b) && !lib.IsDownloaded(b) && !lib.IsDownloading(b)).ToList();
+            var here = books.Where(b => lib.IsFromServer(b) && lib.IsDownloaded(b) && !ReaderWindow.IsOpen(b.BookId)).ToList();
             if (notHere.Count > 0 || here.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
             if (notHere.Count > 0) Add(notHere.Count == 1 ? "Download" : $"Download {notHere.Count} Books", "\uE896", () => _ = lib.DownloadAsync(notHere));
             if (here.Count > 0) Add("Remove Download", "\uE74D", () => lib.RemoveDownloads(here));
