@@ -643,13 +643,17 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         save(app, "41b-theme-picker-dracula")
 
-        // Match System, with Paper for light mode (the simulator is in light mode).
-        let matchSystem = app.descendants(matching: .any)["theme-match-system"].firstMatch
-        matchSystem.tap()
-        sleep(1)
-        app.buttons["theme-paper"].firstMatch.tap()
+        // Paper as the one theme, then Match System (the simulator is in light mode, so Paper
+        // stays: it becomes the light theme).
+        let paper = app.buttons["theme-paper"].firstMatch
+        XCTAssertTrue(paper.waitForExistence(timeout: 5), "No Paper theme")
+        paper.tap()
         sleep(2)
         save(app, "42-theme-picker-paper")
+        let matchSystem = app.descendants(matching: .any)["theme-match-system"].firstMatch
+        if matchSystem.waitForExistence(timeout: 5) { matchSystem.tap() }
+        sleep(2)
+        save(app, "42a-theme-picker-match-system")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         sleep(1)
         save(app, "42b-theme-settings-paper")
@@ -657,18 +661,13 @@ final class ScreenshotTests: XCTestCase {
         sleep(2)
         save(app, "42c-theme-paper-library")
 
-        // Back to the defaults (Match System with Light and Black) for the tests after this one.
-        app.buttons["library-options"].firstMatch.tap()
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.tap()
-        XCTAssertTrue(themeRow.waitForExistence(timeout: 5))
-        themeRow.tap()
-        let light = app.buttons["theme-light"].firstMatch
-        XCTAssertTrue(light.waitForExistence(timeout: 5))
-        light.tap()
-        let black = app.buttons["theme-dark"].firstMatch
-        if !black.isHittable { app.swipeUp() }
-        black.tap()
+        // Back to the defaults (Match System with Light and Black) for the tests after this one:
+        // a theme given at launch is kept.
+        app.terminate()
+        let reset = XCUIApplication()
+        reset.launchArguments = ["-demo", "-theme", "system:light:dark"]
+        reset.launch()
+        XCTAssertTrue(reset.buttons["book-Starfall 1"].waitForExistence(timeout: 60), "Demo library did not appear")
         sleep(1)
     }
 

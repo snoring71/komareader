@@ -124,6 +124,8 @@ final class ThemeStore {
             }
         }
         self.choice = choice
+        // A theme from the launch arguments is kept, so a test can put the defaults back.
+        if arguments.contains("-theme") { save() }
     }
 
     /// Picks a theme. With Match System on, it becomes the light or dark theme (by its kind);
