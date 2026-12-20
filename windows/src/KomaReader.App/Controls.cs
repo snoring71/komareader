@@ -518,3 +518,106 @@ public sealed class PillScrubber
         }
     }
 }
+
+/// <summary>
+/// A titled slider with its value on the right, like the iPad's adjustment rows: monochrome
+/// (no accent colour), snapping to Off near zero and to whole percents. <c>changed</c> runs as it
+/// moves; <c>committed</c> once it has rested for half a second.
+/// </summary>
+public sealed class MonoSlider
+{
+    public StackPanel Root { get; }
+    public Slider Slider { get; }
+    readonly TextBlock title;
+    readonly TextBlock value;
+    readonly Func<double, string> format;
+    readonly Action<double> commit;
+    readonly DispatcherTimer settle = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    bool setting;
+
+    public MonoSlider(string text, double minimum, double maximum, double current, Func<double, string> format, Palette p,
+        Action<double> changed, Action<double> committed)
+    {
+        this.format = format;
+        commit = committed;
+        title = new TextBlock { Text = text, FontSize = 13.5, FontWeight = FontWeights.Medium, FontFamily = Look.Font, Foreground = Look.Brush(p.Text) };
+        value = new TextBlock
+        {
+            Text = format(current),
+            FontSize = 13.5,
+            FontFamily = Look.Font,
+            Foreground = Look.Brush(p.Secondary),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        var header = new Grid();
+        header.Children.Add(title);
+        header.Children.Add(value);
+        Slider = new Slider
+        {
+            Minimum = minimum * 100,
+            Maximum = maximum * 100,
+            StepFrequency = 1,
+            Value = current * 100,
+            IsThumbToolTipEnabled = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, -4, 0, -6),
+        };
+        Paint(p);
+        Slider.ValueChanged += (_, e) =>
+        {
+            if (setting) return;
+            // Snap to the plain page near zero, so it is easy to turn an effect off.
+            var v = Math.Abs(e.NewValue) < 3 ? 0 : Math.Round(e.NewValue) / 100;
+            if (v == 0 && e.NewValue != 0) { setting = true; Slider.Value = 0; setting = false; }
+            this.value.Text = this.format(v);
+            changed(v);
+            settle.Stop();
+            settle.Start();
+        };
+        settle.Tick += (_, _) =>
+        {
+            settle.Stop();
+            committed(Math.Abs(Slider.Value) < 3 ? 0 : Math.Round(Slider.Value) / 100);
+        };
+        Root = new StackPanel { Spacing = 2 };
+        Root.Children.Add(header);
+        Root.Children.Add(Slider);
+    }
+
+    public bool IsEnabled
+    {
+        get => Slider.IsEnabled;
+        set { Slider.IsEnabled = value; Root.Opacity = value ? 1 : 0.4; }
+    }
+
+    /// <summary>Sets the value without telling anyone (a reset, a look applied).</summary>
+    public void Set(double v)
+    {
+        setting = true;
+        Slider.Value = v * 100;
+        setting = false;
+        value.Text = format(v);
+    }
+
+    /// <summary>Saves at once a value still waiting to settle (the panel is closing).</summary>
+    public void Flush()
+    {
+        if (!settle.IsEnabled) return;
+        settle.Stop();
+        commit(Math.Abs(Slider.Value) < 3 ? 0 : Math.Round(Slider.Value) / 100);
+    }
+
+    void Paint(Palette p)
+    {
+        // The slider's own colours, so no accent blue shows (#55).
+        var fill = Look.Brush(p.Text);
+        var track = Look.Brush(p.TrackFill);
+        foreach (var key in new[] { "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
+                     "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed" })
+            Slider.Resources[key] = fill;
+        foreach (var key in new[] { "SliderTrackFill", "SliderTrackFillPointerOver", "SliderTrackFillPressed" })
+            Slider.Resources[key] = track;
+        Slider.Resources["SliderTrackValueFillDisabled"] = Look.Brush(p.Secondary);
+        Slider.Resources["SliderThumbBackgroundDisabled"] = Look.Brush(p.Secondary);
+    }
+}

@@ -162,7 +162,7 @@ public sealed partial class ReaderWindow
             Margin = new Thickness(0, 12, 16, 0),
         };
         shareBtn = new PillButton(Look.ShareIcon(18, p.Text), "Copy Current Page", p, 40);
-        shareBtn.Button.Click += async (_, _) => await CopyCurrentPageAsync();
+        shareBtn.Button.Click += (_, _) => CopyPage();
         sharePill = MakeGlassPill(shareBtn.Button, 44, horizontalPadding: 2);
 
         fullScreenBtn = new PillButton(Look.FullScreenIcon(18, p.Text, exit: false), "Full Screen (F11)", p, 40);
@@ -194,36 +194,36 @@ public sealed partial class ReaderWindow
         bookmarkBtn.Button.Click += (_, _) => ToggleBookmark();
 
         bookmarksListBtn = new PillButton(Look.ListBulletIcon(19, p.Text), "Bookmarks", p, 38);
-        bookmarksListBtn.Button.Click += (_, _) => ShowPopover(BuildBookmarksPopover, bookmarksListBtn.Button);
+        bookmarksListBtn.Button.Click += (_, _) => ShowPopover(BuildBookmarksPopover, bookmarksListBtn);
 
         overviewBtn = new PillButton(Look.GridOverviewIcon(18, p.Text), "Page Overview (T)", p, 38);
         overviewBtn.Button.Click += (_, _) => ShowPageTable();
 
         layoutBtn = new PillButton(null, "Page Layout", p, 38);
-        layoutBtn.Button.Click += (_, _) => ShowPopover(_ => BuildLayoutPopover(), layoutBtn.Button);
+        layoutBtn.Button.Click += (_, _) => ShowPopover(BuildLayoutPopover, layoutBtn);
 
         fitBtn = new PillButton(null, "Fit Mode", p, 38);
         fitBtn.Button.Click += (_, _) => CycleFit();
 
-        cropBtn = new PillButton(Look.CropIcon(18, p.Text), "Crop Margins", p, 38);
-        cropBtn.Button.Click += (_, _) => ShowCrop();
+        cropBtn = new PillButton(Look.CropIcon(18, p.Text), "Crop Pages", p, 38);
+        cropBtn.Button.Click += (_, _) => ShowCropEditor();
 
         directionBtn = new PillButton(null, "Reading Direction", p, 38);
         directionBtn.Button.Click += (_, _) =>
         {
             var next = rightToLeft ? "ltr" : "rtl";
             SetOption(o => o.Direction = next);
-            Announce(next == "rtl" ? "Right to Left" : "Left to Right");
+            Announce(DirectionTitle(next));
         };
 
         backgroundBtn = new PillButton(null, "Background", p, 38);
-        backgroundBtn.Button.Click += (_, _) => ShowPopover(BuildBackgroundPopover, backgroundBtn.Button);
+        backgroundBtn.Button.Click += (_, _) => ShowPopover(BuildBackgroundPopover, backgroundBtn);
 
         adjustBtn = new PillButton(Look.AdjustmentsIcon(p.Text), "Image Adjustments", p, 38);
-        adjustBtn.Button.Click += (_, _) => ShowPopover(BuildAdjustmentsPopover, adjustBtn.Button);
+        adjustBtn.Button.Click += (_, _) => ShowPopover(BuildAdjustmentsPopover, adjustBtn, FlushSliders);
 
-        moreBtn = new PillButton(Look.EllipsisIcon(19, p.Text), "More", p, 38);
-        moreBtn.Button.Click += (_, _) => FlyoutAt(MoreMenu(), moreBtn.Button);
+        moreBtn = new PillButton(Look.EllipsisIcon(19, p.Text), "Book Settings", p, 38);
+        moreBtn.Button.Click += (_, _) => ShowPopover(BuildBookSettingsPopover, moreBtn);
 
         Rectangle Div()
         {
@@ -400,18 +400,29 @@ public sealed partial class ReaderWindow
         overviewBtn.SetIcon(Look.GridOverviewIcon(18, hasTableEdits ? p.OnAccent : p.Text));
 
         layoutBtn.SetIcon(Look.PageLayoutIcon(TwoPage, SplitDoublePages, p.Text));
+        layoutBtn.SetTooltip($"Page Layout, {LayoutTitle(LayoutNow)}");
+        layoutBtn.SetState(false, open: openPanelButton == layoutBtn);
         fitBtn.SetIcon(Look.FitIcon(Fit, p.Text));
+        fitBtn.SetTooltip(FitTitle(Fit));
 
         var cropped = Crop is { IsNone: false };
         cropBtn.SetState(cropped);
         cropBtn.SetIcon(Look.CropIcon(18, cropped ? p.OnAccent : p.Text));
+        cropBtn.SetTooltip(cropped ? "Edit Page Crop" : "Crop Pages");
 
         directionBtn.SetIcon(Look.DirectionIcon(rightToLeft, p.Text));
+        directionBtn.SetTooltip($"Reading Direction, {DirectionTitle(rightToLeft ? "rtl" : "ltr")}");
         backgroundBtn.SetIcon(Look.BackgroundSwatchIcon(Background, BackgroundColor(CurrentPage), p.Text, size: 20));
+        backgroundBtn.SetTooltip($"Background, {BackgroundTitle(Background)}");
+        backgroundBtn.SetState(false, open: openPanelButton == backgroundBtn);
 
-        var lookActive = NightMode != "off";
-        adjustBtn.SetState(lookActive);
+        var lookActive = !CurrentLook.IsNone;
+        adjustBtn.SetState(lookActive, open: openPanelButton == adjustBtn);
         adjustBtn.SetIcon(Look.AdjustmentsIcon(lookActive ? p.OnAccent : p.Text));
+        adjustBtn.SetTooltip(lookActive ? "Image Adjustments, on" : "Image Adjustments");
+        bookmarksListBtn.SetState(false, open: openPanelButton == bookmarksListBtn);
+        bookmarksListBtn.SetTooltip(Bookmarks.Count == 0 ? "Bookmarks, none" : $"Bookmarks, {Bookmarks.Count}");
+        moreBtn.SetState(false, open: openPanelButton == moreBtn);
 
         if (source is null || spreads.Count == 0) return;
         var first = spreads[current].Min(x => x.Page);
@@ -460,13 +471,37 @@ public sealed partial class ReaderWindow
     {
         var next = Fit switch { "screen" => "width", "width" => "height", _ => "screen" };
         SetOption(o => o.Fit = next);
-        Announce(next switch { "width" => "Fit Width", "height" => "Fit Height", _ => "Fit to Screen" });
+        Announce(FitTitle(next));
     }
 
-    async Task CopyCurrentPageAsync()
+    /// <summary>
+    /// The top bar's share button: copies the page on screen as it is in the book (no crop,
+    /// split or adjustments). With two pages showing, it asks which one, as the iPad does.
+    /// </summary>
+    void CopyPage()
+    {
+        if (spreads.Count == 0 || current >= spreads.Count) return;
+        var pages = spreads[current].Select(d => d.Page).Distinct().ToList();
+        if (rightToLeft) pages.Reverse();
+        if (pages.Count < 2)
+        {
+            _ = CopyPageAsync(CurrentPage);
+            return;
+        }
+        var menu = new MenuFlyout();
+        foreach (var (title, page) in new[] { ("Copy Left Page", pages[0]), ("Copy Right Page", pages[^1]) })
+        {
+            var item = new MenuFlyoutItem { Text = title };
+            item.Click += (_, _) => _ = CopyPageAsync(page);
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(shareBtn.Button, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
+    }
+
+    async Task CopyPageAsync(int page)
     {
         if (source is null) return;
-        var bytes = await source.PageAsync(CurrentPage);
+        var bytes = await source.PageAsync(page);
         if (bytes is null) return;
         try
         {
@@ -476,7 +511,7 @@ public sealed partial class ReaderWindow
             var pkg = new DataPackage();
             pkg.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
             Clipboard.SetContent(pkg);
-            Announce($"Page {CurrentPage + 1} Copied");
+            Announce($"Page {page + 1} Copied");
         }
         catch (Exception e)
         {
@@ -498,7 +533,7 @@ public sealed partial class ReaderWindow
     {
         for (var node = d; node is not null; node = VisualTreeHelper.GetParent(node))
         {
-            if (node == chrome || node == handOffBar || node == endPanel || node == pageTablePanel || node == cropPanel || node == infoOverlay)
+            if (node == chrome || node == handOffBar || node == endPanel || node == pageTablePanel || node == cropEditor || node == compareOverlay || node == infoOverlay)
                 return true;
         }
         return false;
@@ -506,7 +541,10 @@ public sealed partial class ReaderWindow
 
     // MARK: Popover & Menu Helpers
 
-    void ShowPopover(Func<Action, FrameworkElement> buildContent, FrameworkElement anchor)
+    /// <summary>The menu bar button whose panel is open, drawn highlighted while it is.</summary>
+    PillButton? openPanelButton;
+
+    void ShowPopover(Func<Action, FrameworkElement> buildContent, PillButton anchor, Action? closed = null)
     {
         var flyout = new Flyout
         {
@@ -514,11 +552,17 @@ public sealed partial class ReaderWindow
             Placement = FlyoutPlacementMode.Bottom,
         };
         flyout.Content = buildContent(() => flyout.Hide());
-        flyout.ShowAt(anchor);
+        flyout.Closed += (_, _) =>
+        {
+            if (openPanelButton == anchor) openPanelButton = null;
+            closed?.Invoke();
+            UpdateBar();
+            if (!OverlayOpen) root.Focus(FocusState.Programmatic);
+        };
+        openPanelButton = anchor;
+        UpdateBar();
+        flyout.ShowAt(anchor.Button);
     }
-
-    void FlyoutAt(MenuFlyout menu, FrameworkElement anchor) =>
-        menu.ShowAt(anchor, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
 
     // MARK: Scrubber Preview & Thumbnails
 
@@ -586,55 +630,5 @@ public sealed partial class ReaderWindow
     {
         Save(() => library.SetReaderOptions(book, change));
         Relayout();
-    }
-
-    MenuFlyout MoreMenu()
-    {
-        var menu = new MenuFlyout();
-        MenuFlyoutItem Item(string text, string glyph, Action action, string? keys = null)
-        {
-            var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-            if (keys is not null) item.KeyboardAcceleratorTextOverride = keys;
-            item.Click += (_, _) => action();
-            return item;
-        }
-
-        var full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
-        menu.Items.Add(Item(full ? "Exit Full Screen" : "Full Screen", full ? "\uE73F" : "\uE740", ToggleFullScreen, "F11"));
-        menu.Items.Add(Item("Book Info…", "\uE946", ShowInfoModal, "I"));
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        if (!book.IsFinished)
-            menu.Items.Add(Item("Mark as Read", "\uE73E", () =>
-            {
-                // The open book knows its page count even when no device has saved one yet.
-                if (source is { PageCount: > 0 } s) Save(() => library.SaveProgress(book, s.PageCount - 1, s.PageCount, finished: true));
-                else Save(() => library.MarkRead(book));
-                savedSpread = current;
-                UpdateBar();
-                Announce("Marked as Read");
-            }));
-        if (book.Latest is not null)
-            menu.Items.Add(Item("Reset Progress", "\uE72C", () =>
-            {
-                Save(() => library.MarkUnread(book));
-                tracker?.ReadingAgain();
-                GoTo(0);
-                // Back on page 1 without saving it: the book stays Unread until a page is turned.
-                saveSoon.Stop();
-                savedSpread = current;
-                UpdateBar();
-                Announce("Progress Reset");
-            }));
-
-        var bookmarked = book.IsBookmarked;
-        menu.Items.Add(Item(bookmarked ? "Remove Book Bookmark" : "Bookmark Book", "\uE8A4",
-            () => { Save(() => library.SetBookmarked(book, !bookmarked)); Announce(bookmarked ? "Book Bookmark Removed" : "Book Bookmarked"); }));
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Item("Show in File Explorer", "\uEC50", () =>
-            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{book.File.FullPath}\"")));
-        menu.Items.Add(Item("Close Book", "\uE711", Close, "Esc"));
-        return menu;
     }
 }

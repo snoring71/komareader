@@ -208,6 +208,10 @@ public sealed partial class LibraryWindow
             SettingsNavRow("File Names", null, ShowFileNameSettings),
             SettingsNavRow("Online Lookup", null, ShowLookupSettings)));
 
+        body.Children.Add(SettingsHeader("Reading"));
+        body.Children.Add(SettingsCard(SettingsNavRow("Book Defaults", null, ShowBookDefaultsSettings)));
+        body.Children.Add(SettingsFooter("The reader settings every book starts with. A setting changed while reading a book applies to that book only."));
+
         body.Children.Add(SettingsCard(SettingsNavRow("Backups", backupWorking, ShowBackupSettings)));
         body.Children.Add(SettingsFooter("Back up and restore your tags, marks, book data, lists and settings, and export or import your settings as a file."));
 
@@ -216,6 +220,133 @@ public sealed partial class LibraryWindow
         body.Children.Add(SettingsCard(SettingsValueRow("Version", version is null ? "" : $"{version.Major}.{version.Minor}.{version.Build}")));
 
         ShowSettingsPage("Settings", body, null);
+    }
+
+    // MARK: Book Defaults
+
+    /// <summary>
+    /// Settings › Book Defaults, as on the iPad: the reader settings every book starts with,
+    /// shared with your other devices (settings.json › bookDefaults).
+    /// </summary>
+    void ShowBookDefaultsSettings()
+    {
+        if (library is not { } lib) return;
+        var p = palette;
+        ReaderDefaults Current() => new(lib.SharedValue("bookDefaults", "readerDefaults"));
+        void Set(string key, JsonNode? value)
+        {
+            var next = Current().With(key, value);
+            lib.SetShared("bookDefaults", values => values["readerDefaults"] = next);
+            ReaderWindow.RefreshAll();
+        }
+        var d = Current();
+        var look = d.Look;
+
+        FrameworkElement Choice<T>(string label, (T Value, string Label)[] options, T current, Action<T> changed) where T : notnull
+        {
+            var grid = new Grid { MinHeight = 46, Padding = new Thickness(14, 6, 14, 6), ColumnSpacing = 12 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(options.Length > 3 ? 300 : 240) });
+            grid.Children.Add(SettingsText(label, wrap: false));
+            var bar = new MonoChoiceBar<T>(options, current, p, changed);
+            Grid.SetColumn(bar.Root, 1);
+            grid.Children.Add(bar.Root);
+            return grid;
+        }
+
+        FrameworkElement Slider(string label, string key, double min, double current)
+        {
+            var slider = new MonoSlider(label, min, 1, current, v => v == 0 ? "Off" : $"{Math.Round(v * 100):0}%", p, _ => { }, v => Set(key, v));
+            slider.Root.Margin = new Thickness(14, 8, 14, 6);
+            return slider.Root;
+        }
+
+        var layouts = new[] { ("single", "Single Page"), ("double", "Two Pages") };
+        var body = new StackPanel { Spacing = 14 };
+        body.Children.Add(SettingsCard(
+            Choice("Reading Direction", new[] { ("ltr", "Left to Right"), ("rtl", "Right to Left") }, d.Direction, v => Set("direction", v)),
+            Choice("Fit", new[] { ("screen", "Screen"), ("width", "Width"), ("height", "Height") }, d.Fit, v => Set("fit", v))));
+
+        body.Children.Add(SettingsHeader("Page Layout"));
+        body.Children.Add(SettingsCard(
+            Choice("In Portrait", layouts, d.PortraitLayout, v => Set("portraitLayout", v)),
+            Choice("In Landscape", layouts, d.LandscapeLayout, v => Set("landscapeLayout", v)),
+            SettingsToggle("Split Double Pages", d.SplitDoublePages, on => Set("splitDoublePages", on)),
+            Choice("Binding Shadow", ReaderWindow.ShadowStrengths.Select(s => (s.Value, s.Title)).ToArray(), ReaderWindow.NearestShadow(d.BindingShadow), v => Set("bindingShadow", v)),
+            SettingsToggle("Page Edges", d.PageEdges, on => Set("pageEdges", on)),
+            Choice("Page Turn", new[] { ("slide", "Slide"), ("fade", "Fade"), ("instant", "Instant") }, d.PageTurn, v => Set("pageTurn", v))));
+        body.Children.Add(SettingsFooter("Split Double Pages shows an image that holds two pages as two separate pages, in reading order. With Two Pages, the halves still share the screen. Binding Shadow darkens the middle of two-page spreads, like the fold of a printed book. Page Edges draws the stack of pages beside the page, shifting as you read. Page Turn is how a click, an arrow key or the wheel turns the page."));
+
+        body.Children.Add(SettingsHeader("Appearance"));
+        var background = d.Background is "black" or "gray" or "white" or "dynamic" ? d.Background : "custom";
+        var backgroundRows = new List<UIElement>
+        {
+            Choice("Background", new[] { ("black", "Black"), ("gray", "Gray"), ("white", "White"), ("dynamic", "Match"), ("custom", "Custom") }, background, v =>
+            {
+                if (v == "custom")
+                {
+                    if (background != "custom") Set("background", "#262626");
+                }
+                else Set("background", v);
+                ShowBookDefaultsSettings();
+            }),
+        };
+        if (background == "custom")
+        {
+            var box = new TextBox { Text = d.Background, Width = 120, FontFamily = Look.Font, PlaceholderText = "#RRGGBB" };
+            box.LostFocus += (_, _) =>
+            {
+                var hex = box.Text.Trim().ToUpperInvariant();
+                if (!hex.StartsWith('#')) hex = "#" + hex;
+                if (hex.Length == 7 && uint.TryParse(hex.AsSpan(1), NumberStyles.HexNumber, null, out _)) Set("background", hex);
+                else box.Text = Current().Background;
+            };
+            var row = new Grid { MinHeight = 46, Padding = new Thickness(14, 6, 14, 6) };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(SettingsText("Custom Color", wrap: false));
+            Grid.SetColumn(box, 1);
+            row.Children.Add(box);
+            backgroundRows.Add(row);
+        }
+        body.Children.Add(SettingsCard(backgroundRows));
+        body.Children.Add(SettingsFooter("Match Page fills the space around the page with the colour at its edges. A custom colour is written as #RRGGBB; the reader's Background panel has a colour picker."));
+
+        body.Children.Add(SettingsHeader("Image Adjustments"));
+        body.Children.Add(SettingsCard(
+            SettingsToggle("Auto-Fix Scans", look.AutoFix, on => Set("autoFix", on)),
+            Slider("Brightness", "brightness", -1, look.Brightness),
+            Slider("Contrast", "contrast", -1, look.Contrast),
+            Slider("Gamma", "gamma", -1, look.Gamma),
+            Slider("Saturation", "saturation", -1, look.Saturation),
+            SettingsToggle("Black and White", look.BlackAndWhite, on => Set("blackAndWhite", on))));
+        body.Children.Add(SettingsFooter("Auto-Fix sets each page's white and black from the page itself, so yellowed paper turns white and faded ink black."));
+
+        body.Children.Add(SettingsHeader("Scans"));
+        body.Children.Add(SettingsCard(
+            Slider("Sharpness", "sharpness", 0, look.Sharpness),
+            Slider("Descreen", "descreen", 0, look.Descreen),
+            Slider("Clean Up JPEG", "jpegCleanup", 0, look.JpegCleanup),
+            SettingsToggle("Sharper Scaling", look.SharperScaling, on => Set("sharperScaling", on)),
+            SettingsToggle("Auto Trim Margins", d.AutoTrim, on => Set("autoTrim", on)),
+            SettingsToggle("Keep Color Pages", look.KeepColorPages, on => Set("keepColorPages", on))));
+        body.Children.Add(SettingsFooter("Descreen softens printing dots and JPEG blocks. Sharper Scaling resizes pages to the screen with Lanczos. Auto Trim cuts each page's plain border as it loads, unless the book has its own crop. Keep Color Pages leaves colour pages alone under Black and White, Auto-Fix and Sepia. (Upscale Small Scans is iPad and iPhone only.)"));
+
+        body.Children.Add(SettingsHeader("Night"));
+        body.Children.Add(SettingsCard(
+            Choice("Night Mode", PageLook.NightModes.Select(m => (m, PageLook.NightTitle(m))).ToArray(), look.NightMode, v => Set("nightMode", v)),
+            SettingsToggle("Only in Dark Mode", look.NightOnlyInDark, on => Set("nightOnlyInDark", on))));
+        body.Children.Add(SettingsFooter("Only in Dark Mode uses the night mode only while Windows' app mode is dark."));
+
+        body.Children.Add(SettingsHeader("Paper"));
+        body.Children.Add(SettingsCard(
+            Choice("Paper", PageLook.PaperStocks.Select(s => (s, PageLook.PaperTitle(s))).ToArray(), look.PaperStock, v => Set("paperStock", v)),
+            Slider("Paper Grain", "paperGrain", 0, look.PaperGrain),
+            Slider("Paper Tone", "paperTint", 0, look.PaperTint)));
+        body.Children.Add(SettingsFooter("Paper Grain lays a scanned-paper texture over pages in the chosen paper; Paper Tone warms white paper. Off by default."));
+
+        body.Children.Add(SettingsFooter("To make one book's settings the defaults, open it and choose Use as Defaults for All Books under ••• in the reader's menu bar. Reset to Defaults there makes a book follow these again."));
+        ShowSettingsPage("Book Defaults", body, ShowSettings);
     }
 
     // MARK: Libraries

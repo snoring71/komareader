@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
@@ -93,9 +94,10 @@ public sealed partial class ReaderWindow : Window
         Content = root;
 
         root.KeyDown += OnKey;
+        previewRender.Tick += (_, _) => { previewRender.Stop(); _ = ShowAsync(); };
         root.PointerWheelChanged += (_, e) =>
         {
-            if (PanelOpen) return;
+            if (OverlayOpen) return;
             var delta = e.GetCurrentPoint(root).Properties.MouseWheelDelta;
             Scroll(delta < 0 ? 1 : -1, wheel: true);
             e.Handled = true;
@@ -104,7 +106,7 @@ public sealed partial class ReaderWindow : Window
         {
             clickActivated = !isActive || DateTime.UtcNow - activatedAt < TimeSpan.FromMilliseconds(300);
             dragged = false;
-            dragFrom = CanPan && e.GetCurrentPoint(root).Properties.IsLeftButtonPressed ? e.GetCurrentPoint(root).Position : null;
+            dragFrom = !OverlayOpen && CanPan && e.GetCurrentPoint(root).Properties.IsLeftButtonPressed ? e.GetCurrentPoint(root).Position : null;
         }), handledEventsToo: true);
         root.PointerMoved += (_, e) =>
         {
@@ -120,7 +122,7 @@ public sealed partial class ReaderWindow : Window
         {
             if (clickActivated) { clickActivated = false; return; }
             if (dragged) { dragged = false; return; }
-            if (PanelOpen || infoOverlay.Visibility == Visibility.Visible || e.OriginalSource is DependencyObject d && IsInChrome(d)) return;
+            if (OverlayOpen || e.OriginalSource is DependencyObject d && IsInChrome(d)) return;
             var x = e.GetPosition(root).X;
             var leftHalf = x < root.ActualWidth / 2;
             Step(leftHalf == rightToLeft ? 1 : -1);
@@ -128,7 +130,7 @@ public sealed partial class ReaderWindow : Window
         };
         root.RightTapped += (_, e) =>
         {
-            if (PanelOpen || infoOverlay.Visibility == Visibility.Visible) return;
+            if (OverlayOpen) return;
             ToggleChrome();
             e.Handled = true;
         };
@@ -154,7 +156,7 @@ public sealed partial class ReaderWindow : Window
             NoteReading(resumed: true);
             // Windows may have turned dark or light meanwhile ("Only in Dark Mode").
             if (source is not null && laidOutWith != LayoutKey) Relayout();
-            if (!PanelOpen) root.Focus(FocusState.Programmatic);
+            if (!OverlayOpen) root.Focus(FocusState.Programmatic);
         };
         _ = LoadAsync();
     }
@@ -199,44 +201,6 @@ public sealed partial class ReaderWindow : Window
             SetChrome(true);
     }
 
-    // MARK: Settings (book's own, else shared Book Defaults, else iPadOS built-in defaults)
-
-    ReaderOptions? Own => book.Record?.ReaderOptions;
-
-    string Direction => Own?.Direction
-        ?? (book.Record?.Online?.Values?.RightToLeft == true ? "rtl" : null)
-        ?? library.Default("direction") ?? book.Record?.ReaderSettings?.Direction ?? "ltr";
-
-    string Fit => Own?.Fit ?? library.Default("fit") ?? "screen";
-
-    string Background => Own?.Background ?? library.Default("background") ?? "black";
-
-    double BindingShadow => Own?.BindingShadow ?? library.DefaultNumber("bindingShadow") ?? 0;
-
-    bool SplitDoublePages => Own?.SplitDoublePages ?? library.DefaultFlag("splitDoublePages") ?? false;
-
-    string NightMode => Own?.NightMode ?? library.Default("nightMode") ?? "off";
-
-    bool NightOnlyInDark => Own?.NightOnlyInDark ?? library.DefaultFlag("nightOnlyInDark") ?? false;
-
-    bool KeepColorPages => Own?.KeepColorPages ?? library.DefaultFlag("keepColorPages") ?? true;
-
-    /// <summary>The Night Mode in effect now: "Only in Dark Mode" turns it off while Windows is light.</summary>
-    string ActiveNightMode => NightOnlyInDark && !SystemDark ? "off" : NightMode;
-
-    static readonly Windows.UI.ViewManagement.UISettings uiSettings = new();
-    static bool SystemDark => uiSettings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background).R < 128;
-
-    PageCrop? Crop => editingCrop ?? Own?.Crop;
-
-    bool Landscape => root.ActualWidth >= root.ActualHeight;
-
-    string LayoutNow => Landscape
-        ? Own?.LandscapeLayout ?? library.Default("landscapeLayout") ?? "double"
-        : Own?.PortraitLayout ?? library.Default("portraitLayout") ?? "single";
-
-    bool TwoPage => LayoutNow == "double";
-
     int CurrentPage => spreads.Count > 0 && current < spreads.Count && spreads[current].Count > 0 ? spreads[current][0].Page : 0;
 
     // MARK: Layout & Rendering
@@ -267,7 +231,7 @@ public sealed partial class ReaderWindow : Window
     static string Describe(List<List<DisplayPage>> list) => string.Join(" ", list.Select(s => string.Join("+", s)));
 
     string LayoutKey => string.Join("|", Direction, Fit, Background, BindingShadow, SplitDoublePages, PageLookKey, LayoutNow,
-        Own?.UpdatedAt, book.Record?.PageTable?.UpdatedAt);
+        AutoTrim, PageEdges, Own?.UpdatedAt, book.Record?.PageTable?.UpdatedAt);
 
     bool IsWide(int page) => sizes.TryGetValue(page, out var s) && s.Width > s.Height * 1.1;
 
@@ -276,6 +240,8 @@ public sealed partial class ReaderWindow : Window
         if (spreads.Count == 0) return;
         if (chromeShown) SetChrome(false);
         if (by > 0 && current == spreads.Count - 1) { ShowEnd(); return; }
+        // A click, a key or the wheel turns the page in the book's Page Turn style.
+        if (current + by >= 0 && current + by < spreads.Count) turnBy = by;
         GoTo(current + by, fromEnd: by < 0, dismissChrome: true);
     }
 
@@ -285,7 +251,7 @@ public sealed partial class ReaderWindow : Window
         if (dismissChrome && chromeShown) SetChrome(false);
         index = Math.Clamp(index, 0, spreads.Count - 1);
         HideEnd();
-        if (index == current) return;
+        if (index == current) { turnBy = 0; return; }
         current = index;
         startAtEnd = fromEnd;
         _ = ShowAsync();
@@ -295,6 +261,13 @@ public sealed partial class ReaderWindow : Window
 
     readonly record struct Piece(int Page, Rect Source, double? Fold);
 
+    /// <summary>Auto Trim's measured crop for each page (null: nothing to trim), from the page as decoded.</summary>
+    readonly Dictionary<int, double[]?> trims = [];
+
+    /// <summary>Whether a piece is trimmed automatically: Auto Trim is on, the book has no crop of its own, and the piece is a whole page (not half of a double page, nor a double page shown whole, whose fold would move).</summary>
+    bool TrimsPiece(DisplayPage p, PageSide side) =>
+        AutoTrim && (Crop is null || Crop.IsNone) && p.Half == DisplayPage.Part.Whole && side != PageSide.Both;
+
     List<Piece> Pieces(List<DisplayPage> spread)
     {
         var pages = spread;
@@ -302,6 +275,7 @@ public sealed partial class ReaderWindow : Window
             pages = [new DisplayPage(pages[0].Page)];
         var crop = Crop;
         var result = new List<Piece>();
+        var trimmed = new List<(int Index, double[]? Trim)>();
         foreach (var p in pages)
         {
             var region = p.Half switch
@@ -317,6 +291,12 @@ public sealed partial class ReaderWindow : Window
                 _ => p.Page < sides.Length ? sides[p.Page] : PageSide.Right,
             };
             var c = crop is null || crop.IsNone ? PageCrop.None : crop.RectFor(side);
+            if (TrimsPiece(p, side))
+            {
+                var trim = trims.GetValueOrDefault(p.Page);
+                trimmed.Add((result.Count, trim));
+                if (trim is not null) c = trim;
+            }
             var shownRect = new Rect(
                 region.X + c[0] * region.Width,
                 region.Y + c[1] * region.Height,
@@ -325,18 +305,53 @@ public sealed partial class ReaderWindow : Window
             double? fold = p.Half == DisplayPage.Part.Whole && side == PageSide.Both ? (0.5 - shownRect.X) / shownRect.Width : null;
             result.Add(new Piece(p.Page, shownRect, fold));
         }
+        // Two pages side by side keep the same top and bottom, so they still line up: both
+        // trimmed share the smaller trim; beside an untrimmed page only the sides are trimmed.
+        if (result.Count == 2 && trimmed.Count > 0)
+        {
+            if (trimmed.Count == 2)
+            {
+                var top = Math.Min(result[0].Source.Y, result[1].Source.Y);
+                var bottom = Math.Max(result[0].Source.Y + result[0].Source.Height, result[1].Source.Y + result[1].Source.Height);
+                for (var i = 0; i < 2; i++) result[i] = result[i] with { Source = new Rect(result[i].Source.X, top, result[i].Source.Width, bottom - top) };
+            }
+            else if (trimmed[0].Trim is not null)
+            {
+                var i = trimmed[0].Index;
+                result[i] = result[i] with { Source = new Rect(result[i].Source.X, 0, result[i].Source.Width, 1) };
+            }
+        }
         if (rightToLeft) result.Reverse();
         return result;
     }
+
+    int renderGeneration;
+
+    /// <summary>Any panel over the pages that takes clicks and keys: Page Overview, Book Info, Crop Pages or Compare.</summary>
+    bool OverlayOpen => PanelOpen || infoOverlay.Visibility == Visibility.Visible
+        || cropEditor.Visibility == Visibility.Visible || compareOverlay.Visibility == Visibility.Visible;
+
+    /// <summary>The direction of the page turn to animate (a click, key or the wheel), or 0.</summary>
+    int turnBy;
+    Grid? outgoing;
+    Storyboard? turnAnimation;
+
+    /// <summary>Per piece on screen: its image and the size it is drawn at, for Sharper Scaling.</summary>
+    readonly List<(int Page, Image Image, double Width, double Height)> shownImages = [];
+
+    /// <summary>The widest the page edges get, as on the iPad.</summary>
+    const double EdgeMax = 12;
 
     async Task ShowAsync()
     {
         if (source is null || spreads.Count == 0) return;
         var shownIndex = current;
+        var generation = ++renderGeneration;
         var spread = spreads[shownIndex];
         var images = new Dictionary<int, ImageSource?>();
         foreach (var p in spread) images[p.Page] = await ImageAsync(p.Page);
-        if (shownIndex != current) return;
+        // A newer drawing (the next page, a slider moved again) has started meanwhile.
+        if (shownIndex != current || generation != renderGeneration) return;
         if (spread.Any(p => !p.IsHalf && IsWide(p.Page)) && Describe(BuildSpreads()) != Describe(spreads))
         {
             Relayout(spread[0].Page);
@@ -344,7 +359,9 @@ public sealed partial class ReaderWindow : Window
         }
 
         var pieces = Pieces(spread);
-        var vw = Math.Max(1, root.ActualWidth);
+        // Room for the page edges on both sides.
+        var edgeRoom = PageEdges ? EdgeMax + 2 : 0;
+        var vw = Math.Max(1, root.ActualWidth - 2 * edgeRoom);
         var vh = Math.Max(1, root.ActualHeight);
         var aspects = pieces.Select(p => sizes.TryGetValue(p.Page, out var s) && s.Height > 0
             ? s.Width * p.Source.Width / (s.Height * p.Source.Height) : 0.7).ToList();
@@ -356,19 +373,38 @@ public sealed partial class ReaderWindow : Window
             _ => Math.Min(vh, vw / total),
         };
 
+        var turn = turnBy;
+        turnBy = 0;
+        var oldLeft = Canvas.GetLeft(stage);
+        var oldTop = Canvas.GetTop(stage);
+        FinishTurnAnimation();
+        if (turn != 0 && PageTurn != "instant" && stage.Children.Count > 0)
+        {
+            // The old page, as it was, to slide or fade out while the new one comes in.
+            outgoing = new Grid { IsHitTestVisible = false };
+            var old = stage.Children.ToList();
+            stage.Children.Clear();
+            foreach (var child in old) outgoing.Children.Add(child);
+            Canvas.SetLeft(outgoing, oldLeft);
+            Canvas.SetTop(outgoing, oldTop);
+            canvas.Children.Insert(0, outgoing);
+        }
+
         stage.Children.Clear();
+        shownImages.Clear();
         var scale = root.XamlRoot?.RasterizationScale ?? 1;
         double Snap(double v) => Math.Round(v * scale) / scale;
         height = Snap(height);
-        var x = 0.0;
+        var x = edgeRoom;
         var frames = new List<(double X, double Width)>();
         for (var i = 0; i < pieces.Count; i++)
         {
             var width = Snap(height * aspects[i]);
             var overlap = i < pieces.Count - 1 ? 1 / scale : 0;
-            var view = PieceView(pieces[i], images.GetValueOrDefault(pieces[i].Page), width, height, overlap);
+            var (view, image) = PieceView(pieces[i], images.GetValueOrDefault(pieces[i].Page), width, height, overlap);
             view.Margin = new Thickness(x, 0, 0, 0);
             stage.Children.Add(view);
+            shownImages.Add((pieces[i].Page, image, image.Width, image.Height));
             frames.Add((x, width));
             x += width;
         }
@@ -381,9 +417,9 @@ public sealed partial class ReaderWindow : Window
                 seam = frames[1].X;
                 band = Math.Round(Math.Min(frames[0].Width, frames[1].Width) * 0.12);
             }
-            else if (frames.Count == 1 && pieces[0].Fold is { } fold && fold > 0 && fold < 1)
+            else if (frames.Count == 1 && pieces[0].Fold is { } fold && fold > 0.1 && fold < 0.9)
             {
-                seam = frames[0].Width * fold;
+                seam = frames[0].X + frames[0].Width * fold;
                 band = Math.Round(Math.Min(fold, 1 - fold) * frames[0].Width * 0.12);
             }
             if (seam is { } at && band is { } w && w >= 2)
@@ -396,19 +432,90 @@ public sealed partial class ReaderWindow : Window
             }
         }
 
-        stageWidth = x;
+        if (PageEdges && frames.Count > 0)
+        {
+            // The edges of the pages read (on the side the book opens from) and still to read.
+            var progress = spreads.Count > 1 ? (double)shownIndex / (spreads.Count - 1) : 1;
+            var read = Math.Max(1.5, Math.Round(progress * EdgeMax));
+            var unread = Math.Max(1.5, Math.Round((1 - progress) * EdgeMax));
+            var leftWidth = rightToLeft ? unread : read;
+            var rightWidth = rightToLeft ? read : unread;
+            stage.Children.Add(PageEdgesView(leftWidth, height, right: false, edgeRoom - leftWidth));
+            stage.Children.Add(PageEdgesView(rightWidth, height, right: true, x));
+        }
+
+        stageWidth = x + edgeRoom;
         stageHeight = height;
         if (startAtEnd) { offsetX = rightToLeft ? 0 : double.MaxValue; offsetY = double.MaxValue; }
         else { offsetX = rightToLeft ? double.MaxValue : 0; offsetY = 0; }
         startAtEnd = false;
         PlaceStage();
+        if (outgoing is not null) StartTurnAnimation(turn);
         ApplyPageBackground(spread[0].Page);
         UpdateBar();
         NoteReading();
         Prefetch();
+        if (CurrentLook.SharperScaling) _ = SharpenShownAsync(shownIndex);
     }
 
-    static Grid PieceView(Piece piece, ImageSource? image, double width, double height, double extra)
+    /// <summary>Slides (or fades) the old page out and the new one in, in a fifth of a second (#125, #171).</summary>
+    void StartTurnAnimation(int turn)
+    {
+        if (outgoing is not { } old) return;
+        var storyboard = new Storyboard();
+        var duration = new Duration(TimeSpan.FromMilliseconds(200));
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        if (PageTurn == "fade")
+        {
+            stage.Opacity = 0;
+            var fadeIn = new DoubleAnimation { From = 0, To = 1, Duration = duration };
+            Storyboard.SetTarget(fadeIn, stage);
+            Storyboard.SetTargetProperty(fadeIn, "Opacity");
+            var fadeOut = new DoubleAnimation { From = 1, To = 0, Duration = duration };
+            Storyboard.SetTarget(fadeOut, old);
+            Storyboard.SetTargetProperty(fadeOut, "Opacity");
+            storyboard.Children.Add(fadeIn);
+            storyboard.Children.Add(fadeOut);
+        }
+        else
+        {
+            // The new page comes in from the right going forward (from the left in manga).
+            var distance = root.ActualWidth + 12;
+            var sign = (turn > 0) != rightToLeft ? 1 : -1;
+            var newShift = new TranslateTransform { X = sign * distance };
+            var oldShift = new TranslateTransform();
+            stage.RenderTransform = newShift;
+            old.RenderTransform = oldShift;
+            var slideIn = new DoubleAnimation { From = sign * distance, To = 0, Duration = duration, EasingFunction = ease };
+            Storyboard.SetTarget(slideIn, newShift);
+            Storyboard.SetTargetProperty(slideIn, "X");
+            var slideOut = new DoubleAnimation { From = 0, To = -sign * distance, Duration = duration, EasingFunction = ease };
+            Storyboard.SetTarget(slideOut, oldShift);
+            Storyboard.SetTargetProperty(slideOut, "X");
+            storyboard.Children.Add(slideIn);
+            storyboard.Children.Add(slideOut);
+        }
+        storyboard.Completed += (_, _) => { if (turnAnimation == storyboard) FinishTurnAnimation(); };
+        turnAnimation = storyboard;
+        storyboard.Begin();
+    }
+
+    /// <summary>Ends a page turn at once (a new turn starts at once, as on the iPad).</summary>
+    void FinishTurnAnimation()
+    {
+        turnAnimation?.Stop();
+        turnAnimation = null;
+        if (outgoing is not null)
+        {
+            canvas.Children.Remove(outgoing);
+            outgoing.Children.Clear();
+            outgoing = null;
+        }
+        stage.RenderTransform = null;
+        stage.Opacity = 1;
+    }
+
+    static (Grid View, Image Image) PieceView(Piece piece, ImageSource? image, double width, double height, double extra)
     {
         var shownWidth = width + extra;
         var view = new Grid
@@ -421,7 +528,7 @@ public sealed partial class ReaderWindow : Window
         };
         var fullWidth = width / piece.Source.Width;
         var fullHeight = height / piece.Source.Height;
-        view.Children.Add(new Image
+        var shown = new Image
         {
             Source = image,
             Stretch = Stretch.Fill,
@@ -430,7 +537,45 @@ public sealed partial class ReaderWindow : Window
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(-piece.Source.X * fullWidth, -piece.Source.Y * fullHeight, 0, 0),
-        });
+        };
+        view.Children.Add(shown);
+        return (view, shown);
+    }
+
+    /// <summary>
+    /// The stack of page edges beside the page (#126): thin sheets, lighter near the page and
+    /// greyer further out, each a little shorter, with a faint gap between them.
+    /// </summary>
+    static Canvas PageEdgesView(double width, double height, bool right, double x)
+    {
+        var view = new Canvas
+        {
+            Width = width,
+            Height = height,
+            IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(x, 0, 0, 0),
+        };
+        const double pitch = 1.5;
+        var count = Math.Max(1, (int)(width / pitch));
+        var gap = Look.Brush(Color.FromArgb(0x2E, 0, 0, 0));
+        for (var index = 0; index < count; index++)
+        {
+            // Counted outwards from the page.
+            var fraction = (double)index / Math.Max(count, 1);
+            var sheetX = right ? index * pitch : width - (index + 1) * pitch;
+            var inset = index * 0.35;
+            var grey = (byte)Math.Round(255 * (0.92 - 0.22 * fraction));
+            var sheet = new Rectangle { Width = pitch, Height = Math.Max(1, height - 2 * inset), Fill = Look.Brush(Color.FromArgb(255, grey, grey, grey)) };
+            Canvas.SetLeft(sheet, sheetX);
+            Canvas.SetTop(sheet, inset);
+            view.Children.Add(sheet);
+            var line = new Rectangle { Width = 0.5, Height = Math.Max(1, height - 2 * inset), Fill = gap };
+            Canvas.SetLeft(line, right ? sheetX + pitch - 0.5 : sheetX);
+            Canvas.SetTop(line, inset);
+            view.Children.Add(line);
+        }
         return view;
     }
 
@@ -457,15 +602,22 @@ public sealed partial class ReaderWindow : Window
         root.Background = Look.Brush(bg);
     }
 
-    Color BackgroundColor(int page) => Background switch
+    Color BackgroundColor(int page) => BackgroundColorFor(Background, page);
+
+    Color BackgroundColorFor(string background, int page) => background switch
     {
-        "white" => ActiveNightMode == "invert" ? Colors.Black : Colors.White,
-        var hex when hex.Length == 7 && hex[0] == '#' && uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out var rgb) =>
-            Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb),
-        "gray" => Color.FromArgb(255, 0x6E, 0x6E, 0x73),
+        "white" => Colors.White,
+        "gray" => Color.FromArgb(255, 0x80, 0x80, 0x80),
         "dynamic" => edgeColors.TryGetValue(page, out var color) ? color : Colors.Black,
+        _ when ParseHex(background) is { } custom => custom,
         _ => Colors.Black,
     };
+
+    /// <summary>A custom background, <c>#RRGGBB</c>.</summary>
+    static Color? ParseHex(string? hex) =>
+        hex is { Length: 7 } && hex[0] == '#' && uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out var rgb)
+            ? Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)
+            : null;
 
     bool CanPan => stageWidth > root.ActualWidth + 1 || stageHeight > root.ActualHeight + 1;
 
@@ -505,16 +657,22 @@ public sealed partial class ReaderWindow : Window
         Step(by);
     }
 
-    // MARK: Page Decoding & Invert Filter
+    // MARK: Page Decoding & Image Adjustments
 
-    /// <summary>The Night Mode pages are decoded with; a change (here or synced) clears the page cache.</summary>
-    string PageLookKey => $"{ActiveNightMode}|{KeepColorPages}";
+    /// <summary>What pages are decoded with; a change (here or synced) clears the page cache.</summary>
+    string PageLookKey => CurrentLook.Adjustments.Key + "|" + AutoTrim;
     string? cachedLook;
+
+    /// <summary>Decoded pixels of pages near the one on screen, kept for Sharper Scaling.</summary>
+    readonly Dictionary<int, (byte[] Pixels, int Width, int Height)> pixelCache = [];
+
+    /// <summary>The longest a page is decoded at when its pixels are worked on (adjustments, Auto Trim), as the iPad decodes at screen size.</summary>
+    int WorkingSize => (int)Math.Clamp(Math.Max(root.ActualWidth, root.ActualHeight) * (root.XamlRoot?.RasterizationScale ?? 1) * 1.25, 2400, 4096);
 
     async Task<ImageSource?> ImageAsync(int page)
     {
         var look = PageLookKey;
-        if (cachedLook != look) { cache.Clear(); cachedLook = look; }
+        if (cachedLook != look) { cache.Clear(); pixelCache.Clear(); cachedLook = look; }
         if (cache.TryGetValue(page, out var cached)) return cached;
         var bytes = source is null ? null : await source.PageAsync(page);
         if (bytes is null) return null;
@@ -525,6 +683,9 @@ public sealed partial class ReaderWindow : Window
 
         ImageSource result;
         int w, h;
+        var lookNow = CurrentLook;
+        var adjustments = lookNow.Adjustments;
+        var trim = AutoTrim && (Crop is null || Crop.IsNone) && !trims.ContainsKey(page);
         try
         {
             if (Background == "dynamic" && !edgeColors.ContainsKey(page))
@@ -533,21 +694,33 @@ public sealed partial class ReaderWindow : Window
                 stream.Seek(0);
             }
 
-            var night = ActiveNightMode;
-            if (PageFilter.Changes(night))
+            if (!adjustments.IsNone || trim || lookNow.SharperScaling)
             {
                 var decoder = await BitmapDecoder.CreateAsync(stream);
                 w = (int)decoder.OrientedPixelWidth;
                 h = (int)decoder.OrientedPixelHeight;
+                // Big scans are worked on at about screen size, which is all that shows.
+                var limit = WorkingSize;
+                var shrink = Math.Min(1, (double)limit / Math.Max(1, Math.Max(w, h)));
+                var transform = new BitmapTransform { InterpolationMode = BitmapInterpolationMode.Fant };
+                if (shrink < 1)
+                {
+                    var exifSwapped = decoder.OrientedPixelWidth != decoder.PixelWidth;
+                    var sw = (uint)Math.Max(1, Math.Round((exifSwapped ? h : w) * shrink));
+                    var sh = (uint)Math.Max(1, Math.Round((exifSwapped ? w : h) * shrink));
+                    transform.ScaledWidth = sw;
+                    transform.ScaledHeight = sh;
+                }
                 var data = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
-                    new BitmapTransform(), ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+                    transform, ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
                 var pixels = data.DetachPixelData();
-                var keepColor = KeepColorPages;
-                await Task.Run(() => PageFilter.Apply(pixels, night, keepColor));
-                var wb = new WriteableBitmap(Math.Max(1, w), Math.Max(1, h));
-                using (var pxStream = wb.PixelBuffer.AsStream())
-                    await pxStream.WriteAsync(pixels, 0, pixels.Length);
-                result = wb;
+                var pw = shrink < 1 ? (int)Math.Max(1, Math.Round(w * shrink)) : w;
+                var ph = shrink < 1 ? (int)Math.Max(1, Math.Round(h * shrink)) : h;
+                if (pixels.Length < pw * ph * 4) return null;
+                if (trim) trims[page] = await Task.Run(() => PageFilter.AutoTrim(pixels, pw, ph));
+                if (!adjustments.IsNone) await Task.Run(() => PageFilter.Apply(pixels, pw, ph, adjustments, seed: page));
+                if (lookNow.SharperScaling) KeepPixels(page, pixels, pw, ph);
+                result = await BitmapFrom(pixels, pw, ph);
             }
             else
             {
@@ -558,8 +731,9 @@ public sealed partial class ReaderWindow : Window
                 result = bitmap;
             }
         }
-        catch (Exception)
+        catch (Exception e)
         {
+            Log.Error($"Decoding page {page + 1}", e);
             return null;
         }
 
@@ -573,6 +747,45 @@ public sealed partial class ReaderWindow : Window
                 cache.Remove(far);
         }
         return result;
+    }
+
+    static async Task<WriteableBitmap> BitmapFrom(byte[] pixels, int width, int height)
+    {
+        var bitmap = new WriteableBitmap(Math.Max(1, width), Math.Max(1, height));
+        using (var pxStream = bitmap.PixelBuffer.AsStream())
+            await pxStream.WriteAsync(pixels, 0, Math.Min(pixels.Length, width * height * 4));
+        bitmap.Invalidate();
+        return bitmap;
+    }
+
+    void KeepPixels(int page, byte[] pixels, int width, int height)
+    {
+        pixelCache[page] = (pixels, width, height);
+        if (pixelCache.Count <= 6) return;
+        var near = CurrentPage;
+        foreach (var far in pixelCache.Keys.OrderByDescending(k => Math.Abs(k - near)).Take(pixelCache.Count - 6).ToList())
+            pixelCache.Remove(far);
+    }
+
+    /// <summary>
+    /// Sharper Scaling (#120): resizes each page on screen to exactly its size in pixels with
+    /// Lanczos resampling, so Windows doesn't scale it again. Done once per size.
+    /// </summary>
+    async Task SharpenShownAsync(int shownIndex)
+    {
+        var scale = root.XamlRoot?.RasterizationScale ?? 1;
+        foreach (var (page, image, width, height) in shownImages.ToList())
+        {
+            if (shownIndex != current || !pixelCache.TryGetValue(page, out var px)) continue;
+            var tw = (int)Math.Round(width * scale);
+            var th = (int)Math.Round(height * scale);
+            if (tw < 8 || th < 8 || tw > 8192 || th > 8192) continue;
+            // Close enough already: nothing to gain.
+            if (Math.Abs(px.Height - th) / (double)th < 0.03) continue;
+            var scaled = await Task.Run(() => PageFilter.Lanczos(px.Pixels, px.Width, px.Height, tw, th));
+            if (shownIndex != current || !CurrentLook.SharperScaling) return;
+            image.Source = await BitmapFrom(scaled, tw, th);
+        }
     }
 
     static async Task<Color> EdgeColorAsync(IRandomAccessStream stream)
@@ -615,9 +828,10 @@ public sealed partial class ReaderWindow : Window
     {
         if (e.Key == VirtualKey.Escape)
         {
-            if (PanelOpen) ClosePanels();
+            if (compareOverlay.Visibility == Visibility.Visible) EndCompare();
+            else if (cropEditor.Visibility == Visibility.Visible) CloseCropEditor();
+            else if (PanelOpen) ClosePanels();
             else if (infoOverlay.Visibility == Visibility.Visible) CloseInfoModal();
-            else if (cropPanel.Visibility == Visibility.Visible) CancelCrop();
             else if (endPanel.Visibility == Visibility.Visible) HideEnd();
             else if (chromeShown) SetChrome(false);
             else if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen) ToggleFullScreen();
@@ -625,7 +839,7 @@ public sealed partial class ReaderWindow : Window
             e.Handled = true;
             return;
         }
-        if (PanelOpen || infoOverlay.Visibility == Visibility.Visible) return;
+        if (OverlayOpen) return;
 
         var forward = rightToLeft ? VirtualKey.Left : VirtualKey.Right;
         var back = rightToLeft ? VirtualKey.Right : VirtualKey.Left;
@@ -658,9 +872,10 @@ public sealed partial class ReaderWindow : Window
 
     void OnLibraryChanged(bool structural, IReadOnlyCollection<LibraryBook> changed)
     {
-        if (!changed.Contains(book)) return;
+        // Book Defaults can change too (settings.json from another device), with no record changed.
         if (laidOutWith != LayoutKey) Relayout();
-        else UpdateBar();
+        if (!changed.Contains(book)) return;
+        UpdateBar();
         OfferHandOff();
     }
 
