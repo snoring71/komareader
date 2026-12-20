@@ -66,10 +66,8 @@ extension UIMutableTraits {
 
 /// Bridges the trait into SwiftUI, both ways, so `Color(uiColor:)` with a dynamic theme color
 /// resolves to the right theme inside SwiftUI views too.
-struct ThemePairKey: UITraitBridgedEnvironmentKey {
+struct ThemePairKey: EnvironmentKey {
     static let defaultValue = ThemeTrait.defaultValue
-    static func read(from traitCollection: UITraitCollection) -> ThemePair { traitCollection.themePair }
-    static func write(to mutableTraits: inout UIMutableTraits, value: ThemePair) { mutableTraits.themePair = value }
 }
 
 extension EnvironmentValues {
