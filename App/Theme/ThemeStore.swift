@@ -194,7 +194,7 @@ extension UIColor {
         theme.systemLook ? UIColor.label.resolvedColor(with: traits) : theme.text
     }
     static let themeSecondary = themed { theme, traits in
-        theme.systemLook ? UIColor.inkSecondaryLabel.resolvedColor(with: traits) : theme.secondary
+        theme.systemLook ? UIColor.secondaryLabel.resolvedColor(with: traits) : theme.secondary
     }
     static let themeAccent = themed { theme, _ in theme.accent }
     static let themeOnAccent = themed { theme, _ in theme.onAccent }
@@ -205,7 +205,7 @@ extension UIColor {
         theme.systemLook ? UIColor.systemGroupedBackground.resolvedColor(with: traits) : theme.grouped
     }
     static let themeSurface = themed { theme, traits in
-        theme.systemLook ? UIColor.inkSecondarySystemGroupedBackground.resolvedColor(with: traits) : theme.surface
+        theme.systemLook ? UIColor.secondarySystemGroupedBackground.resolvedColor(with: traits) : theme.surface
     }
     static let themeFill = themed { theme, traits in
         theme.systemLook ? UIColor.systemGray5.resolvedColor(with: traits) : theme.fill
