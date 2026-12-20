@@ -12,3 +12,4 @@ DerivedData/
 screenshots/
 xcuserdata/
 .DS_Store
+.mono/

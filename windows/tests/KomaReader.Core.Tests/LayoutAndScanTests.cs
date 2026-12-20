@@ -26,6 +26,25 @@ public sealed class LayoutAndScanTests : IDisposable
     }
 
     [Fact]
+    public void PageSidesFollowTheTwoPageLayout()
+    {
+        // Cover on the right, pairs left+right, wide page 3 both, page 4 alone on the first side.
+        var sides = SpreadLayout.PageSides(6, rightToLeft: false, p => p == 3);
+        Assert.Equal([PageSide.Right, PageSide.Left, PageSide.Right, PageSide.Both, PageSide.Left, PageSide.Right], sides);
+        var rtl = SpreadLayout.PageSides(3, rightToLeft: true, _ => false);
+        Assert.Equal([PageSide.Left, PageSide.Right, PageSide.Left], rtl);
+    }
+
+    [Fact]
+    public void CropOfAWideImageKeepsTheMiddle()
+    {
+        var crop = new PageCrop { Left = [0.1, 0.05, 0.85, 0.9], Right = PageCrop.Mirror([0.1, 0.05, 0.85, 0.9]) };
+        Assert.Equal([0.05, 0.05, 0.9, 0.9], crop.RectFor(PageSide.Both).Select(v => Math.Round(v, 6)));
+        Assert.Equal([0.05, 0.05, 0.85, 0.9], crop.Right.Select(v => Math.Round(v, 6)));
+        Assert.False(crop.IsNone);
+    }
+
+    [Fact]
     public void SplitHalvesShareAScreen()
     {
         var pages = SpreadLayout.DisplayPages(4, rightToLeft: true, split: p => p == 2);
@@ -70,5 +89,18 @@ public sealed class LayoutAndScanTests : IDisposable
         Assert.Equal(["Saga 001", "Saga 002"], books.Select(b => b.Title));
         Assert.Equal(record.BookId, books[0].BookId);
         Assert.Equal(StableId.Book("Saga/Saga 002.cbz"), books[1].BookId);
+    }
+
+    [Fact]
+    public void IndexKeyGroupsLatinKanaKanjiAndSymbols()
+    {
+        Assert.Equal("A", IndexKey.Of("aria"));
+        Assert.Equal("E", IndexKey.Of("Éclair"));
+        Assert.Equal("か", IndexKey.Of("がっこう"));
+        Assert.Equal("あ", IndexKey.Of("アイウエオ"));
+        Assert.Equal("や", IndexKey.Of("ゃ"));
+        Assert.Equal("漢", IndexKey.Of("進撃の巨人"));
+        Assert.Equal("#", IndexKey.Of("20th Century Boys"));
+        Assert.Equal("#", IndexKey.Of("「おかえり、パパ」"));
     }
 }

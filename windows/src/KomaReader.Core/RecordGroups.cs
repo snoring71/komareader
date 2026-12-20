@@ -153,6 +153,39 @@ public sealed class PageCrop : SyncGroup
     public double[] Right { get; set; } = [0, 0, 1, 1];
     /// <summary><c>mirrored</c>, <c>same</c> or <c>separate</c>.</summary>
     public string Link { get; set; } = "mirrored";
+
+    static double[] Valid(double[]? rect) => rect is { Length: 4 } ? rect : None;
+
+    /// <summary><paramref name="rect"/> flipped side to side.</summary>
+    public static double[] Mirror(double[] rect)
+    {
+        var r = Valid(rect);
+        return [Math.Max(0, 1 - r[0] - r[2]), r[1], r[2], r[3]];
+    }
+
+    /// <summary>
+    /// The crop for a page on <paramref name="side"/>, as <c>[x, y, width, height]</c>. For an
+    /// image holding two pages shown whole: the left page's outer edge to the right page's.
+    /// </summary>
+    public double[] RectFor(PageSide side)
+    {
+        var l = Valid(Left);
+        var r = Valid(Right);
+        switch (side)
+        {
+            case PageSide.Left: return l;
+            case PageSide.Right: return r;
+            default:
+                var minX = l[0] / 2;
+                var maxX = 0.5 + (r[0] + r[2]) / 2;
+                var minY = Math.Min(l[1], r[1]);
+                var maxY = Math.Max(l[1] + l[3], r[1] + r[3]);
+                return [minX, minY, maxX - minX, maxY - minY];
+        }
+    }
+
+    [JsonIgnore]
+    public bool IsNone => Valid(Left).SequenceEqual(None) && Valid(Right).SequenceEqual(None);
 }
 
 public sealed class Progress : SyncGroup

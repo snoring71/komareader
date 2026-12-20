@@ -80,6 +80,14 @@ public sealed class CoverCache
         Outdated?.Invoke(bookId);
     }
 
+    /// <summary>The book's cover changed here (edited, reset or regenerated): make its thumbnail again.</summary>
+    public void Invalidate(string bookId)
+    {
+        outdated[bookId] = DateTime.UtcNow;
+        lock (running) failed.Remove(bookId);
+        Outdated?.Invoke(bookId);
+    }
+
     public string PathFor(string bookId) => Path.Combine(directory, $"{bookId}.jpg");
 
     /// <summary>The thumbnail if it is made and up to date; otherwise null (and one is queued).</summary>
@@ -162,14 +170,14 @@ public sealed class CoverCache
         return await BookPageAsync(book, 0) is { } first ? await ScaleAsync(first, null) : null;
     }
 
-    static async Task<byte[]?> BookPageAsync(LibraryBook book, int page)
+    public static async Task<byte[]?> BookPageAsync(LibraryBook book, int page)
     {
         using var source = BookSource.Open(book.File);
         return await source.PageAsync(Math.Min(page, Math.Max(0, source.PageCount - 1)));
     }
 
     /// <summary>Rotates, crops (fractions of the rotated page) and scales an image to <see cref="Height"/>.</summary>
-    static async Task<byte[]> ScaleAsync(byte[] image, CoverEdit? edit)
+    public static async Task<byte[]> ScaleAsync(byte[] image, CoverEdit? edit, int targetHeight = Height)
     {
         using var input = new InMemoryRandomAccessStream();
         await input.WriteAsync(image.AsBuffer());
@@ -181,7 +189,7 @@ public sealed class CoverCache
         double height = turned ? decoder.OrientedPixelWidth : decoder.OrientedPixelHeight;
         var crop = edit?.Crop is { Length: 4 } c ? c : [0, 0, 1, 1];
         // Scale so the cropped part comes out Height pixels tall (never enlarged).
-        var scale = Math.Min(1, Height / Math.Max(1, height * crop[3]));
+        var scale = Math.Min(1, targetHeight / Math.Max(1, height * crop[3]));
         var scaledW = Math.Max(1, (uint)Math.Round(width * scale));
         var scaledH = Math.Max(1, (uint)Math.Round(height * scale));
         var transform = new BitmapTransform
