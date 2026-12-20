@@ -87,7 +87,7 @@ public sealed class Library : IDisposable
                 // First load: show the books before their records are read.
                 Books = LibraryBooks.Join(files, []);
                 catalog = null;
-                Changed?.Invoke(true, Array.Empty<LibraryBook>());
+                RaiseChanged(true, Array.Empty<LibraryBook>());
             }
         }
         var cloudOnly = new List<string>();
@@ -124,7 +124,7 @@ public sealed class Library : IDisposable
         var structural = merged.Count != Books.Count || merged.Where((b, i) => !ReferenceEquals(b, Books[i])).Any();
         Books = merged;
         catalog = null;
-        Changed?.Invoke(structural, changed);
+        RaiseChanged(structural, changed);
         if (cloudOnly.Count > 0 && downloading is null) downloading = DownloadAsync(cloudOnly);
     }
 
@@ -265,6 +265,15 @@ public sealed class Library : IDisposable
 
     /// <summary>Works the groups out again (after an edit to a book's series, authors or publisher).</summary>
     public void InvalidateCatalog() => catalog = null;
+
+    /// <summary>Goes up with every change to the books, so views can keep what they worked out until it does.</summary>
+    public int Version { get; private set; }
+
+    void RaiseChanged(bool structural, IReadOnlyCollection<LibraryBook> changed)
+    {
+        Version++;
+        Changed?.Invoke(structural, changed);
+    }
 
     /// <summary>Most recently read books (in-progress or finished), for the Resume button.</summary>
     public List<LibraryBook> RecentBooks(int limit = 8) =>
@@ -423,7 +432,7 @@ public sealed class Library : IDisposable
     {
         ApplyNameRules();
         catalog = null;
-        Changed?.Invoke(true, Array.Empty<LibraryBook>());
+        RaiseChanged(true, Array.Empty<LibraryBook>());
     }
 
     /// <summary>A value from a shared settings group.</summary>
@@ -514,7 +523,7 @@ public sealed class Library : IDisposable
         var record = LibraryBooks.RecordFor(book);
         change(record);
         book.Record = Store.Write(record);
-        Changed?.Invoke(false, new[] { book });
+        RaiseChanged(false, new[] { book });
     }
 
     /// <summary>Changes many books' records, with one Changed for them all.</summary>
@@ -530,7 +539,7 @@ public sealed class Library : IDisposable
         }
         if (changed.Count == 0) return;
         catalog = null;
-        Changed?.Invoke(false, changed);
+        RaiseChanged(false, changed);
     }
 
     // MARK: Online lookup (#173, #174)

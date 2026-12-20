@@ -201,7 +201,10 @@ public sealed partial class LibraryWindow
     {
         sidebarHideTimer.Stop();
         sidebarOpen = true;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         BuildSidebarRows();
+        // In the log, so a slow sidebar can be traced to its rows or to the slide-in.
+        Log.Info($"Sidebar rows built in {timer.ElapsedMilliseconds} ms");
 
         var wasHidden = sidebar.Visibility != Visibility.Visible;
         if (wasHidden)
@@ -250,18 +253,35 @@ public sealed partial class LibraryWindow
         ShowGrid();
     }
 
+    string? sidebarCountsKey;
+    readonly Dictionary<string, int> sidebarCounts = [];
+
     void BuildSidebarRows()
     {
         sidebarRows.Children.Clear();
         var p = palette;
         var all = library?.Books ?? [];
-        var contCount = library?.ContinueReading().Count ?? 0;
-        var upNextCount = library?.UpNext().Count ?? 0;
-        var unreadCount = all.Count(b => b.Status == "unread");
-        var readingCount = all.Count(b => b.Status == "reading");
-        var readCount = all.Count(b => b.IsFinished);
-        var favCount = all.Count(b => b.IsFavorite);
-        var markCount = all.Count(b => b.HasBookmarks);
+        // The counts are kept until the books, lists, pins or hidden Up Next series change, so
+        // opening the sidebar again is only building its rows.
+        var countsKey = string.Join("|", library?.Version ?? -1, all.Count, string.Join(",", settings.Pinned), settings.UpNextHidden.Count,
+            string.Join(",", (library?.SmartLists ?? []).Select(l => l.Id + (l.Filter?.ToJsonString() ?? "") + l.Limit)));
+        if (countsKey != sidebarCountsKey)
+        {
+            sidebarCounts.Clear();
+            sidebarCountsKey = countsKey;
+        }
+        int Count(string key, Func<int> compute)
+        {
+            if (!sidebarCounts.TryGetValue(key, out var value)) sidebarCounts[key] = value = compute();
+            return value;
+        }
+        var contCount = Count("continue", () => library?.ContinueReading().Count ?? 0);
+        var upNextCount = Count("upnext", () => library?.UpNext().Count ?? 0);
+        var unreadCount = Count("unread", () => all.Count(b => b.Status == "unread"));
+        var readingCount = Count("reading", () => all.Count(b => b.Status == "reading"));
+        var readCount = Count("read", () => all.Count(b => b.IsFinished));
+        var favCount = Count("favorites", () => all.Count(b => b.IsFavorite));
+        var markCount = Count("bookmarked", () => all.Count(b => b.HasBookmarks));
 
         void AddSectionHeader(string title)
         {
@@ -344,22 +364,22 @@ public sealed partial class LibraryWindow
         AddRow("upnext", "Up Next", "\uE893", upNextCount);
         if (library is { } catalogLib)
         {
-            AddRow("series", "Series", GlyphFor("series"), catalogLib.SeriesGroups.Count);
-            AddRow("authors", "Authors", GlyphFor("authors"), catalogLib.AuthorGroups.Count(g => g.Name.Length > 0));
-            AddRow("publishers", "Publishers", GlyphFor("publishers"), catalogLib.PublisherGroups.Count(g => g.Name.Length > 0));
-            AddRow("folders", "Folders", GlyphFor("folders"), LibraryCatalog.Subfolders(all, "").Count);
+            AddRow("series", "Series", GlyphFor("series"), Count("series", () => catalogLib.SeriesGroups.Count));
+            AddRow("authors", "Authors", GlyphFor("authors"), Count("authors", () => catalogLib.AuthorGroups.Count(g => g.Name.Length > 0)));
+            AddRow("publishers", "Publishers", GlyphFor("publishers"), Count("publishers", () => catalogLib.PublisherGroups.Count(g => g.Name.Length > 0)));
+            AddRow("folders", "Folders", GlyphFor("folders"), Count("folders", () => LibraryCatalog.Subfolders(all, "").Count));
         }
 
         // Series, authors, publishers and folders pinned here, in the order they were pinned.
-        var pins = settings.Pinned.Where(key => LibraryCatalog.BooksOf(all, key).Count > 0 || GroupsFor(key).Count > 0).ToList();
+        var pins = settings.Pinned.Where(key => Count("pin?" + key, () => LibraryCatalog.BooksOf(all, key).Count > 0 || GroupsFor(key).Count > 0 ? 1 : 0) > 0).ToList();
         if (pins.Count > 0)
         {
             AddSectionHeader("Pinned");
             foreach (var key in pins)
             {
-                var count = key.StartsWith("folder:", StringComparison.Ordinal)
+                var count = Count("pin:" + key, () => key.StartsWith("folder:", StringComparison.Ordinal)
                     ? all.Count(b => b.File.Folder == key[7..] || b.File.Folder.StartsWith(key[7..] + "/", StringComparison.Ordinal))
-                    : LibraryCatalog.BooksOf(all, key).Count;
+                    : LibraryCatalog.BooksOf(all, key).Count);
                 var row = AddRow(key, SectionTitle(key), GlyphFor(key), count);
                 var menu = new MenuFlyout();
                 var unpin = new MenuFlyoutItem { Text = "Unpin from Sidebar", Icon = new FontIcon { Glyph = "\uE77A" } };
@@ -384,7 +404,7 @@ public sealed partial class LibraryWindow
             AddSectionHeader("Smart Lists");
             foreach (var list in smartLists)
             {
-                var matches = all.Count(SmartMatch(list));
+                var matches = Count("smart:" + list.Id, () => all.Count(SmartMatch(list)));
                 var row = AddRow($"smart:{list.Id}", list.Name, "\uE71C", list.Limit is > 0 and var limit ? Math.Min(limit, matches) : matches);
                 row.ContextFlyout = ListMenu(list);
             }
@@ -398,7 +418,7 @@ public sealed partial class LibraryWindow
                 AddRow($"list:{list.Id}", list.Name, "\uE8FD", list.BookIds?.Count ?? 0).ContextFlyout = ListMenu(list);
         }
 
-        var tags = library?.TagSummary() ?? [];
+        var tags = library?.TagSummary() ?? [];  // one pass over the books
         if (tags.Count > 0)
         {
             AddSectionHeader("Tags");

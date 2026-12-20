@@ -277,7 +277,9 @@ public sealed class LibraryFilter
     {
         if (!string.IsNullOrWhiteSpace(Text) && !matchesText(book)) return false;
         if (Rules.Count == 0) return true;
-        var downloaded = isDownloaded?.Invoke(book) ?? true;
+        // Whether the file is on this PC asks the file system (slow for thousands of books in
+        // iCloud), so only when a rule needs it.
+        var downloaded = isDownloaded is not null && Rules.Any(r => r.Field == Fields.Downloaded) ? isDownloaded(book) : true;
         return Match == "any"
             ? Rules.Any(r => r.Matches(book, now, downloaded))
             : Rules.All(r => r.Matches(book, now, downloaded));

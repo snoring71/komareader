@@ -53,8 +53,10 @@ public sealed partial class LibraryWindow
         if (anchors.Count < 2)
         {
             letterIndex.Visibility = Visibility.Collapsed;
+            ReserveIndexRoom(false);
             return;
         }
+        ReserveIndexRoom(true);
         var room = Math.Max(120, root.ActualHeight - 150);
         var height = Math.Clamp(room / anchors.Count, 8, 18);
         // Too many to fit: every other one (the jump still finds the nearest).
@@ -84,6 +86,13 @@ public sealed partial class LibraryWindow
             letterIndex.Children.Add(button);
         }
         letterIndex.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Keeps the covers clear of the index: the grid's right edge moves in while it shows.</summary>
+    void ReserveIndexRoom(bool on)
+    {
+        var right = on ? 66.0 : 20.0;
+        if (grid.Padding.Right != right) grid.Padding = new Thickness(grid.Padding.Left, grid.Padding.Top, right, grid.Padding.Bottom);
     }
 
     void JumpTo(object item)

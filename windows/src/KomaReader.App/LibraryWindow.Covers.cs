@@ -71,9 +71,10 @@ public sealed partial class LibraryWindow
         var crop = edit?.Crop is { Length: 4 } c ? (double[])c.Clone() : [0, 0, 1, 1];
 
         // The page box fits the window, so the page row, tools and buttons below it always show.
-        const double handle = 14, minSize = 0.05, loupeSize = 130, magnification = 3;
-        var boxH = Math.Round(Math.Clamp(root.ActualHeight - 360, 240, 520));
-        var boxW = Math.Round(boxH * 440 / 520);
+        // Most of the window, so a wide page (a cover with its spine and back) is big enough to crop.
+        const double handle = 14, minSize = 0.05, loupeSize = 180, magnification = 3;
+        var boxH = Math.Round(Math.Max(240, root.ActualHeight - 360));
+        var boxW = Math.Round(Math.Clamp(root.ActualWidth - 220, 360, 1800));
         var canvas = new Canvas { Width = boxW, Height = boxH, Background = Look.Brush(Colors.Transparent) };
         var image = new Image { Stretch = Stretch.Fill };
         canvas.Children.Add(image);
@@ -91,36 +92,59 @@ public sealed partial class LibraryWindow
         // The page on screen: where it is and how big, inside the box.
         double left = 0, top = 0, width = boxW, height = boxH;
 
-        // The loupe (as on the iPad): while a corner is dragged, the page under the pointer at 3×,
-        // with a cross at the corner, above the pointer so the pointer does not hide it.
+        // The loupe (as on the iPad): while a corner is dragged, the page around that corner at 3×,
+        // with what falls outside the crop grayed out as in the editor, placed above the pointer so
+        // the pointer does not hide it.
         var loupeOn = true;
-        var loupeBrush = new ImageBrush { Stretch = Stretch.Fill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };
-        var loupeTransform = new CompositeTransform();
-        loupeBrush.Transform = loupeTransform;
-        var loupe = new Grid { Width = loupeSize, Height = loupeSize, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
-        loupe.Children.Add(new Ellipse { Fill = Look.Brush(Colors.Black) });
-        loupe.Children.Add(new Ellipse { Fill = loupeBrush });
-        const double mid = loupeSize / 2;
-        loupe.Children.Add(new Line { X1 = mid - 9, Y1 = mid, X2 = mid + 9, Y2 = mid, Stroke = Look.Brush(Colors.Yellow), StrokeThickness = 1.5 });
-        loupe.Children.Add(new Line { X1 = mid, Y1 = mid - 9, X2 = mid, Y2 = mid + 9, Stroke = Look.Brush(Colors.Yellow), StrokeThickness = 1.5 });
-        loupe.Children.Add(new Ellipse { Stroke = Look.Brush(Colors.White), StrokeThickness = 3 });
+        var loupeImage = new Image { Stretch = Stretch.Fill };
+        var loupeShades = Enumerable.Range(0, 4).Select(_ => new Rectangle { Fill = Look.Brush(Color.FromArgb(0x99, 0, 0, 0)) }).ToList();
+        var loupeFrame = new Rectangle { Stroke = Look.Brush(Colors.White), StrokeThickness = 1.5 };
+        var loupeCanvas = new Canvas
+        {
+            Width = loupeSize, Height = loupeSize, Background = Look.Brush(Colors.Black),
+            Clip = new RectangleGeometry { Rect = new Rect(0, 0, loupeSize, loupeSize) },
+        };
+        loupeCanvas.Children.Add(loupeImage);
+        foreach (var shade in loupeShades) loupeCanvas.Children.Add(shade);
+        loupeCanvas.Children.Add(loupeFrame);
+        var loupe = new Border
+        {
+            Width = loupeSize + 6, Height = loupeSize + 6, CornerRadius = new CornerRadius(14),
+            BorderBrush = Look.Brush(Colors.White), BorderThickness = new Thickness(3),
+            Child = loupeCanvas, IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+        };
         canvas.Children.Add(loupe);
 
         void ShowLoupe(Point at)
         {
-            if (!loupeOn || loupeBrush.ImageSource is null) { loupe.Visibility = Visibility.Collapsed; return; }
-            // The brush fills the loupe; scale it to the page at 3× and move the point under the pointer to the middle.
-            loupeTransform.ScaleX = width * magnification / loupeSize;
-            loupeTransform.ScaleY = height * magnification / loupeSize;
-            loupeTransform.TranslateX = loupeSize / 2 - (at.X - left) * magnification;
-            loupeTransform.TranslateY = loupeSize / 2 - (at.Y - top) * magnification;
-            var x = Math.Clamp(at.X - loupeSize / 2, 0, boxW - loupeSize);
-            var y = at.Y - loupeSize * 1.45 >= 0 ? at.Y - loupeSize * 1.45 : at.Y + loupeSize * 0.45;
+            if (!loupeOn || image.Source is null) { loupe.Visibility = Visibility.Collapsed; return; }
+            loupeImage.Source = image.Source;
+            // The page at 3×, with the point under the pointer in the middle.
+            double w3 = width * magnification, h3 = height * magnification;
+            var ox = loupeSize / 2 - (at.X - left) * magnification;
+            var oy = loupeSize / 2 - (at.Y - top) * magnification;
+            void Put(FrameworkElement e, double ex, double ey, double ew, double eh)
+            {
+                Canvas.SetLeft(e, ex); Canvas.SetTop(e, ey);
+                e.Width = Math.Max(0, ew); e.Height = Math.Max(0, eh);
+            }
+            Put(loupeImage, ox, oy, w3, h3);
+            var cx = ox + crop[0] * w3;
+            var cy = oy + crop[1] * h3;
+            var cw = crop[2] * w3;
+            var ch = crop[3] * h3;
+            Put(loupeShades[0], ox, oy, w3, cy - oy);
+            Put(loupeShades[1], ox, cy + ch, w3, oy + h3 - cy - ch);
+            Put(loupeShades[2], ox, cy, cx - ox, ch);
+            Put(loupeShades[3], cx + cw, cy, ox + w3 - cx - cw, ch);
+            Put(loupeFrame, cx, cy, cw, ch);
+            var size = loupeSize + 6;
+            var x = Math.Clamp(at.X - size / 2, 0, boxW - size);
+            var y = at.Y - size * 1.3 >= 0 ? at.Y - size * 1.3 : at.Y + size * 0.3;
             Canvas.SetLeft(loupe, x);
-            Canvas.SetTop(loupe, Math.Clamp(y, 0, boxH - loupeSize));
+            Canvas.SetTop(loupe, Math.Clamp(y, 0, boxH - size));
             loupe.Visibility = Visibility.Visible;
         }
-
 
         void Place()
         {
@@ -155,7 +179,7 @@ public sealed partial class LibraryWindow
             var bytes = await source.PageAsync(page);
             if (bytes is null || ticket != loading) return;
             // The page turned, as it will be cropped (a fraction of the turned page).
-            var turned = await CoverCache.ScaleAsync(bytes, new CoverEdit { Rotation = rotation }, 1000);
+            var turned = await CoverCache.ScaleAsync(bytes, new CoverEdit { Rotation = rotation }, (int)Math.Max(1000, boxH * 2));
             if (ticket != loading) return;
             var bitmap = new BitmapImage();
             using (var stream = new InMemoryRandomAccessStream())
@@ -283,7 +307,7 @@ public sealed partial class LibraryWindow
 
         await LoadPage();
         var dialog = Dialog("Edit Cover", panel, "Save");
-        dialog.Resources["ContentDialogMaxWidth"] = Math.Max(560.0, boxW + 120);
+        dialog.Resources["ContentDialogMaxWidth"] = boxW + 80;
         dialog.Resources["ContentDialogMaxHeight"] = Math.Max(600.0, root.ActualHeight - 24);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
