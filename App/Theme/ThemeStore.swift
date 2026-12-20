@@ -263,14 +263,13 @@ struct AppStyle: ViewModifier {
 struct ThemedList: ViewModifier {
     @Environment(\.appTheme) private var theme
 
+    // The same modifiers for every theme, only their values change: an `if` here would make
+    // switching between Light/Black and another theme a different view, which rebuilt the
+    // Form and popped Settings › Theme off its navigation stack.
     func body(content: Content) -> some View {
-        if theme.systemLook {
-            content
-        } else {
-            content
-                .scrollContentBackground(.hidden)
-                .background(Color.themeGrouped.ignoresSafeArea())
-        }
+        content
+            .scrollContentBackground(theme.systemLook ? .automatic : .hidden)
+            .background(theme.systemLook ? Color.clear : Color.themeGrouped)
     }
 }
 
@@ -279,11 +278,7 @@ struct ThemedScreen: ViewModifier {
     @Environment(\.appTheme) private var theme
 
     func body(content: Content) -> some View {
-        if theme.systemLook {
-            content
-        } else {
-            content.background(Color.themeBackground.ignoresSafeArea())
-        }
+        content.background(theme.systemLook ? Color.clear : Color.themeBackground)
     }
 }
 

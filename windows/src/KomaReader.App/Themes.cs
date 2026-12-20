@@ -32,6 +32,7 @@ public static class Themes
     {
         Light,
         new("paper", "Paper", false, Hex(0xF6F0E3), Hex(0xECE4D2), Hex(0xFBF7EE), Hex(0x3B3127), Hex(0x86786A), Hex(0xA65A35), Hex(0xFFF8EE)),
+        new("sakura-light", "Sakura Light", false, Hex(0xFCF8F8), Hex(0xF6EDEE), Hex(0xFFFDFD), Hex(0x2A2224), Hex(0x8E7F82), Hex(0xE88A90), Hex(0xFFFFFF)),
         new("solarized-light", "Solarized Light", false, Hex(0xFDF6E3), Hex(0xEEE8D5), Hex(0xFFFBF0), Hex(0x073642), Hex(0x657B83), Hex(0x268BD2), Hex(0xFDF6E3)),
         new("latte", "Catppuccin Latte", false, Hex(0xEFF1F5), Hex(0xE6E9EF), Hex(0xF7F8FA), Hex(0x4C4F69), Hex(0x7C7F93), Hex(0x8839EF), Hex(0xEFF1F5)),
         new("rose-pine-dawn", "Rosé Pine Dawn", false, Hex(0xFAF4ED), Hex(0xF2E9E1), Hex(0xFFFAF3), Hex(0x575279), Hex(0x797593), Hex(0xB4637A), Hex(0xFFFAF3)),
@@ -42,6 +43,7 @@ public static class Themes
     {
         Black,
         Charcoal,
+        new("sakura-dark", "Sakura Dark", true, Hex(0x1E191B), Hex(0x181416), Hex(0x2B2427), Hex(0xF3E6E9), Hex(0xB09FA4), Hex(0xF2A7B4), Hex(0x1E191B)),
         new("dracula", "Dracula", true, Hex(0x282A36), Hex(0x21222C), Hex(0x343746), Hex(0xF8F8F2), Hex(0xA4A9C6), Hex(0xBD93F9), Hex(0x282A36)),
         new("nord", "Nord", true, Hex(0x2E3440), Hex(0x292E39), Hex(0x3B4252), Hex(0xECEFF4), Hex(0xA3ACBD), Hex(0x88C0D0), Hex(0x2E3440)),
         new("solarized-dark", "Solarized Dark", true, Hex(0x002B36), Hex(0x00232C), Hex(0x073642), Hex(0xEEE8D5), Hex(0x93A1A1), Hex(0x2AA198), Hex(0x002B36)),

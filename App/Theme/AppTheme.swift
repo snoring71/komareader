@@ -68,6 +68,11 @@ extension AppTheme {
                  background: UIColor(hex: 0xF6F0E3), grouped: UIColor(hex: 0xECE4D2), surface: UIColor(hex: 0xFBF7EE),
                  text: UIColor(hex: 0x3B3127), secondary: UIColor(hex: 0x86786A),
                  accent: UIColor(hex: 0xA65A35), onAccent: UIColor(hex: 0xFFF8EE)),
+        // Cherry blossom: a soft blush white with a pale sakura accent.
+        AppTheme(id: "sakura-light", name: "Sakura Light", isDark: false, systemLook: false,
+                 background: UIColor(hex: 0xFCF8F8), grouped: UIColor(hex: 0xF6EDEE), surface: UIColor(hex: 0xFFFDFD),
+                 text: UIColor(hex: 0x2A2224), secondary: UIColor(hex: 0x8E7F82),
+                 accent: UIColor(hex: 0xE88A90), onAccent: UIColor(hex: 0xFFFFFF)),
         AppTheme(id: "solarized-light", name: "Solarized Light", isDark: false, systemLook: false,
                  background: UIColor(hex: 0xFDF6E3), grouped: UIColor(hex: 0xEEE8D5), surface: UIColor(hex: 0xFFFBF0),
                  text: UIColor(hex: 0x073642), secondary: UIColor(hex: 0x657B83),
@@ -93,6 +98,11 @@ extension AppTheme {
                  background: UIColor(hex: 0x191919), grouped: UIColor(hex: 0x191919), surface: UIColor(hex: 0x252525),
                  text: UIColor(hex: 0xE8E8E6), secondary: UIColor(hex: 0x9B9A97),
                  accent: UIColor(hex: 0xE8E8E6), onAccent: UIColor(hex: 0x191919)),
+        // Sakura at night: a deep plum charcoal with pale blossom pink.
+        AppTheme(id: "sakura-dark", name: "Sakura Dark", isDark: true, systemLook: false,
+                 background: UIColor(hex: 0x1E191B), grouped: UIColor(hex: 0x181416), surface: UIColor(hex: 0x2B2427),
+                 text: UIColor(hex: 0xF3E6E9), secondary: UIColor(hex: 0xB09FA4),
+                 accent: UIColor(hex: 0xF2A7B4), onAccent: UIColor(hex: 0x1E191B)),
         AppTheme(id: "dracula", name: "Dracula", isDark: true, systemLook: false,
                  background: UIColor(hex: 0x282A36), grouped: UIColor(hex: 0x21222C), surface: UIColor(hex: 0x343746),
                  text: UIColor(hex: 0xF8F8F2), secondary: UIColor(hex: 0xA4A9C6),

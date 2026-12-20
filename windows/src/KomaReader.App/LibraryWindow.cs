@@ -1185,31 +1185,10 @@ public sealed partial class LibraryWindow : Window
         coverAppearance.Click += (_, _) => ShowCoverAppearanceModal();
         menu.Items.Add(coverAppearance);
 
-        // Theme: Match System (a light and a dark theme by Windows' app mode) or one theme.
-        var themeSub = new MenuFlyoutSubItem { Text = "Theme", Icon = new FontIcon { Glyph = "\uE793" } };
-        var matchSystem = new ToggleMenuFlyoutItem { Text = "Match System", IsChecked = Themes.MatchesSystem(settings) };
-        matchSystem.Click += (_, _) => SetMatchSystem(matchSystem.IsChecked);
-        themeSub.Items.Add(matchSystem);
-        foreach (var group in new[] { Themes.LightThemes, Themes.DarkThemes })
-        {
-            themeSub.Items.Add(new MenuFlyoutSeparator());
-            foreach (var theme in group)
-            {
-                var item = new RadioMenuFlyoutItem
-                {
-                    Text = theme.Name,
-                    GroupName = theme.Dark ? "theme-dark" : "theme-light",
-                    IsChecked = IsPickedTheme(theme),
-                };
-                item.Click += (_, _) => PickTheme(theme);
-                themeSub.Items.Add(item);
-            }
-        }
-        themeSub.Items.Add(new MenuFlyoutSeparator());
-        var themeSettings = new MenuFlyoutItem { Text = "Theme Settings…" };
-        themeSettings.Click += (_, _) => ShowThemeSettings(null);
-        themeSub.Items.Add(themeSettings);
-        menu.Items.Add(themeSub);
+        // Theme: opens Settings › Theme (Match System, or one theme, with previews).
+        var themeItem = new MenuFlyoutItem { Text = "Theme…", Icon = new FontIcon { Glyph = "\uE790" } };
+        themeItem.Click += (_, _) => ShowThemeSettings(null);
+        menu.Items.Add(themeItem);
 
         menu.Items.Add(new MenuFlyoutSeparator());
         var rescan = new MenuFlyoutItem { Text = "Rescan Library", Icon = new FontIcon { Glyph = "\uE72C" }, KeyboardAcceleratorTextOverride = "F5" };
