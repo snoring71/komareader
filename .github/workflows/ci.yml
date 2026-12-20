@@ -97,7 +97,9 @@ jobs:
           images = report.get("usedImages", [])
           for thread in report.get("threads", []):
               if not thread.get("triggered"): continue
-              for frame in thread.get("frames", [])[:40]:
+              frames = thread.get("frames", [])
+              print("frames:", len(frames))
+              for frame in frames[:120] + frames[-60:]:
                   image = images[frame.get("imageIndex", 0)].get("name", "?") if images else "?"
                   print(image, frame.get("symbol", hex(frame.get("imageOffset", 0))), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
           PY

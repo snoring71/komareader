@@ -21,7 +21,9 @@ struct ComicReaderApp: App {
                 // The theme's text and accent, and black-and-white switches instead of green (#55).
                 .appStyle()
                 // The theme goes on the window, so sheets, alerts and menus have it too.
-                .onAppear { ThemeStore.shared.apply() }
+                // After this update: changing the window's traits while SwiftUI is building the
+                // views makes it build them again at once, and again, until the stack runs out.
+                .onAppear { DispatchQueue.main.async { ThemeStore.shared.apply() } }
                 .task { await model.start() }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     CrashReports.shared.phaseChanged(to: "\(phase)")

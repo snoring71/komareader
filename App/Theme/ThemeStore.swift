@@ -168,11 +168,16 @@ final class ThemeStore {
         }
     }
 
+    /// What each window was last given, so applying again changes nothing (a trait change makes
+    /// SwiftUI update the window's views, which must not set the traits again).
+    @ObservationIgnored private var applied: [ObjectIdentifier: ThemeChoice] = [:]
+
     func apply(to window: UIWindow) {
-        let pair = choice.pair
-        if window.traitCollection.themePair != pair { window.traitOverrides.themePair = pair }
-        let style = choice.interfaceStyle
-        if window.overrideUserInterfaceStyle != style { window.overrideUserInterfaceStyle = style }
+        let key = ObjectIdentifier(window)
+        guard applied[key] != choice else { return }
+        applied[key] = choice
+        window.traitOverrides.themePair = choice.pair
+        window.overrideUserInterfaceStyle = choice.interfaceStyle
         window.tintColor = .themeAccent
     }
 
