@@ -32,10 +32,24 @@ public sealed class SearchKey
     static readonly ConcurrentDictionary<string, SearchKey> cache = new();
 
     /// <summary>A key for the text, made once and kept: readings cost a dictionary lookup per word.</summary>
-    public static SearchKey For(string text) => cache.GetOrAdd(text, t => new SearchKey(t));
+    public static SearchKey For(string text)
+    {
+        if (cache.TryGetValue(text, out var key)) return key;
+        key = new SearchKey(text);
+        // A key made while the dictionary failed is not kept, so the next search tries again.
+        if (!key.readerFailed) cache[text] = key;
+        return key;
+    }
+
+    /// <summary>The last error from <see cref="Reader"/>, for the log.</summary>
+    public static Exception? LastReaderError { get; private set; }
+
+    [ThreadStatic] static bool failedNow;
+    readonly bool readerFailed;
 
     SearchKey(string text)
     {
+        failedNow = false;
         Folded = LibraryFilter.Fold(text);
         if (!HasJapanese(text))
         {
@@ -44,6 +58,7 @@ public sealed class SearchKey
             return;
         }
         var reading = ReadingOf(text);
+        readerFailed = failedNow;
         Readings = new[] { reading.Written, reading.Spoken }.Where(r => r.Length > 0).Distinct().ToList();
         Romaji = new[] { reading.WrittenRomaji, reading.SpokenRomaji }.Select(FoldRomaji).Where(r => r.Length > 0).Distinct().ToList();
     }
@@ -156,9 +171,11 @@ public sealed class SearchKey
                 var words = reader(text);
                 if (words.Count > 0) return words;
             }
-            catch (Exception)
+            catch (Exception e)
             {
-                // No Japanese dictionary on this PC: kana still work.
+                // No Japanese dictionary here: kana still work.
+                LastReaderError = e;
+                failedNow = true;
             }
         }
         // Without a dictionary: runs of kana, and everything else, as words.

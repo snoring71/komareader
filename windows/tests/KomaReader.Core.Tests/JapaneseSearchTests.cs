@@ -55,6 +55,26 @@ public class JapaneseSearchTests
         Assert.True(Finds("cafe", "Café"));
     }
 
+    [Fact]
+    public void KeyMadeWhileDictionaryFailedIsMadeAgain()
+    {
+        lock (gate)
+        {
+            var calls = 0;
+            SearchKey.Reader = t =>
+            {
+                if (calls++ == 0) throw new InvalidOperationException("not ready");
+                return t == "惑星" ? [("惑星", "わくせい")] : [];
+            };
+            try
+            {
+                Assert.False(SearchQuery.AllWords("wakusei")("惑星"));
+                Assert.True(SearchQuery.AllWords("wakusei")("惑星"));
+            }
+            finally { SearchKey.Reader = null; }
+        }
+    }
+
     static readonly object gate = new();
 
     static bool Finds(string search, string text, params (string Text, string? Reading)[] reader)
