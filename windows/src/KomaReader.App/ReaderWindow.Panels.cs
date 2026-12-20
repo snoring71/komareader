@@ -138,7 +138,7 @@ public sealed partial class ReaderWindow
             Height = 34,
             Padding = new Thickness(16, 0, 16, 0),
             CornerRadius = new CornerRadius(17),
-            Background = Look.Brush(primary ? p.Text : p.Hover),
+            Background = Look.Brush(primary ? p.Accent : p.Hover),
             Tag = primary ? "primary" : "secondary",
         };
         btn.Click += click;
@@ -150,7 +150,7 @@ public sealed partial class ReaderWindow
         if (btn is null) return;
         var p = chromePalette;
         var primary = Equals(btn.Tag, "primary");
-        btn.Background = Look.Brush(primary ? p.Text : p.Hover);
+        btn.Background = Look.Brush(primary ? p.Accent : p.Hover);
         if (btn.Content is TextBlock tb) tb.Foreground = Look.Brush(primary ? p.OnAccent : p.Text);
     }
 
@@ -387,20 +387,6 @@ public sealed partial class ReaderWindow
             TextWrapping = TextWrapping.Wrap,
         });
 
-        panel.Children.Add(Look.SoftDivider(p));
-        panel.Children.Add(new TextBlock { Text = "Controls Appearance", FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Look.Brush(p.Secondary) });
-        var themeChoice = new MonoChoiceBar<string>(
-            new[] { ("system", "System"), ("light", "Light"), ("charcoal", "Charcoal"), ("dark", "Black") },
-            library.Settings.Theme,
-            p,
-            v =>
-            {
-                library.Settings.Theme = v;
-                library.Settings.Save();
-                Look.NotifyThemeChanged(v);
-                close();
-            });
-        panel.Children.Add(themeChoice.Root);
 
         resetBtn = MonoActionButton("Reset Adjustments", primary: false, (_, _) =>
         {

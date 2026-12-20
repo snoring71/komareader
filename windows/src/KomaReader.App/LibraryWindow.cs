@@ -25,7 +25,7 @@ public sealed partial class LibraryWindow : Window
 {
     readonly AppSettings settings = AppSettings.Load();
     Library? library;
-    Palette palette = new(ThemeMode.Light);
+    Palette palette = Palette.LightPalette;
 
     readonly Grid root = new();
     // Covers scroll behind the translucent topBar; the vertical ScrollBar itself is inset below y=68.
@@ -123,7 +123,7 @@ public sealed partial class LibraryWindow : Window
     {
         Title = "Koma Reader";
         AppWindow.Resize(new SizeInt32(1500, 980));
-        root.RequestedTheme = Look.ParseTheme(settings.Theme);
+        root.RequestedTheme = Themes.Requested(settings);
         Content = root;
 
         BuildGrid();
@@ -179,10 +179,9 @@ public sealed partial class LibraryWindow : Window
         _ = StartAsync();
     }
 
-    void OnThemePreferenceChanged(string themeSetting)
+    void OnThemePreferenceChanged()
     {
-        settings.Theme = themeSetting;
-        root.RequestedTheme = Look.ParseTheme(themeSetting);
+        root.RequestedTheme = Themes.Requested(settings);
         ApplyTheme();
     }
 
@@ -464,7 +463,7 @@ public sealed partial class LibraryWindow : Window
 
     void ApplyTheme()
     {
-        palette = Palette.For(root, settings.Theme);
+        palette = Palette.For(root, settings);
         var p = palette;
 
         root.Background = Look.Brush(p.Background);
@@ -572,6 +571,8 @@ public sealed partial class LibraryWindow : Window
         settings.Save();
         UpdateSidebarTitle();
         OpenFromCommandLine();
+        // The CI smoke test's screenshot of Settings › Theme.
+        if (Environment.GetEnvironmentVariable("KOMAREADER_SHOW_THEME_SETTINGS") == "1") ShowThemeSettings(ShowSettings);
         _ = BackUpIfDueAsync();
     }
 
@@ -704,7 +705,7 @@ public sealed partial class LibraryWindow : Window
             Height = 38,
             Padding = new Thickness(18, 0, 18, 0),
             CornerRadius = new CornerRadius(19),
-            Background = Look.Brush(primary ? p.Text : p.Hover),
+            Background = Look.Brush(primary ? p.Accent : p.Hover),
             BorderBrush = Look.Brush(primary ? Colors.Transparent : p.PillBorder),
             BorderThickness = new Thickness(primary ? 0 : 1),
         };
@@ -1184,19 +1185,30 @@ public sealed partial class LibraryWindow : Window
         coverAppearance.Click += (_, _) => ShowCoverAppearanceModal();
         menu.Items.Add(coverAppearance);
 
-        // Appearance: System / Light / Charcoal (Notion dark) / Black.
-        var themeSub = new MenuFlyoutSubItem { Text = "Appearance", Icon = new FontIcon { Glyph = "\uE793" } };
-        foreach (var (key, label) in new[] { ("system", "System"), ("light", "Light"), ("charcoal", "Charcoal"), ("dark", "Black") })
+        // Theme: Match System (a light and a dark theme by Windows' app mode) or one theme.
+        var themeSub = new MenuFlyoutSubItem { Text = "Theme", Icon = new FontIcon { Glyph = "\uE793" } };
+        var matchSystem = new ToggleMenuFlyoutItem { Text = "Match System", IsChecked = Themes.MatchesSystem(settings) };
+        matchSystem.Click += (_, _) => SetMatchSystem(matchSystem.IsChecked);
+        themeSub.Items.Add(matchSystem);
+        foreach (var group in new[] { Themes.LightThemes, Themes.DarkThemes })
         {
-            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "theme", IsChecked = settings.Theme == key };
-            item.Click += (_, _) =>
+            themeSub.Items.Add(new MenuFlyoutSeparator());
+            foreach (var theme in group)
             {
-                settings.Theme = key;
-                settings.Save();
-                Look.NotifyThemeChanged(key);
-            };
-            themeSub.Items.Add(item);
+                var item = new RadioMenuFlyoutItem
+                {
+                    Text = theme.Name,
+                    GroupName = theme.Dark ? "theme-dark" : "theme-light",
+                    IsChecked = IsPickedTheme(theme),
+                };
+                item.Click += (_, _) => PickTheme(theme);
+                themeSub.Items.Add(item);
+            }
         }
+        themeSub.Items.Add(new MenuFlyoutSeparator());
+        var themeSettings = new MenuFlyoutItem { Text = "Theme Settings…" };
+        themeSettings.Click += (_, _) => ShowThemeSettings(null);
+        themeSub.Items.Add(themeSettings);
         menu.Items.Add(themeSub);
 
         menu.Items.Add(new MenuFlyoutSeparator());

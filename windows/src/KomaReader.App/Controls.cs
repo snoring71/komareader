@@ -72,7 +72,7 @@ public sealed class PillButton
         {
             bg = activeTint is { } t
                 ? Color.FromArgb((byte)(pressed ? 0x50 : hovered ? 0x45 : 0x35), t.R, t.G, t.B)
-                : palette.Text;
+                : palette.Accent;
         }
         else if (pressed)
         {
@@ -255,7 +255,7 @@ public sealed class MonoChoiceBar<T> where T : notnull
         foreach (var (value, btn, label) in buttons)
         {
             var on = EqualityComparer<T>.Default.Equals(value, selected);
-            btn.Background = Look.Brush(on ? palette.Text : Colors.Transparent);
+            btn.Background = Look.Brush(on ? palette.Accent : Colors.Transparent);
             label.Foreground = Look.Brush(on ? palette.OnAccent : palette.Text);
             label.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
         }
@@ -336,7 +336,7 @@ public sealed class MonoToggleRow
     void Paint()
     {
         label.Foreground = Look.Brush(palette.Text);
-        track.Background = Look.Brush(isOn ? palette.Text : palette.ToggleOffFill);
+        track.Background = Look.Brush(isOn ? palette.Accent : palette.ToggleOffFill);
         knob.Fill = Look.Brush(isOn ? palette.OnAccent : Colors.White);
         knob.HorizontalAlignment = isOn ? HorizontalAlignment.Right : HorizontalAlignment.Left;
     }
@@ -411,7 +411,7 @@ public sealed class PillScrubber
     public void ApplyTheme(Palette p)
     {
         trackBg.Background = Look.Brush(p.TrackFill);
-        trackFill.Background = Look.Brush(p.Text);
+        trackFill.Background = Look.Brush(p.Accent);
         thumb.Background = Look.Brush(p.ThumbFill);
         thumb.BorderBrush = Look.Brush(Color.FromArgb(0x28, 0, 0, 0));
         LayoutVisuals();

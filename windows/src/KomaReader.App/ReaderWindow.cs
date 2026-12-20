@@ -83,7 +83,7 @@ public sealed partial class ReaderWindow : Window
         this.book = book;
         Title = book.Title;
         AppWindow.Resize(new SizeInt32(1440, 980));
-        root.RequestedTheme = Look.ParseTheme(library.Settings.Theme);
+        root.RequestedTheme = Themes.Requested(library.Settings);
 
         canvas.Children.Add(stage);
         root.Children.Add(canvas);
@@ -159,10 +159,9 @@ public sealed partial class ReaderWindow : Window
         _ = LoadAsync();
     }
 
-    void OnThemePreferenceChanged(string themeSetting)
+    void OnThemePreferenceChanged()
     {
-        library.Settings.Theme = themeSetting;
-        root.RequestedTheme = Look.ParseTheme(themeSetting);
+        root.RequestedTheme = Themes.Requested(library.Settings);
         PaintChrome();
     }
 

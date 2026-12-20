@@ -180,7 +180,7 @@ public sealed partial class LibraryWindow
         sidebarCloseBtn.SetIcon(Look.SidebarIcon(18, p.Text));
         BuildSidebarRows();
 
-        resumePill.Background = Look.Brush(p.Text);
+        resumePill.Background = Look.Brush(p.Accent);
         resumeIcon.Content = Look.BookFillIcon(20, p.OnAccent);
         resumeHeading.Foreground = Look.Brush(p.OnAccent);
         resumeTitle.Foreground = Look.Brush(p.OnAccent);

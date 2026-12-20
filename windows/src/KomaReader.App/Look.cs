@@ -17,17 +17,18 @@ using Path = Microsoft.UI.Xaml.Shapes.Path;
 
 namespace KomaReader.App;
 
-/// <summary>The visual color scheme for Windows surfaces.</summary>
-public enum ThemeMode { Light, Charcoal, Dark }
-
 /// <summary>
-/// The app's monochrome palette in Light, Charcoal (Notion-inspired warm dark), and Black Dark modes:
-/// crisp high-contrast ink, frosted glass pills, inverted accent Resume pill, and semantic mark colors.
+/// The app's palette for a theme (<see cref="Themes"/>): crisp ink, frosted glass pills, the
+/// accent fill with its on-accent ink, and semantic mark colors. Light, Black and Charcoal are
+/// tuned by hand; the other themes derive their tokens from the theme's few colors.
 /// </summary>
 public sealed class Palette
 {
-    public ThemeMode Mode { get; }
-    public bool Dark => Mode != ThemeMode.Light;
+    public ThemeDef Theme { get; }
+    public string ThemeId => Theme.Id;
+    public bool Dark => Theme.Dark;
+    /// <summary>The theme's accent: switches that are on, the selected choice, primary buttons, the Resume pill, charts. The text color in Light, Black and Charcoal.</summary>
+    public Color Accent { get; }
     public Color Background { get; }
     public Color Text { get; }
     public Color OnAccent { get; }
@@ -65,12 +66,13 @@ public sealed class Palette
     public static readonly Color BookmarkWash = Color.FromArgb(0x38, 0xFF, 0x95, 0x00);
     public static readonly Color Tag = Color.FromArgb(255, 0x30, 0xB0, 0xC7);
 
-    public Palette(ThemeMode mode)
+    public Palette(ThemeDef theme)
     {
-        Mode = mode;
-        switch (mode)
+        Theme = theme;
+        Accent = theme.Accent;
+        switch (theme.Id)
         {
-            case ThemeMode.Charcoal:
+            case "charcoal":
                 // Inspired by Notion's dark theme: warm charcoal canvas (#191919), elevated #202020 sidebar,
                 // soft off-white ink (#E6E6E6), muted warm gray secondary (#9B9A97).
                 Background = Color.FromArgb(255, 0x19, 0x19, 0x19);
@@ -110,7 +112,7 @@ public sealed class Palette
                 ToggleOffFill = Color.FromArgb(0x46, 0x80, 0x80, 0x7D);
                 break;
 
-            case ThemeMode.Dark:
+            case "dark":
                 Background = Colors.Black;
                 Text = Colors.White;
                 OnAccent = Colors.Black;
@@ -148,7 +150,7 @@ public sealed class Palette
                 ToggleOffFill = Color.FromArgb(0x45, 0x78, 0x78, 0x80);
                 break;
 
-            default: // Light
+            case "light":
                 Background = Colors.White;
                 Text = Colors.Black;
                 OnAccent = Colors.White;
@@ -186,18 +188,67 @@ public sealed class Palette
                 ThumbFill = Colors.White;
                 ToggleOffFill = Color.FromArgb(0x32, 0x78, 0x78, 0x80);
                 break;
+
+            default:
+            {
+                var bg = theme.Background;
+                var text = theme.Text;
+                var surface = theme.Surface;
+                var dark = theme.Dark;
+                Background = bg;
+                Text = text;
+                OnAccent = theme.OnAccent;
+                Secondary = theme.Secondary;
+                Tertiary = Mix(bg, text, 0.42);
+
+                PillTint = dark ? Mix(bg, text, 0.07) : surface;
+                PillFallback = Alpha(0xE8, PillTint);
+                PillBorder = Alpha((byte)(dark ? 0x26 : 0x1C), text);
+                ReaderPillTint = Mix(bg, text, dark ? 0.05 : 0.1);
+                ReaderPillFallback = Alpha((byte)(dark ? 0xA6 : 0xB4), ReaderPillTint);
+                ReaderPillBorder = Alpha(0x34, text);
+                ReaderPillOpacity = dark ? 0.44 : 0.52;
+                ReaderPillLuminosity = dark ? 0.54 : 0.62;
+
+                BarTint = bg;
+                Hover = Alpha((byte)(dark ? 0x1C : 0x12), text);
+                Pressed = Alpha((byte)(dark ? 0x2C : 0x1E), text);
+                // The selected sidebar row: a wash of the accent.
+                Selected = Alpha((byte)(dark ? 0x34 : 0x26), theme.Accent);
+                Divider = Alpha((byte)(dark ? 0x2A : 0x28), text);
+
+                SidebarTint = surface;
+                SidebarFallback = Alpha(0xF6, surface);
+                CountPill = dark ? Alpha(0x30, text) : theme.Secondary;
+
+                ReadTabFill = dark ? Mix(bg, text, 0.2) : text;
+                ReadTabCheck = dark ? Mix(bg, text, 0.66) : bg;
+
+                Placeholder = Mix(bg, text, dark ? 0.07 : 0.08);
+                PanelFill = Alpha(0xEC, surface);
+                PanelBorder = Alpha((byte)(dark ? 0x28 : 0x24), text);
+
+                TrackFill = Alpha((byte)(dark ? 0x42 : 0x28), text);
+                ThumbFill = dark ? text : Colors.White;
+                ToggleOffFill = Alpha(0x46, theme.Secondary);
+                break;
+            }
         }
     }
 
-    public Palette(bool dark) : this(dark ? ThemeMode.Dark : ThemeMode.Light) { }
+    public Palette(bool dark) : this(dark ? Themes.Black : Themes.Light) { }
 
-    public static Palette For(FrameworkElement element, string? themeSetting = null)
-    {
-        if (themeSetting == "charcoal") return new Palette(ThemeMode.Charcoal);
-        if (themeSetting == "light") return new Palette(ThemeMode.Light);
-        if (themeSetting == "dark") return new Palette(ThemeMode.Dark);
-        return new Palette(element.ActualTheme == ElementTheme.Dark ? ThemeMode.Dark : ThemeMode.Light);
-    }
+    public static readonly Palette LightPalette = new(Themes.Light);
+
+    /// <summary>The palette for the theme setting, by the element's actual (light/dark) theme with Match System.</summary>
+    public static Palette For(FrameworkElement element, AppSettings settings) => new(Themes.Current(settings, element));
+
+    static Color Alpha(byte a, Color c) => Color.FromArgb(a, c.R, c.G, c.B);
+
+    static Color Mix(Color a, Color b, double t) => Color.FromArgb(255,
+        (byte)Math.Round(a.R + (b.R - a.R) * t),
+        (byte)Math.Round(a.G + (b.G - a.G) * t),
+        (byte)Math.Round(a.B + (b.B - a.B) * t));
 }
 
 /// <summary>Shared visual tokens, theme management, vector icons, and window chrome helpers.</summary>
@@ -206,17 +257,10 @@ public static class Look
     public static readonly FontFamily Font = new("Segoe UI Variable Text, Yu Gothic UI, Segoe UI");
     public static readonly FontFamily DisplayFont = new("Segoe UI Variable Display, Yu Gothic UI, Segoe UI");
 
-    /// <summary>Raised whenever the user picks a new theme setting ("system", "light", "charcoal", "dark").</summary>
-    public static event Action<string>? ThemeChanged;
+    /// <summary>Raised whenever the theme setting changes (AppSettings.Theme, LightTheme, DarkTheme), so every window repaints.</summary>
+    public static event Action? ThemeChanged;
 
-    public static ElementTheme ParseTheme(string? name) => name switch
-    {
-        "light" => ElementTheme.Light,
-        "charcoal" or "dark" => ElementTheme.Dark,
-        _ => ElementTheme.Default,
-    };
-
-    public static void NotifyThemeChanged(string themeSetting) => ThemeChanged?.Invoke(themeSetting);
+    public static void NotifyThemeChanged() => ThemeChanged?.Invoke();
 
     public static SolidColorBrush Brush(Color color) => new(color);
 
