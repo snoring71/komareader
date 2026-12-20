@@ -92,6 +92,23 @@ public sealed partial class LibraryWindow
         // The page on screen: where it is and how big, inside the box.
         double left = 0, top = 0, width = boxW, height = boxH;
 
+        // Proportions, as on the iPad: Free, Comic 2:3, Manga B6 or the page's own. When locked,
+        // a corner drag keeps them and the opposite corner stays put.
+        var proportions = "free";
+        // Crop height per crop width, both as fractions of the page, or null when free.
+        double? LockedRatio()
+        {
+            if (width <= 0 || height <= 0) return null;
+            double pixelAspect = proportions switch
+            {
+                "comic" => 2.0 / 3.0,
+                "manga" => 128.0 / 182.0,
+                "original" => width / height,
+                _ => 0,
+            };
+            return pixelAspect <= 0 ? null : width / (pixelAspect * height);
+        }
+
         // The loupe (as on the iPad): while a corner is dragged, the page around that corner at 3×,
         // with what falls outside the crop grayed out as in the editor, placed above the pointer so
         // the pointer does not hide it.
@@ -170,9 +187,21 @@ public sealed partial class LibraryWindow
             }
         }
 
+        // Makes the crop as large as the locked proportions allow, around its current centre.
+        void ApplyProportions()
+        {
+            if (LockedRatio() is not { } ratio) return;
+            double w = 1, h = ratio;
+            if (h > 1) { h = 1; w = 1 / ratio; }
+            var cx = crop[0] + crop[2] / 2;
+            var cy = crop[1] + crop[3] / 2;
+            crop = [Math.Clamp(cx - w / 2, 0, 1 - w), Math.Clamp(cy - h / 2, 0, 1 - h), w, h];
+            Place();
+        }
+
         var pageLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.75 };
         var loading = 0;
-        async Task LoadPage()
+        async Task LoadPage(bool keepCrop = false)
         {
             var ticket = ++loading;
             pageLabel.Text = $"Page {page + 1} of {source.PageCount}";
@@ -199,6 +228,7 @@ public sealed partial class LibraryWindow
             Canvas.SetLeft(image, left);
             Canvas.SetTop(image, top);
             Place();
+            if (!keepCrop) ApplyProportions();
         }
 
         // Drag a corner to resize the crop, or inside it to move it.
@@ -236,6 +266,23 @@ public sealed partial class LibraryWindow
                     var my = Math.Clamp(dy, -y0, 1 - y1);
                     x0 += mx; x1 += mx; y0 += my; y1 += my;
                     break;
+                case { } locked when LockedRatio() is { } ratio:
+                {
+                    // The opposite corner stays put; the width follows the pointer, the height the ratio.
+                    var left0 = locked is 0 or 2;
+                    var top0 = locked is 0 or 1;
+                    var ax = left0 ? x1 : x0;
+                    var ay = top0 ? y1 : y0;
+                    var roomX = left0 ? ax : 1 - ax;
+                    var roomY = top0 ? ay : 1 - ay;
+                    var fx = (left0 ? x0 : x1) + dx;
+                    var w = Math.Min(Math.Max(Math.Abs(fx - ax), minSize), roomX);
+                    var h = w * ratio;
+                    if (h > roomY) { h = roomY; w = h / ratio; }
+                    x0 = left0 ? ax - w : ax; x1 = x0 + w;
+                    y0 = top0 ? ay - h : ay; y1 = y0 + h;
+                    break;
+                }
                 case 0: x0 = Math.Clamp(x0 + dx, 0, x1 - minSize); y0 = Math.Clamp(y0 + dy, 0, y1 - minSize); break;
                 case 1: x1 = Math.Clamp(x1 + dx, x0 + minSize, 1); y0 = Math.Clamp(y0 + dy, 0, y1 - minSize); break;
                 case 2: x0 = Math.Clamp(x0 + dx, 0, x1 - minSize); y1 = Math.Clamp(y1 + dy, y0 + minSize, 1); break;
@@ -287,7 +334,15 @@ public sealed partial class LibraryWindow
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         tools.Children.Add(Small("Rotate Left", () => { rotation = (rotation + 270) % 360; crop = [0, 0, 1, 1]; _ = LoadPage(); }));
         tools.Children.Add(Small("Rotate Right", () => { rotation = (rotation + 90) % 360; crop = [0, 0, 1, 1]; _ = LoadPage(); }));
-        tools.Children.Add(Small("Whole Page", () => { crop = [0, 0, 1, 1]; Place(); }));
+        MonoChoiceBar<string>? proportionChoice = null;
+        tools.Children.Add(Small("Whole Page", () =>
+        {
+            // The whole page is free proportions, as Reset is on the iPad.
+            proportions = "free";
+            proportionChoice?.SetSelection("free");
+            crop = [0, 0, 1, 1];
+            Place();
+        }));
         var magnifier = new ToggleButton { Content = "Magnifier", IsChecked = loupeOn };
         ToolTipService.SetToolTip(magnifier, "Shows the page larger while you drag a corner");
         magnifier.Click += (_, _) => loupeOn = magnifier.IsChecked == true;
@@ -302,9 +357,17 @@ public sealed partial class LibraryWindow
         Grid.SetColumn(slider, 1);
         pageRow.Children.Add(slider);
         panel.Children.Add(pageRow);
+        proportionChoice = new MonoChoiceBar<string>(
+            new[] { ("free", "Free"), ("comic", "Comic 2:3"), ("manga", "Manga B6"), ("original", "Original") },
+            proportions,
+            palette,
+            chosen => { proportions = chosen; ApplyProportions(); });
+        proportionChoice.Root.MaxWidth = 460;
+        proportionChoice.Root.HorizontalAlignment = HorizontalAlignment.Left;
+        panel.Children.Add(proportionChoice.Root);
         panel.Children.Add(tools);
 
-        await LoadPage();
+        await LoadPage(keepCrop: true);
         var dialog = Dialog("Edit Cover", panel, "Save");
         dialog.Resources["ContentDialogMaxWidth"] = boxW + 80;
         dialog.Resources["ContentDialogMaxHeight"] = Math.Max(600.0, root.ActualHeight - 24);

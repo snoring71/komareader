@@ -554,15 +554,20 @@ public sealed partial class LibraryWindow : Window
             syncStatus.Visibility = Visibility.Visible;
             return;
         }
+        JapaneseReadings.Install();
         covers = new CoverCache(library);
         covers.Ready += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
         covers.Outdated += id => DispatcherQueue.TryEnqueue(() => RefreshCover(id));
         library.Changed += (structural, changed) =>
         {
+            // A cover shape changed on another device: lay every cell out again.
+            if (CoverShapeName != laidOutShape) { laidOutShape = CoverShapeName; shown = []; }
             ShowGrid(userAction: false, changed);
             if (structural) _ = library?.MatchNewVolumesAsync();
+            if (structural && library is { } lib) JapaneseReadings.Warm(lib.Books.Select(SearchText));
         };
         await library.ReloadAsync();
+        JapaneseReadings.Warm(library.Books.Select(SearchText));
         settings.CurrentPlace();
         settings.Save();
         UpdateSidebarTitle();
@@ -716,6 +721,7 @@ public sealed partial class LibraryWindow : Window
 
     CoverCache? covers;
     List<object> shown = [];
+    string? laidOutShape;
     bool HasActiveFilter => filter.Rules.Count > 0;
 
     void ShowGrid() => ShowGrid(userAction: true, Array.Empty<LibraryBook>());
@@ -759,8 +765,8 @@ public sealed partial class LibraryWindow : Window
         var groups = GroupsFor(section);
         if (groups.Count > 0 && query.Length > 0)
         {
-            var words = LibraryFilter.Fold(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            groups = groups.Where(g => words.All(LibraryFilter.Fold(g.DisplayName).Contains)).ToList();
+            var match = SearchQuery.AllWords(query);
+            groups = groups.Where(g => match(g.DisplayName)).ToList();
         }
 
         // The Filter panel's rules and the typed search together, as on the iPad.
@@ -768,8 +774,9 @@ public sealed partial class LibraryWindow : Window
         if (!active.IsEmpty)
         {
             var now = DateTimeOffset.UtcNow;
-            var words = LibraryFilter.Fold(active.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            books = books.Where(b => active.Matches(b, now, book => words.All(SearchText(book).Contains), IsDownloaded)).ToList();
+            // Kana, katakana, romaji and kanji readings all find the same book, as on the iPad.
+            var match = SearchQuery.AllWords(active.Text ?? "");
+            books = books.Where(b => active.Matches(b, now, book => match(SearchText(book)), IsDownloaded)).ToList();
         }
 
         var preserveOrder = section is "continue" or "upnext" || section.StartsWith("list:", StringComparison.Ordinal)
@@ -912,8 +919,8 @@ public sealed partial class LibraryWindow : Window
         double.TryParse(book.Number, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : double.MaxValue;
 
     /// <summary>Everything plain search words are looked for in: titles, series, authors, publishers, folders and tags.</summary>
-    static string SearchText(LibraryBook book) => LibraryFilter.Fold(string.Join(" ",
-        new[] { book.Title, book.Info.Title, book.Series, book.Author, book.Publisher, book.File.Folder }.Concat(book.Tags).OfType<string>()));
+    static string SearchText(LibraryBook book) => string.Join(" ",
+        new[] { book.Title, book.Info.Title, book.Series, book.Author, book.Publisher, book.File.Folder }.Concat(book.Tags).OfType<string>());
 
     static bool IsDownloaded(LibraryBook book) => !CloudFiles.IsCloudOnly(book.File.FullPath);
 
@@ -922,8 +929,8 @@ public sealed partial class LibraryWindow : Window
     {
         var saved = LibraryFilter.FromJson(entry.Filter);
         var now = DateTimeOffset.UtcNow;
-        var words = LibraryFilter.Fold(saved.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return book => saved.Matches(book, now, b => words.All(SearchText(b).Contains), IsDownloaded);
+        var match = SearchQuery.AllWords(saved.Text ?? "");
+        return book => saved.Matches(book, now, b => match(SearchText(b)), IsDownloaded);
     }
 
     /// <summary>The ids on the shelves last drawn, so a change elsewhere doesn't rebuild them.</summary>
@@ -936,7 +943,7 @@ public sealed partial class LibraryWindow : Window
         var next = showShelves ? library!.UpNextUnread().Take(12).ToList() : [];
         // Rebuilt only when the books on them change: their cells are refreshed in place otherwise.
         // The zoom is part of the key, so the shelves' covers follow the grid's size.
-        var key = $"{settings.GridScale:0.###}|" + string.Join(",", cont.Select(b => b.BookId)) + "|" + string.Join(",", next.Select(b => b.BookId));
+        var key = $"{settings.GridScale:0.###}|{library?.Shared?.Values("libraryAppearance")?.ToJsonString()}|{library?.Shared?.Values("libraryLabels")?.ToJsonString()}|" + string.Join(",", cont.Select(b => b.BookId)) + "|" + string.Join(",", next.Select(b => b.BookId));
         if (!force && key == shelvesKey) return;
         shelvesKey = key;
         continueRow.Children.Clear();
@@ -1011,6 +1018,8 @@ public sealed partial class LibraryWindow : Window
         if (relayout)
         {
             bitmaps.Clear();
+            // Forget what's shown, so every cell is laid out again at the new size and shape.
+            shown = [];
             ShowGrid(userAction: false, Array.Empty<LibraryBook>());
         }
         else

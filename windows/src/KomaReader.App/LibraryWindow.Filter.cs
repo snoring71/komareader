@@ -190,9 +190,10 @@ public sealed partial class LibraryWindow
             void Suggest(string text)
             {
                 var folded = LibraryFilter.Fold(text.Trim());
+                var query = new SearchQuery(text);
                 box.ItemsSource = folded.Length == 0
                     ? Names().Take(30).ToList()
-                    : Names().Where(n => LibraryFilter.Fold(n).Contains(folded, StringComparison.Ordinal))
+                    : Names().Where(n => query.Matches(SearchKey.For(n)))
                         .OrderBy(n => LibraryFilter.Fold(n).StartsWith(folded, StringComparison.Ordinal) ? 0 : 1).Take(30).ToList();
             }
             void Pick(string name)

@@ -96,7 +96,8 @@ public sealed partial class LibraryWindow
         };
         if (typed.Length == 0) return all.Take(8).ToList();
         var folded = LibraryFilter.Fold(typed);
-        var list = all.Select(v => (Value: v, Key: LibraryFilter.Fold(v))).Where(v => v.Key.Contains(folded, StringComparison.Ordinal)).ToList();
+        var query = new SearchQuery(typed);
+        var list = all.Select(v => (Value: v, Key: LibraryFilter.Fold(v))).Where(v => query.Matches(SearchKey.For(v.Value))).ToList();
         return list.Where(v => v.Key.StartsWith(folded, StringComparison.Ordinal))
             .Concat(list.Where(v => !v.Key.StartsWith(folded, StringComparison.Ordinal)))
             .Select(v => v.Value).Take(8).ToList();
