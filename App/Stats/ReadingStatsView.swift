@@ -79,7 +79,7 @@ struct ReadingStatsView: View {
                     ProgressView()
                 }
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color.themeGrouped)
             .navigationTitle("Reading Stats")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -112,6 +112,7 @@ struct ReadingStatsView: View {
         }
         .sheet(isPresented: $goalsShown) {
             ReadingGoalsView()
+                .appStyle()
         }
     }
 }
@@ -279,7 +280,7 @@ struct StatsCard<Content: View>: View {
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color.themeSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -317,7 +318,7 @@ struct StatTile: View {
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color.themeSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -337,10 +338,10 @@ struct GoalRing: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(Color(.systemGray5), lineWidth: 6)
+            Circle().stroke(Color.themeFill, lineWidth: 6)
             Circle()
                 .trim(from: 0, to: min(1, max(0, progress)))
-                .stroke(Color.primary, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                .stroke(Color.themeAccent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             if progress >= 1 {
                 Image(systemName: "checkmark").font(.caption.weight(.bold))
@@ -441,22 +442,22 @@ struct HeatmapCell: View {
 
     static func color(_ level: Int) -> Color {
         switch level {
-        case 0: Color(.systemGray5)
-        case 1: Color.primary.opacity(0.22)
-        case 2: Color.primary.opacity(0.42)
-        case 3: Color.primary.opacity(0.66)
-        default: Color.primary.opacity(0.9)
+        case 0: Color.themeFill
+        case 1: Color.themeAccent.opacity(0.22)
+        case 2: Color.themeAccent.opacity(0.42)
+        case 3: Color.themeAccent.opacity(0.66)
+        default: Color.themeAccent.opacity(0.9)
         }
     }
 
     var body: some View {
         if let day {
             RoundedRectangle(cornerRadius: size / 4.5, style: .continuous)
-                .fill(isFuture ? Color(.systemGray6) : Self.color(level))
+                .fill(isFuture ? Color.themeFill.opacity(0.5) : Self.color(level))
                 .overlay {
                     if isSelected {
                         RoundedRectangle(cornerRadius: size / 4.5, style: .continuous)
-                            .strokeBorder(Color.primary, lineWidth: 2)
+                            .strokeBorder(Color.ink, lineWidth: 2)
                     }
                 }
                 .frame(width: size, height: size)
@@ -540,12 +541,12 @@ struct DailyChart: View {
         Chart {
             ForEach(days, id: \.date) { day in
                 BarMark(x: .value("Day", day.date, unit: .day), y: .value(metric.label, metric.value(day)))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(Color.themeAccent)
                     .cornerRadius(2)
             }
             if average > 0 {
                 RuleMark(y: .value("Average", average))
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(Color.inkSecondary)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
             }
         }
@@ -570,7 +571,7 @@ struct FinishedChart: View {
         Chart {
             ForEach(0..<12, id: \.self) { month in
                 BarMark(x: .value("Month", symbols[month]), y: .value("Books", counts[month]))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(Color.themeAccent)
                     .cornerRadius(2)
                     .annotation(position: .top) {
                         if counts[month] > 0 {
@@ -597,7 +598,7 @@ struct HourChart: View {
         Chart {
             ForEach(0..<24, id: \.self) { hour in
                 BarMark(x: .value("Hour", hour), y: .value("Minutes", hours[hour] / 60))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(Color.themeAccent)
                     .cornerRadius(1.5)
             }
         }
@@ -620,7 +621,7 @@ struct WeekdayChart: View {
         Chart {
             ForEach(0..<7, id: \.self) { index in
                 BarMark(x: .value("Day", symbols[index]), y: .value("Minutes", values[index] / 60))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(Color.themeAccent)
                     .cornerRadius(2)
             }
         }
@@ -728,9 +729,9 @@ struct DeviceList: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     GeometryReader { geo in
-                        Capsule().fill(Color(.systemGray5))
+                        Capsule().fill(Color.themeFill)
                             .overlay(alignment: .leading) {
-                                Capsule().fill(Color.primary)
+                                Capsule().fill(Color.themeAccent)
                                     .frame(width: geo.size.width * CGFloat(entry.seconds) / CGFloat(most))
                             }
                     }
@@ -754,7 +755,7 @@ struct StatsHistoryList: View {
         let shown = Array(stats.sessions.reversed().prefix(limit))
         let days = Dictionary(grouping: shown) { stats.calendar.startOfDay(for: $0.start) }
         let manyDevices = Set(stats.sessions.map(\.device)).count > 1
-        List {
+        ThemedListView {
             ForEach(days.keys.sorted(by: >), id: \.self) { date in
                 let day = stats.day(date)
                 Section {
@@ -833,7 +834,7 @@ struct ReadingGoalsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     Stepper(value: $yearlyGoal, in: 0...2000, step: yearlyGoal >= 100 ? 10 : 1) {
                         LabeledContent("Books This Year", value: yearlyGoal == 0 ? "Off" : "\(yearlyGoal)")

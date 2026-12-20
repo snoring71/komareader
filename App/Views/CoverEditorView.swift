@@ -511,7 +511,7 @@ private struct PageStrip: View {
                                         RoundedRectangle(cornerRadius: 4)
                                             .stroke(Color.onAccent, lineWidth: 5)
                                         RoundedRectangle(cornerRadius: 4)
-                                            .stroke(Color.primary, lineWidth: 3)
+                                            .stroke(Color.themeAccent, lineWidth: 3)
                                     }
                                 }
                         }

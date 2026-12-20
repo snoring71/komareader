@@ -10,6 +10,7 @@ struct SidebarOverlay<Library: View, Sidebar: View>: View {
     var edgeSwipeEnabled: Bool
     @ViewBuilder var library: Library
     @ViewBuilder var sidebar: Sidebar
+    @Environment(\.appTheme) private var theme
 
     static var width: CGFloat { 300 }
     private static var edgeWidth: CGFloat { 22 }
@@ -69,9 +70,11 @@ struct SidebarOverlay<Library: View, Sidebar: View>: View {
             .environment(\.sidebarSwipe, swipe)
             .frame(width: Self.width)
             .frame(maxHeight: .infinity)
+            // A theme other than Light or Black tints the frosted panel with its own surface color.
+            .background(theme.systemLook ? Color.clear : Color.themeSurface.opacity(0.85), ignoresSafeAreaEdges: .all)
             .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
             .overlay(alignment: .trailing) {
-                Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 0.5).ignoresSafeArea()
+                Rectangle().fill(Color.ink.opacity(0.08)).frame(width: 0.5).ignoresSafeArea()
             }
             .shadow(color: .black.opacity(0.15 * progress), radius: 12, x: 2)
             .simultaneousGesture(closeGesture)

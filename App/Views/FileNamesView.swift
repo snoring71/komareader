@@ -11,7 +11,7 @@ struct FileNamesView: View {
     @State private var samples: [Book] = []
 
     var body: some View {
-        List {
+        ThemedListView {
             Section {
                 ForEach($rules.rules) { $rule in
                     Toggle(isOn: $rule.isOn) {

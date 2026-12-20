@@ -8,7 +8,7 @@ struct ReaderDefaultsView: View {
 
     var body: some View {
         @Bindable var defaults = model.readerDefaults
-        Form {
+        ThemedForm {
             Section {
                 Picker("Reading Direction", selection: $defaults.direction) {
                     ForEach([ReaderOptions.Direction.leftToRight, .rightToLeft], id: \.self) { Text($0.title).tag($0) }

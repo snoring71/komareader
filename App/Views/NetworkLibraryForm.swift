@@ -24,7 +24,7 @@ struct NetworkLibraryForm: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     if kind.usesAddress {
                         TextField(placeholder, text: $address)

@@ -273,7 +273,7 @@ struct ReaderMenuBar: View {
             ), arrowEdge: .top) {
                 content { openPanel = nil }
                     // Popovers don't pick up the app root's switch style (#55).
-                    .toggleStyle(MonoToggleStyle())
+                    .appStyle()
                     .presentationCompactAdaptation(.popover)
             }
         }
@@ -300,10 +300,10 @@ struct ReaderBarButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         // On, a tinted button (the pink heart, the orange bookmark) keeps its color on a soft
         // wash; any other is a solid primary circle with the icon in the inverse color (#55).
-        let foreground: Color = isOn ? (tint ?? Color.onAccent) : Color.primary
+        let foreground: Color = isOn ? (tint ?? Color.onAccent) : Color.ink
         let fill: Color = isOn
-            ? (tint.map { $0.opacity(0.2) } ?? Color.primary)
-            : Color.primary.opacity(isOpen ? 0.14 : 0)
+            ? (tint.map { $0.opacity(0.2) } ?? Color.themeAccent)
+            : Color.ink.opacity(isOpen ? 0.14 : 0)
         configuration.label
             .font(.system(size: 19, weight: .medium))
             .foregroundStyle(foreground)

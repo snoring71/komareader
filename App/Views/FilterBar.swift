@@ -97,7 +97,7 @@ struct FilterChips: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Capsule().strokeBorder(Color.primary.opacity(0.25)))
+                        .background(Capsule().strokeBorder(Color.ink.opacity(0.25)))
                 }
                 if !filter.rules.isEmpty {
                     Button("Clear All") { filter = LibraryFilter() }
@@ -115,7 +115,7 @@ struct FilterChips: View {
             .padding(.horizontal)
             .padding(.vertical, 6)
         }
-        .foregroundStyle(Color.primary)
+        .foregroundStyle(Color.ink)
     }
 }
 
@@ -129,7 +129,7 @@ struct FilterPanel: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section("Status") {
                     ForEach(Book.Status.allValues, id: \.self) { status in
                         Toggle(status.rawValue.capitalized, isOn: chosen(.status, status.rawValue))
@@ -214,7 +214,7 @@ struct FilterPanel: View {
                 }
             }
         }
-        .toggleStyle(MonoToggleStyle())
+        .appStyle()
         .frame(minWidth: 360, minHeight: 520)
     }
 
@@ -292,7 +292,7 @@ struct FilterNameList: View {
     }
 
     var body: some View {
-        List {
+        ThemedListView {
             if search.isEmpty {
                 row("Any", value: "")
             }

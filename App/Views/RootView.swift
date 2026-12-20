@@ -35,8 +35,9 @@ struct RootView: View {
                             }
                         }
                         .toolbar { SidebarButton() }
+                        .themedScreen()
                         .navigationDestination(for: SidebarItem.self) {
-                            LibraryGridView(item: $0).toolbar { SidebarButton() }
+                            LibraryGridView(item: $0).toolbar { SidebarButton() }.themedScreen()
                         }
                     }
                     // Start from the top of the stack when another sidebar item is picked.
@@ -66,6 +67,7 @@ struct RootView: View {
                 }
             }
         }
+        .themedScreen()
         .onChange(of: model.openBook?.id) { _, id in
             ReaderRestore.note(bookId: id)
         }
@@ -86,7 +88,7 @@ struct RootView: View {
         )) { presented in
             let open = presented.open
             ReaderScreen(book: open.book, source: open.source, options: open.options, defaults: model.readerDefaults, handOff: open.handOff, intro: open.intro, bookmarks: open.bookmarks, pageTable: open.pageTable)
-                .toggleStyle(MonoToggleStyle())
+                .appStyle()
                 // Handed in again: a Mac running the iPad app (#145) presented the reader
                 // without the app's environment and crashed.
                 .environment(model)
@@ -95,35 +97,37 @@ struct RootView: View {
         // Reading history and stats (#181).
         .fullScreenCover(isPresented: $model.statsShown) {
             ReadingStatsView()
-                .toggleStyle(MonoToggleStyle())
+                .appStyle()
                 .environment(model)
         }
         .sheet(item: $model.bookInfo) { ref in
             BookInfoView(bookId: ref.id)
-                .toggleStyle(MonoToggleStyle())
+                .appStyle()
                 .environment(model)
         }
         .sheet(item: $model.tagEditor) { request in
             TagEditorView(bookIds: request.ids)
+                .appStyle()
                 .environment(model)
         }
         .sheet(item: $model.smartEditor) { request in
             SmartListEditor(listId: request.listId, initial: request.filter)
-                .toggleStyle(MonoToggleStyle())
+                .appStyle()
                 .environment(model)
         }
         .sheet(item: $model.listPicker) { request in
             ReadingListPicker(bookIds: request.ids)
+                .appStyle()
                 .environment(model)
         }
         .sheet(item: $model.dataEditor) { request in
             BookDataEditorView(bookIds: request.ids, seriesName: request.seriesName)
-                .toggleStyle(MonoToggleStyle())
+                .appStyle()
                 .environment(model)
         }
         .sheet(item: $model.lookupRequest) { request in
             OnlineLookupView(bookIds: request.ids, seriesName: request.seriesName)
-                .toggleStyle(MonoToggleStyle())
+                .appStyle()
                 .environment(model)
         }
         // Open In, the share sheet, Mail and AirDrop (#151).
@@ -147,10 +151,11 @@ struct RootView: View {
                         }
                     }
             }
+            .appStyle()
             .environment(model)
         }
         .sheet(isPresented: $model.wifiUploadShown) {
-            WiFiUploadView().environment(model)
+            WiFiUploadView().appStyle().environment(model)
         }
         .sheet(isPresented: $model.librariesShown) {
             NavigationStack {
@@ -161,10 +166,12 @@ struct RootView: View {
                         }
                     }
             }
+            .appStyle()
             .environment(model)
         }
         .fullScreenCover(item: $model.coverEditor) { request in
             CoverEditorView(book: request.book, initialEdit: request.initialEdit)
+                .appStyle()
                 .environment(model)
         }
         .alert("Something went wrong", isPresented: Binding(

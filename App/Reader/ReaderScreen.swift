@@ -153,15 +153,17 @@ struct ReaderScreen: View {
         .animation(.easeInOut(duration: 0.2), value: state.textStatus)
         .sheet(isPresented: $showInfo) {
             BookInfoView(bookId: state.book.id, source: state.source)
-                .toggleStyle(MonoToggleStyle())
+                .appStyle()
                 .environment(model)
         }
         .fullScreenCover(isPresented: $state.pageTableShown) {
             PageOverview(state: state)
+                .appStyle()
                 .environment(model)
         }
         .sheet(isPresented: $showCrop) {
             PageCropView(state: state)
+                .appStyle()
                 .environment(model)
         }
         // Reading direction changed in Book Info while the book is open.
@@ -484,7 +486,7 @@ struct ReaderScreen: View {
     /// over any page: light behind dark text, dark behind light text.
     private var statusBarScrim: some View {
         GeometryReader { geo in
-            let band = Color(uiColor: .systemBackground)
+            let band = Color.themeBackground
             LinearGradient(colors: [band.opacity(0.75), band.opacity(0)], startPoint: .top, endPoint: .bottom)
                 .frame(height: geo.safeAreaInsets.top + 14)
                 .offset(y: -geo.safeAreaInsets.top)
@@ -684,7 +686,7 @@ struct ReaderScreen: View {
                     .aspectRatio(contentMode: .fill)
                     .frame(width: 24, height: 34)
                     .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(Color.primary.opacity(0.2)))
+                    .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(Color.ink.opacity(0.2)))
                     .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
             }
             .buttonStyle(.plain)

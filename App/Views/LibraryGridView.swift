@@ -510,7 +510,7 @@ struct LibraryGridView: View {
                         Label("Filter", systemImage: filter.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     }
                     .accessibilityIdentifier("library-filter")
-                    .popover(isPresented: $showFilter) { FilterPanel(filter: $filter).environment(model) }
+                    .popover(isPresented: $showFilter) { FilterPanel(filter: $filter).appStyle().environment(model) }
                 }
                 if case .readingList = item, !books.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
@@ -551,9 +551,9 @@ struct LibraryGridView: View {
         } message: { kind in
             Text(kind.message)
         }
-        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
+        .sheet(isPresented: $showSettings) { SettingsView().appStyle().environment(model) }
         .sheet(isPresented: $reordering) {
-            if case .readingList(let id) = item { ReadingListOrderView(listId: id).environment(model) }
+            if case .readingList(let id) = item { ReadingListOrderView(listId: id).appStyle().environment(model) }
         }
     }
 
@@ -740,6 +740,7 @@ struct LibraryToolbar: ToolbarContent {
                 Section {
                     Button("Rescan Library", systemImage: "arrow.clockwise") { Task { await model.rescan() } }
                     Button("Settings…", systemImage: "gear") { showSettings = true }
+                        .accessibilityIdentifier("library-settings")
                 }
             } label: {
                 Label("Options", systemImage: "ellipsis")
@@ -1044,7 +1045,7 @@ struct SeriesGridView: View {
         .searchableWithHistory(text: $search, prompt: kind == .series ? "Search series" : kind == .authors ? "Search authors" : "Search publishers",
                                list: kind == .series ? "series" : kind == .authors ? "authors" : "publishers")
         .toolbar { LibraryToolbar(sort: $sort, coverSize: $coverSize, showSettings: $showSettings, sortOptions: LibraryGridView.SortOrder.forGroups, sortsByName: true, showTitles: $showTitles) }
-        .sheet(isPresented: $showSettings) { SettingsView().toggleStyle(MonoToggleStyle()).environment(model) }
+        .sheet(isPresented: $showSettings) { SettingsView().appStyle().environment(model) }
     }
 
     /// The letter index, by name order, for a long list: each letter and its first group.
@@ -1487,7 +1488,7 @@ struct BookCoverStack: View {
                 .font(.title3)
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(isSelected ? Color.onAccent : Color.white,
-                                 isSelected ? Color.primary : Color.black.opacity(0.25))
+                                 isSelected ? Color.themeAccent : Color.black.opacity(0.25))
                 .background {
                     if isSelected { Circle().stroke(Color.onAccent, lineWidth: 1.5).padding(1) }
                 }
@@ -1544,7 +1545,7 @@ extension View {
     /// lifted preview, drawn into an image, gets a plain fill instead.
     @ViewBuilder func badgeBackground(plain: Bool) -> some View {
         if plain {
-            background(Circle().fill(Color(.secondarySystemBackground).opacity(0.9)))
+            background(Circle().fill(Color.themeSurface.opacity(0.9)))
         } else {
             glassEffect(in: .circle)
         }
@@ -1725,7 +1726,7 @@ struct CoverImage: View {
         // A cover seen before is shown at once from memory, with no placeholder in between.
         let image = preloaded ?? loaded ?? url.flatMap { CoverMemoryCache.shared.image(for: $0, revision: revision) }
         // Opaque, so the shadow behind it does not show through the placeholder.
-        Color(.systemGray5)
+        Color.themeFill
             .aspectRatio(style.shape.aspect, contentMode: .fit)
             .overlay {
                 if let image {

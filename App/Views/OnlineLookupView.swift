@@ -323,7 +323,7 @@ struct LookupMatchView: View {
         let match = detailed ?? result
         let found = matches
         let preview = LookupMatcher.seriesValues(match.values)
-        Form {
+        ThemedForm {
             Section {
                 LookupResultRow(result: match)
                 if let url = match.url.flatMap(URL.init(string:)) {
