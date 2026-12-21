@@ -188,6 +188,40 @@ import Testing
         #expect(store.existingCoverURL(bookId: "C") != nil)
     }
 
+    /// Zach, 2026-12-20: a cover edited on the PC often only showed on the iPad after a restart.
+    /// The edited cover file can arrive after the record (or replace an older edit), so a
+    /// thumbnail made in between is newer than the edit but shows the old cover.
+    @Test func anEditedCoverArrivingAfterItsRecordMakesTheThumbnailStale() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let store = try RecordStore.open(dataRoot: root.appendingPathComponent("Data"), folderName: "Lib")
+        let covers = CoverService(store: store, thumbnailDirectory: root.appendingPathComponent("Thumbs"), cloudPause: 0)
+        let folder = try makeFolderBook(in: root, name: "Edited 1")
+        let book = Book(id: "E", relativePath: "E", title: "E", folder: "", format: .folder, size: nil, modified: nil,
+                        isDownloaded: true, isMissing: false, addedAt: Date(), pageCount: nil, currentPage: nil,
+                        finished: false, lastReadAt: nil, direction: nil, favorite: false, bookmarked: false, series: "E", number: nil)
+        // The other device's record (with its edit) is here, its cover file not yet.
+        var record = BookRecord(bookId: "E", file: .init(path: "E", size: nil, modified: nil))
+        record.cover = BookRecord.CoverEdit(page: 1, updatedAt: Date().addingTimeInterval(-60))
+        try store.write(record)
+        await covers.request(book, fileURL: folder, urgent: true)
+        #expect(await waitFor { covers.existingThumbnail(bookId: "E") != nil })
+        #expect(!covers.thumbnailIsStale(bookId: "E", record: store.read(bookId: "E")))
+
+        // Then the edited cover arrives.
+        try Data(repeating: 1, count: 10).write(to: store.coverURL(bookId: "E", custom: true))
+        #expect(covers.thumbnailIsStale(bookId: "E", record: store.read(bookId: "E")))
+
+        // Made again from it: up to date, until a newer edited cover replaces it.
+        let jpeg = try #require(ImageDecoder.jpegData(try ImageDecoder.downsample(url: folder.appendingPathComponent("001.jpg"), maxPixelSize: 30)))
+        try jpeg.write(to: store.coverURL(bookId: "E", custom: true))
+        await covers.invalidate(bookId: "E")
+        await covers.request(book, fileURL: folder, urgent: true)
+        #expect(await waitFor { covers.existingThumbnail(bookId: "E") != nil })
+        #expect(!covers.thumbnailIsStale(bookId: "E", record: store.read(bookId: "E")))
+        try (jpeg + Data([0])).write(to: store.coverURL(bookId: "E", custom: true))
+        #expect(covers.thumbnailIsStale(bookId: "E", record: store.read(bookId: "E")))
+    }
+
     @Test func newCoversLoseTheirPlainSideMargins() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let store = try RecordStore.open(dataRoot: root.appendingPathComponent("Data"), folderName: "Lib")

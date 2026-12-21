@@ -61,8 +61,17 @@ public sealed partial class LibraryWindow
     {
         if (library is not { } lib) return;
         BookSource source;
-        try { source = await Task.Run(() => BookSource.Open(book.File)); }
-        catch (Exception e) { Log.Error("Opening a book for its cover", e); return; }
+        try
+        {
+            await lib.EnsureDownloadedAsync(book);
+            source = await Task.Run(() => BookSource.Open(book.File));
+        }
+        catch (Exception e)
+        {
+            Log.Error("Opening a book for its cover", e);
+            ShowNotice($"Couldn't open {book.Title}: {e.Message}");
+            return;
+        }
         using var openBook = source;
 
         var edit = book.Record?.Cover;

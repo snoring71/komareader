@@ -29,6 +29,9 @@ public sealed partial class ReaderWindow : Window
 {
     static readonly Dictionary<string, ReaderWindow> Open = [];
 
+    /// <summary>Whether the book is open in a reader window.</summary>
+    public static bool IsOpen(string bookId) => Open.ContainsKey(bookId);
+
     readonly Library library;
     readonly LibraryBook book;
     BookSource? source;
@@ -159,6 +162,37 @@ public sealed partial class ReaderWindow : Window
         _ = LoadAsync();
     }
 
+    /// <summary>A network library's book is downloaded first, with its progress in the middle of the window.</summary>
+    async Task DownloadIfNeededAsync()
+    {
+        if (library.Remote is null || library.IsDownloaded(book)) return;
+        var status = new TextBlock
+        {
+            Text = "Downloading…",
+            FontSize = 15,
+            FontFamily = Look.Font,
+            Foreground = Look.Brush(Colors.White),
+            Opacity = 0.8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        root.Children.Add(status);
+        void Progress(LibraryBook b, double? fraction)
+        {
+            if (b.BookId == book.BookId && fraction is { } f) status.Text = $"Downloading… {f:P0}";
+        }
+        library.DownloadProgress += Progress;
+        try
+        {
+            await library.EnsureDownloadedAsync(book);
+        }
+        finally
+        {
+            library.DownloadProgress -= Progress;
+            root.Children.Remove(status);
+        }
+    }
+
     void OnThemePreferenceChanged()
     {
         root.RequestedTheme = Themes.Requested(library.Settings);
@@ -169,6 +203,7 @@ public sealed partial class ReaderWindow : Window
     {
         try
         {
+            await DownloadIfNeededAsync();
             source = await Task.Run(() => BookSource.Open(book.File));
         }
         catch (Exception e)

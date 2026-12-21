@@ -88,4 +88,14 @@ public sealed class LibraryPlace
     public string Name { get; set; } = "";
     public string? FolderName { get; set; }
     public string? SourceKey { get; set; }
+    /// <summary>Set for network libraries: the key for the password in Credential Manager and the downloads folder.</summary>
+    public string? Id { get; set; }
+    /// <summary>A WebDAV, SMB, Komga or Kavita library's server; null for a folder on this PC.</summary>
+    public Core.Remote.NetworkSource? Network { get; set; }
+
+    /// <summary>Where a network library keeps the books it has downloaded.</summary>
+    public static string DownloadsFolder(string id) => System.IO.Path.Combine(AppSettings.Directory, "Network Libraries", id);
+
+    /// <summary>What Settings shows under the name: the folder, or the server.</summary>
+    public string Detail => Network?.Description ?? Folder;
 }

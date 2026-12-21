@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using KomaReader.Core;
+using KomaReader.Core.Remote;
 using Microsoft.UI.Dispatching;
 
 namespace KomaReader.App;
@@ -60,8 +61,185 @@ public sealed class Library : IDisposable
         }
         var store = RecordStore.Open(dataRoot, settings.LibraryFolderName, settings.LibrarySourceKey);
         var library = new Library(settings, store, folder, dataRoot, dispatcher);
+        if (settings.CurrentPlace() is { Network: { Downloads: true } network, Id: { } id } place)
+        {
+            library.Network = network;
+            library.Remote = network.Client(Credentials.Read(id));
+            library.Name = place.Name;
+            Directory.CreateDirectory(folder);
+        }
+        else if (settings.CurrentPlace() is { Network: { } smb } smbPlace)
+        {
+            library.Network = smb;
+            library.Name = smbPlace.Name;
+        }
         library.StartWatching();
         return library;
+    }
+
+    // MARK: Network libraries (WebDAV, SMB, Komga, Kavita)
+
+    /// <summary>The server of a WebDAV, SMB, Komga or Kavita library; null for a folder on this PC.</summary>
+    public NetworkSource? Network { get; private set; }
+
+    /// <summary>
+    /// The client of a library whose books are listed from a server and downloaded when opened
+    /// (WebDAV, Komga, Kavita). Null for folders on this PC and SMB shares, which Windows reads itself.
+    /// </summary>
+    public IRemoteFileClient? Remote { get; private set; }
+
+    /// <summary>The library's name as Settings shows it.</summary>
+    public string? Name { get; private set; }
+
+    /// <summary>Why the server couldn't be listed the last time, or null.</summary>
+    public string? NetworkError { get; set; }
+
+    RemoteListing? listing;
+    readonly Dictionary<string, Task> downloads = [];
+
+    /// <summary>Raised on the UI thread as a book downloads (0…1), and with null once it is done or failed.</summary>
+    public event Action<LibraryBook, double?>? DownloadProgress;
+
+    /// <summary>Whether the book's file is on this PC: downloaded from its server, or not just a placeholder in iCloud.</summary>
+    public bool IsDownloaded(LibraryBook book) => Remote is null
+        ? !CloudFiles.IsCloudOnly(book.File.FullPath)
+        : RemoteMirror.IsDownloaded(book.File.FullPath, book.File.Format, book.File.Size);
+
+    public bool IsDownloading(LibraryBook book) => downloads.ContainsKey(book.BookId);
+
+    /// <summary>The book's path on its server.</summary>
+    string ServerPath(LibraryBook book) => listing?.ServerPath(book.File.RelativePath) ?? book.File.RelativePath;
+
+    /// <summary>Downloads a network library's book if it isn't on this PC yet. Throws with a message a person can act on.</summary>
+    public Task EnsureDownloadedAsync(LibraryBook book)
+    {
+        if (Remote is not { } remote || IsDownloaded(book)) return Task.CompletedTask;
+        if (downloads.TryGetValue(book.BookId, out var running)) return running;
+        var progress = new Progress<double>(fraction => DownloadProgress?.Invoke(book, fraction));
+        var task = Task.Run(() => RemoteMirror.DownloadAsync(remote, ServerPath(book), book.File.Format, book.File.FullPath, progress, closing.Token));
+        downloads[book.BookId] = task;
+        DownloadProgress?.Invoke(book, 0);
+        return Finish();
+
+        async Task Finish()
+        {
+            try { await task; }
+            finally
+            {
+                downloads.Remove(book.BookId);
+                DownloadProgress?.Invoke(book, null);
+                RaiseChanged(false, new[] { book });
+            }
+        }
+    }
+
+    /// <summary>Downloads several books, one after another (errors are logged and the rest go on).</summary>
+    public async Task DownloadAsync(IEnumerable<LibraryBook> books)
+    {
+        foreach (var book in books.ToList())
+        {
+            if (closing.IsCancellationRequested) return;
+            try { await EnsureDownloadedAsync(book); }
+            catch (Exception e) when (e is not OperationCanceledException) { Log.Error($"Downloading {book.File.RelativePath}", e); }
+        }
+    }
+
+    /// <summary>Frees the space a network library's downloaded books take on this PC.</summary>
+    public void RemoveDownloads(IEnumerable<LibraryBook> books)
+    {
+        if (Remote is null) return;
+        var changed = new List<LibraryBook>();
+        foreach (var book in books)
+        {
+            if (IsDownloading(book) || ReaderWindow.IsOpen(book.BookId)) continue;
+            try
+            {
+                RemoteMirror.Remove(book.File.FullPath);
+                changed.Add(book);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error($"Removing {book.File.RelativePath}", e); }
+        }
+        if (changed.Count > 0) RaiseChanged(false, changed);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="read"/> on the book's file. A network library's book that isn't
+    /// downloaded is fetched into a scratch file for it and deleted after (for its cover).
+    /// </summary>
+    public async Task<T?> WithBookFileAsync<T>(LibraryBook book, Func<ScannedBook, Task<T?>> read)
+    {
+        if (Remote is not { } remote || IsDownloaded(book)) return await read(book.File);
+        var scratch = Path.Combine(AppSettings.Directory, "Scratch", $"{Guid.NewGuid():N}{Path.GetExtension(book.File.FullPath)}");
+        try
+        {
+            await RemoteMirror.DownloadAsync(remote, ServerPath(book), book.File.Format, scratch, null, closing.Token);
+            return await read(book.File with { FullPath = scratch });
+        }
+        finally
+        {
+            try { RemoteMirror.Remove(scratch); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>A Komga or Kavita book's cover from the server; null for other libraries or when the server has none.</summary>
+    public async Task<byte[]?> ServerCoverAsync(LibraryBook book)
+    {
+        if (Remote is not IComicServerClient server) return null;
+        try { return await server.CoverAsync(ServerPath(book), closing.Token); }
+        catch (Exception e) when (e is RemoteException or HttpRequestException) { return null; }
+    }
+
+    string ListingCache => Path.Combine(Folder, ".listing.json");
+
+    /// <summary>Lists the server's books; when it can't be reached, the last listing is used, so the library still shows.</summary>
+    async Task<(List<ScannedBook> Books, IReadOnlyDictionary<string, ServerProgress> Progress)> ListServerAsync(IRemoteFileClient remote)
+    {
+        try
+        {
+            var found = await RemoteScanner.ScanAsync(remote, Folder, cancel: closing.Token);
+            listing = found;
+            NetworkError = null;
+            var progress = (remote as IComicServerClient)?.ServerProgress ?? new Dictionary<string, ServerProgress>();
+            _ = Task.Run(() => SaveListing(found));
+            return (found.Books, progress);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !closing.IsCancellationRequested)
+        {
+            NetworkError = $"Couldn't reach “{Name}”: {e.Message}";
+            Log.Error("Listing the server", e);
+            listing ??= LoadListing();
+            return (listing?.Books ?? files, new Dictionary<string, ServerProgress>());
+        }
+    }
+
+    sealed record CachedBook(string Path, BookFormat Format, long? Size, DateTimeOffset? Modified, string? ServerPath);
+
+    void SaveListing(RemoteListing found)
+    {
+        try
+        {
+            var books = found.Books.Select(b => new CachedBook(b.RelativePath, b.Format, b.Size, b.Modified,
+                found.ServerPaths.GetValueOrDefault(b.RelativePath))).ToList();
+            AtomicFile.Write(ListingCache, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(books));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("Saving the server's listing", e); }
+    }
+
+    RemoteListing? LoadListing()
+    {
+        try
+        {
+            if (!File.Exists(ListingCache)) return null;
+            var books = System.Text.Json.JsonSerializer.Deserialize<List<CachedBook>>(File.ReadAllBytes(ListingCache)) ?? [];
+            var result = new RemoteListing([], []);
+            foreach (var b in books)
+            {
+                result.Books.Add(new ScannedBook(RemoteScanner.MirrorPath(Folder, b.Path), b.Path, b.Format, b.Size, b.Modified));
+                if (b.ServerPath is { } server) result.ServerPaths[b.Path] = server;
+            }
+            return result;
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException) { return null; }
     }
 
     List<ScannedBook> files = [];
@@ -79,9 +257,11 @@ public sealed class Library : IDisposable
     /// </summary>
     public async Task ReloadAsync(bool scanFolder = true)
     {
+        IReadOnlyDictionary<string, ServerProgress> serverProgress = new Dictionary<string, ServerProgress>();
         if (scanFolder || files.Count == 0)
         {
-            files = await Task.Run(() => LibraryScanner.Scan(Folder));
+            if (Remote is { } remote) (files, serverProgress) = await ListServerAsync(remote);
+            else files = await Task.Run(() => LibraryScanner.Scan(Folder));
             if (Books.Count == 0)
             {
                 // First load: show the books before their records are read.
@@ -91,8 +271,11 @@ public sealed class Library : IDisposable
             }
         }
         var cloudOnly = new List<string>();
+        var scanned = files;
         var (books, shared, tags, lists) = await Task.Run(() =>
-            (LibraryBooks.Join(files, Store.ConsolidatedRecords(cloudOnly)),
+            (LibraryBooks.Join(scanned, serverProgress.Count == 0
+                    ? Store.ConsolidatedRecords(cloudOnly)
+                    : ServerProgressSync.Apply(serverProgress, Store.ConsolidatedRecords(cloudOnly), Store, scanned)),
              RecordStore.ReadSettings(DataRoot),
              Store.ReadTagList(),
              Store.ReadLists()));
@@ -156,11 +339,23 @@ public sealed class Library : IDisposable
         recordWatcher.Renamed += (_, _) => Schedule(false);
         recordWatcher.Deleted += (_, _) => Schedule(false);
         recordWatcher.EnableRaisingEvents = true;
-        folderWatcher = new FileSystemWatcher(Folder) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName };
-        folderWatcher.Created += (_, _) => Schedule(true);
-        folderWatcher.Deleted += (_, _) => Schedule(true);
-        folderWatcher.Renamed += (_, _) => Schedule(true);
-        folderWatcher.EnableRaisingEvents = true;
+        // A server's books are listed from the server (on open and Refresh), not from the downloads folder.
+        if (Remote is null)
+        {
+            try
+            {
+                folderWatcher = new FileSystemWatcher(Folder) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName };
+                folderWatcher.Created += (_, _) => Schedule(true);
+                folderWatcher.Deleted += (_, _) => Schedule(true);
+                folderWatcher.Renamed += (_, _) => Schedule(true);
+                folderWatcher.EnableRaisingEvents = true;
+            }
+            catch (Exception e) when (e is ArgumentException or IOException or PlatformNotSupportedException)
+            {
+                // A network share that can't be watched (or isn't reachable): Refresh looks again.
+                Log.Error("Watching the library folder", e);
+            }
+        }
         coverWatcher = new FileSystemWatcher(Store.CoversDirectory, "*.jpg")
         {
             // Attributes: iCloud clears the placeholder attributes when a download finishes.
@@ -585,7 +780,14 @@ public sealed class Library : IDisposable
 
     public void SaveProgress(LibraryBook book, int page, int pageCount, bool finished)
     {
-        Update(book, r => r.SetProgress(DeviceId, page, pageCount, finished, DateTimeOffset.UtcNow));
+        var finishedElsewhere = false;
+        Update(book, r => finishedElsewhere = r.SetProgress(DeviceId, page, pageCount, finished, DateTimeOffset.UtcNow));
+        // Komga and Kavita hear about it too, as from the iPad.
+        if (Remote is IComicServerClient server)
+        {
+            var path = ServerPath(book);
+            _ = Task.Run(() => server.PushProgressAsync(path, page, pageCount, finished || finishedElsewhere));
+        }
     }
 
     public void SetFavorite(LibraryBook book, bool favorite) => Update(book, r =>
@@ -709,6 +911,7 @@ public sealed class Library : IDisposable
     public void Dispose()
     {
         closing.Cancel();
+        Remote?.Dispose();
         recordWatcher?.Dispose();
         folderWatcher?.Dispose();
         coverWatcher?.Dispose();
