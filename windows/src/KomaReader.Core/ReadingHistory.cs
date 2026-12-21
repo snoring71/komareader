@@ -115,25 +115,28 @@ public sealed class ReadingHistoryStore(string dataRoot)
     public void Save(ReadingSession session, string device, string? deviceName)
     {
         var path = FilePath(device, session.Start);
-        var file = ReadFile(path) ?? NewFile(device, deviceName);
-        file["device"] = device;
-        if (deviceName is not null) file["deviceName"] = deviceName;
-        var sessions = file["sessions"] as JsonArray ?? [];
-        var list = sessions.Select(n => n?.DeepClone()).OfType<JsonObject>().ToList();
-        var stored = session.ToJson();
-        var index = list.FindIndex(s => s["id"]?.GetValueKind() == JsonValueKind.String && s["id"]!.GetValue<string>() == session.Id);
-        if (index >= 0)
+        SyncedFile.Update(path, data =>
         {
-            // Keep keys a newer app may have added.
-            foreach (var (key, value) in stored) list[index][key] = value?.DeepClone();
-        }
-        else
-        {
-            list.Add(stored);
-            list = list.OrderBy(s => SyncJson.ParseDate(s["start"]?.GetValueKind() == JsonValueKind.String ? s["start"]!.GetValue<string>() : null) ?? DateTimeOffset.MinValue).ToList();
-        }
-        file["sessions"] = new JsonArray(list.Cast<JsonNode?>().ToArray());
-        AtomicFile.Write(path, SyncJson.Serialize(file));
+            var file = (data is null ? null : SyncJson.Parse(data)) ?? NewFile(device, deviceName);
+            file["device"] = device;
+            if (deviceName is not null) file["deviceName"] = deviceName;
+            var sessions = file["sessions"] as JsonArray ?? [];
+            var list = sessions.Select(n => n?.DeepClone()).OfType<JsonObject>().ToList();
+            var stored = session.ToJson();
+            var index = list.FindIndex(s => s["id"]?.GetValueKind() == JsonValueKind.String && s["id"]!.GetValue<string>() == session.Id);
+            if (index >= 0)
+            {
+                // Keep keys a newer app may have added.
+                foreach (var (key, value) in stored) list[index][key] = value?.DeepClone();
+            }
+            else
+            {
+                list.Add(stored);
+                list = list.OrderBy(s => SyncJson.ParseDate(s["start"]?.GetValueKind() == JsonValueKind.String ? s["start"]!.GetValue<string>() : null) ?? DateTimeOffset.MinValue).ToList();
+            }
+            file["sessions"] = new JsonArray(list.Cast<JsonNode?>().ToArray());
+            return SyncJson.Serialize(file);
+        });
     }
 
     /// <summary>Notes sessions as deleted, in this device's file for the month of <paramref name="date"/>. Every device then leaves them out.</summary>
@@ -142,14 +145,17 @@ public sealed class ReadingHistoryStore(string dataRoot)
         var wanted = ids.ToList();
         if (wanted.Count == 0) return;
         var path = FilePath(device, date);
-        var file = ReadFile(path) ?? NewFile(device, deviceName);
-        file["device"] = device;
-        if (deviceName is not null) file["deviceName"] = deviceName;
-        var deleted = (file["deleted"] as JsonArray)?.Where(n => n?.GetValueKind() == JsonValueKind.String)
-            .Select(n => n!.GetValue<string>()).ToHashSet() ?? [];
-        deleted.UnionWith(wanted);
-        file["deleted"] = new JsonArray(deleted.Order(StringComparer.Ordinal).Select(i => (JsonNode?)JsonValue.Create(i)).ToArray());
-        AtomicFile.Write(path, SyncJson.Serialize(file));
+        SyncedFile.Update(path, data =>
+        {
+            var file = (data is null ? null : SyncJson.Parse(data)) ?? NewFile(device, deviceName);
+            file["device"] = device;
+            if (deviceName is not null) file["deviceName"] = deviceName;
+            var deleted = (file["deleted"] as JsonArray)?.Where(n => n?.GetValueKind() == JsonValueKind.String)
+                .Select(n => n!.GetValue<string>()).ToHashSet() ?? [];
+            deleted.UnionWith(wanted);
+            file["deleted"] = new JsonArray(deleted.Order(StringComparer.Ordinal).Select(i => (JsonNode?)JsonValue.Create(i)).ToArray());
+            return SyncJson.Serialize(file);
+        });
     }
 
     /// <summary>Every device's sessions, oldest first, each with its device filled in; deleted ones left out. Also each device's name.</summary>
@@ -192,13 +198,5 @@ public sealed class ReadingHistoryStore(string dataRoot)
         return file;
     }
 
-    static JsonObject? ReadFile(string path)
-    {
-        try
-        {
-            return File.Exists(path) ? SyncJson.Parse(File.ReadAllBytes(path)) : null;
-        }
-        catch (IOException) { return null; }
-        catch (UnauthorizedAccessException) { return null; }
-    }
+    static JsonObject? ReadFile(string path) => SyncedFile.Read(path) is { } data ? SyncJson.Parse(data) : null;
 }

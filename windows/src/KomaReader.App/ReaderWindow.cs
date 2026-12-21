@@ -39,7 +39,15 @@ public sealed partial class ReaderWindow : Window
     readonly Grid root = new() { Background = Look.Brush(Colors.Black), IsTabStop = true };
     readonly Canvas canvas = new();
     readonly Grid stage = new();
-    readonly DispatcherTimer saveSoon = new() { Interval = TimeSpan.FromSeconds(1) };
+    /// <summary>
+    /// Runs from the first page turn not saved yet. The place is saved at most every half minute
+    /// while reading, and at once when the last page is reached or the window is left or closed.
+    /// </summary>
+    readonly DispatcherTimer saveSoon = new();
+    static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan SaveEnd = TimeSpan.FromSeconds(1);
+    /// <summary>When the page on screen was turned to: what its progress is dated, however much later it is saved.</summary>
+    DateTimeOffset turnedAt;
 
     readonly Dictionary<int, (int Width, int Height)> sizes = [];
     readonly Dictionary<int, ImageSource> cache = [];
@@ -155,7 +163,7 @@ public sealed partial class ReaderWindow : Window
             e.Handled = true;
         };
         root.SizeChanged += (_, _) => Relayout();
-        saveSoon.Tick += (_, _) => { saveSoon.Stop(); SaveProgress(); };
+        saveSoon.Tick += (_, _) => SaveProgress();
         library.Changed += OnLibraryChanged;
         Look.ThemeChanged += OnThemePreferenceChanged;
         Closed += (_, _) =>
@@ -163,6 +171,7 @@ public sealed partial class ReaderWindow : Window
             Look.ThemeChanged -= OnThemePreferenceChanged;
             library.Changed -= OnLibraryChanged;
             SaveProgress();
+            library.FlushSaves(book);
             checkpoint.Stop();
             EndReading();
             Open.Remove(book.BookId);
@@ -171,7 +180,15 @@ public sealed partial class ReaderWindow : Window
         Activated += (_, e) =>
         {
             isActive = e.WindowActivationState != WindowActivationState.Deactivated;
-            if (!isActive) { HideLoupe(); EndReading(); return; }
+            if (!isActive)
+            {
+                HideLoupe();
+                EndReading();
+                // Going to another window, or another device: this one's place should be there.
+                if (saveSoon.IsEnabled) SaveProgress();
+                library.FlushSaves(book);
+                return;
+            }
             activatedAt = DateTime.UtcNow;
             NoteReading(resumed: true);
             // Windows may have turned dark or light meanwhile ("Only in Dark Mode").
@@ -309,7 +326,11 @@ public sealed partial class ReaderWindow : Window
         zoomAnchor = null;
         startAtEnd = fromEnd;
         _ = ShowAsync();
-        saveSoon.Stop();
+        turnedAt = DateTimeOffset.UtcNow;
+        var atEnd = current == spreads.Count - 1;
+        if (atEnd) saveSoon.Stop();
+        if (saveSoon.IsEnabled) return;
+        saveSoon.Interval = atEnd ? SaveEnd : SaveEvery;
         saveSoon.Start();
     }
 
@@ -974,13 +995,15 @@ public sealed partial class ReaderWindow : Window
 
     void SaveProgress()
     {
+        var turned = saveSoon.IsEnabled;
+        saveSoon.Stop();
         if (source is null || spreads.Count == 0 || current == savedSpread) return;
         savedSpread = current;
         var page = spreads[current][0].Page;
         var finished = current == spreads.Count - 1;
         try
         {
-            library.SaveProgress(book, page, source.PageCount, finished);
+            library.SaveProgress(book, page, source.PageCount, finished, turned ? turnedAt : null);
             if (book.Latest is { } latest) handledProgress = latest.Progress.UpdatedAt;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
