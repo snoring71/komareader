@@ -1252,10 +1252,7 @@ final class AppModel {
                 }
                 // Covers edited on another device since this device made its thumbnail.
                 let stale = records.compactMap { record -> String? in
-                    guard let edited = record.cover?.updatedAt, let thumb = covers?.existingThumbnail(bookId: record.bookId),
-                          let made = (try? thumb.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-                          made < edited else { return nil }
-                    return record.bookId
+                    covers?.thumbnailIsStale(bookId: record.bookId, record: record) == true ? record.bookId : nil
                 }
                 let books = try index.apply(scan: scanned, records: records, rules: rules)
                     .naturallySorted(by: \.relativePath)
@@ -2839,7 +2836,10 @@ extension AppModel {
             offerLiveHandOff(records)
         }
 
-        if !changes.coverIds.isEmpty { await syncedCoversChanged(changes.coverIds) }
+        // A cover edited on another device: its record and its .custom.jpg arrive separately,
+        // in either order, so either one arriving is a reason to look at the thumbnail.
+        let coverIds = changes.coverIds.union(records.values.filter { $0.cover != nil && thumbnails[$0.bookId] != nil }.map(\.bookId))
+        if !coverIds.isEmpty { await syncedCoversChanged(coverIds) }
     }
 
     /// Puts other devices' progress, flags, tags, ratings and edits into the library. The open
@@ -2906,16 +2906,15 @@ extension AppModel {
         }
         guard !withThumbnail.isEmpty else { return }
         let items = withThumbnail
-        // Only a cover edited (or reset) since this device made its thumbnail needs a new one,
-        // the same test a rescan makes. The file's own date is no guide: copying covers into
-        // iCloud, or another device's copy of the same first page arriving, gives it a new date,
-        // and that made every thumbnail in the library get made again.
+        // Only a cover edited (or reset) since this device made its thumbnail, or whose edited
+        // cover file has changed since, needs a new one: the same test a rescan makes. The plain
+        // cover's date is no guide: copying covers into iCloud, or another device's copy of the
+        // same first page arriving, gives it a new date, and that made every thumbnail in the
+        // library get made again.
+        guard let covers else { return }
         let newer = await Task.detached(priority: .utility) { () -> [String] in
             items.compactMap { item in
-                guard let edited = store.read(bookId: item.id)?.cover?.updatedAt,
-                      let thumbDate = (try? item.thumb.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-                      edited > thumbDate else { return nil }
-                return item.id
+                covers.thumbnailIsStale(bookId: item.id, record: store.read(bookId: item.id)) ? item.id : nil
             }
         }.value
         for id in newer {

@@ -149,6 +149,51 @@ public actor CoverService {
         pump()
     }
 
+    /// Whether the book's thumbnail no longer shows its cover, so it should be made again: the
+    /// cover was edited (or reset) after the thumbnail was made, or the edited cover file
+    /// (`.custom.jpg`) is not the one the thumbnail was made from. iCloud can deliver another
+    /// device's edited cover before or after its record, and a newer edit can replace an older
+    /// one while this device still has the old file, so the record's date alone misses some edits.
+    /// A thumbnail made before the app noted its source only gets the date test.
+    public nonisolated func thumbnailIsStale(bookId: String, record: BookRecord?) -> Bool {
+        guard let thumb = existingThumbnail(bookId: bookId) else { return false }
+        let made = (try? thumb.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        if let edited = record?.cover?.updatedAt, edited > made { return true }
+        guard let source = Self.readSource(of: thumb),
+              let custom = Self.stamp(of: store.coverURL(bookId: bookId, custom: true)) else { return false }
+        return custom != source
+    }
+
+    /// Notes on the thumbnail which shared cover file it was made from (see `thumbnailIsStale`).
+    private static func noteSource(of thumbURL: URL, store: RecordStore, bookId: String) {
+        let source = stamp(of: store.coverURL(bookId: bookId, custom: true))
+            ?? stamp(of: store.coverURL(bookId: bookId, custom: false)) ?? "none"
+        thumbURL.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return }
+            _ = source.withCString { setxattr(path, sourceAttribute, $0, strlen($0), 0, 0) }
+        }
+    }
+
+    private static let sourceAttribute = "com.komareader.cover-source"
+
+    private static func readSource(of thumbURL: URL) -> String? {
+        thumbURL.withUnsafeFileSystemRepresentation { path -> String? in
+            guard let path else { return nil }
+            let size = getxattr(path, sourceAttribute, nil, 0, 0, 0)
+            guard size > 0 else { return nil }
+            var buffer = [UInt8](repeating: 0, count: size)
+            guard getxattr(path, sourceAttribute, &buffer, size, 0, 0) == size else { return nil }
+            return String(decoding: buffer, as: UTF8.self)
+        }
+    }
+
+    /// A cover file's name, size and date, or nil if there is none.
+    private static func stamp(of url: URL) -> String? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let date = values.contentModificationDate else { return nil }
+        return "\(url.lastPathComponent)|\(values.fileSize ?? 0)|\(date.timeIntervalSince1970)"
+    }
+
     /// Removes the local thumbnail so it is rebuilt (for example after a cover edit).
     public func invalidate(bookId: String) {
         try? FileManager.default.removeItem(at: thumbnailURL(bookId: bookId))
@@ -209,6 +254,7 @@ public actor CoverService {
                 // rather than fall back to downloading the whole book (#137).
                 try await CloudFiles.download(shared, timeout: 120)
                 try writeThumbnail(from: try ImageDecoder.downsample(url: shared, maxPixelSize: thumbnailHeight), to: thumbURL)
+                noteSource(of: thumbURL, store: store, bookId: book.id)
                 return (thumbURL, nil)
             }
             // 2. Otherwise read the first page, fetching the book from iCloud if needed.
@@ -218,6 +264,7 @@ public actor CoverService {
                 guard let jpeg = try coverJPEG(image) else { return (nil, nil) }
                 try store.writeCover(jpeg, bookId: book.id)
                 try writeThumbnail(from: try ImageDecoder.downsample(data: jpeg, maxPixelSize: thumbnailHeight), to: thumbURL)
+                noteSource(of: thumbURL, store: store, bookId: book.id)
                 return (thumbURL, nil)
             }
             if let fetcher {
@@ -247,6 +294,7 @@ public actor CoverService {
             try store.writeCover(jpeg, bookId: book.id)
             let shown = autoCrop(page, book: book, store: store) ?? jpeg
             try writeThumbnail(from: try ImageDecoder.downsample(data: shown, maxPixelSize: thumbnailHeight), to: thumbURL)
+            noteSource(of: thumbURL, store: store, bookId: book.id)
             return (thumbURL, metadata)
         } catch {
             return (nil, nil)
