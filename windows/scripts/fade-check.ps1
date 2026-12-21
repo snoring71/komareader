@@ -57,7 +57,7 @@ function Take($name, [scriptblock]$do, $ms, $every, [bool]$film) {
   [Film]::Shoot($ms, $every, $bounds.Width, $bounds.Height)
   Write-Host "CURVE $name $([Film]::Curve())"
   if ($film) { Sheet $name }
-  Start-Sleep -Milliseconds 600
+  Start-Sleep -Milliseconds 900
 }
 function Find($type, $name) {
   $root = [System.Windows.Automation.AutomationElement]::RootElement
@@ -72,7 +72,11 @@ $menuItem = [System.Windows.Automation.ControlType]::MenuItem
 @{ DataRoot = (Join-Path $env:USERPROFILE "iCloudDrive\iCloud~com~zach~comicreader"); LibraryFolder = (Join-Path $env:USERPROFILE "iCloudDrive\iCloud~com~example~Comics"); GridScale = 1; Theme = "light"; ShowTitles = $true } |
   ConvertTo-Json | Set-Content (Join-Path $env:LOCALAPPDATA "KomaReader\settings.json")
 
-foreach ($slow in "10", "1") {
+foreach ($run in "10,0", "10,1", "1,0") {
+  $slow, $effects = $run.Split(",")
+  [Film]::SystemParametersInfo(0x1043, 0, [IntPtr][int]$effects, 3) | Out-Null
+  [Film]::SystemParametersInfo(0x1042, 0, [ref]$anim, 0) | Out-Null
+  Write-Host "CURVE == slowdown $slow, animation effects $anim"
   $env:KOMAREADER_FADE_SLOWDOWN = $slow
   $film = $slow -eq "10"; $ms = if ($film) { 2000 } else { 400 }; $every = if ($film) { 100 } else { 15 }
   $app = Start-Process -FilePath $Exe -PassThru
@@ -80,18 +84,25 @@ foreach ($slow in "10", "1") {
   $options = Find $button "Options"; $filter = Find $button "Filter"
   $empty = [pscustomobject]@{ X = 500; Y = $bounds.Height - 60 }
   [Film]::Move($options.X, $options.Y); Start-Sleep 1
-  Take "menu-open-x$slow" { [Film]::Click($false) } $ms $every $film
+  Take "menu-open-x$slow-e$effects" { [Film]::Click($false) } $ms $every $film
   $sort = Find $menuItem "Sort By"
   if ($sort) {
     [Film]::Move($sort.X, $sort.Y)
-    Take "submenu-open-x$slow" { [Film]::Click($false) } $ms $every $film
+    Take "submenu-open-x$slow-e$effects" { [Film]::Click($false) } $ms $every $film
   }
-  Take "menu-close-x$slow" { [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } $ms $every $film
+  if ($film) { Start-Sleep 1 }
+  Take "menu-close-x$slow-e$effects" { [Film]::Move(30, 740); [Film]::Click($false) } $ms $every $film
   [Film]::Move($filter.X, $filter.Y); Start-Sleep 1
-  Take "filter-open-x$slow" { [Film]::Click($false) } $ms $every $film
-  Take "filter-close-x$slow" { [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } $ms $every $film
-  Take "settings-open-x$slow" { [System.Windows.Forms.SendKeys]::SendWait("^,") } $ms $every $film
-  Take "settings-close-x$slow" { [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } $ms $every $film
+  Take "filter-open-x$slow-e$effects" { [Film]::Click($false) } $ms $every $film
+  Take "filter-close-x$slow-e$effects" { [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } $ms $every $film
+  Take "settings-open-x$slow-e$effects" { [System.Windows.Forms.SendKeys]::SendWait("^,") } $ms $every $film
+  Take "settings-close-x$slow-e$effects" { [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } $ms $every $film
+  [Film]::Move(300, 450); Start-Sleep 1
+  Take "context-open-x$slow-e$effects" { [Film]::Click($true) } $ms $every $film
+  [Film]::Move(560, 460)
+  Take "context-again-x$slow-e$effects" { [Film]::Click($true) } $ms $every $film
+  [Film]::Move(30, 740)
+  Take "context-dismiss-x$slow-e$effects" { [Film]::Click($false) } $ms $every $film
   if ($app.HasExited) { Write-Host "EXITED $($app.ExitCode)"; Get-Content (Join-Path $env:LOCALAPPDATA "KomaReader\log.txt") | Select-Object -Last 40 | Write-Host; throw "exited" }
   Stop-Process -Id $app.Id -Force
   Start-Sleep 2
