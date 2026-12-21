@@ -745,7 +745,9 @@ final class ScreenshotTests: XCTestCase {
         // sidebar's list first.
         let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
         let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        for _ in 0..<25 where !(target.exists && target.isHittable) {
+        // Well clear of the bottom edge: going back lines the top row up below the toolbar, which
+        // can move the grid down by most of a row, and a book at the very bottom off the screen.
+        for _ in 0..<25 where !(target.exists && target.isHittable && target.frame.maxY < app.frame.maxY - 300) {
             low.press(forDuration: 0.05, thenDragTo: high)
         }
         XCTAssertTrue(target.isHittable, "Could not scroll to the test book")
