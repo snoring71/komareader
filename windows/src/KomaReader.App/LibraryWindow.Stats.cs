@@ -22,7 +22,7 @@ public sealed partial class LibraryWindow
     const string GoalsGroup = "readingGoals";
     const string YearlyGoalKey = "stats.yearlyBooksGoal";
     const string DailyGoalKey = "stats.dailyMinutesGoal";
-    const int HistoryPageSize = 300;
+    const int HistoryPageSize = 100;
 
     sealed class StatsState
     {
@@ -34,6 +34,10 @@ public sealed partial class LibraryWindow
         public string Metric = "time";
         public int HistoryShown = HistoryPageSize;
         public ScrollViewer Scroll = new();
+        /// <summary>Each book's cover, looked up once however many sessions it has.</summary>
+        public Dictionary<string, ImageSource?> Covers = [];
+        /// <summary>The covers on screen in History, by book, to fill in when a thumbnail is ready.</summary>
+        public Dictionary<string, List<(Image Image, ReadingSession Session)>> CoverImages = [];
         public bool Loaded;
     }
 
@@ -567,29 +571,48 @@ public sealed partial class LibraryWindow
         var p = palette;
         var s = state.Stats;
         var panel = new StackPanel { Spacing = 6, Padding = new Thickness(0, 0, 0, 12) };
-        var newest = s.Sessions.Reverse().Take(state.HistoryShown).ToList();
-        foreach (var group in newest.GroupBy(x => x.Start.ToLocalTime().Date))
+        state.CoverImages.Clear();
+        // Only the newest sessions are laid out: years of reading are thousands of rows. Show More
+        // adds the next ones below, leaving the rows already there alone.
+        var newest = s.Sessions.Reverse().ToList();
+        var shown = 0;
+        DateTime? lastDay = null;
+        StackPanel rows = new();
+        void AddRows(int count)
         {
-            var day = s.DayAt(group.Key);
-            var head = new Grid { Margin = new Thickness(4, panel.Children.Count == 0 ? 0 : 14, 4, 2) };
-            head.Children.Add(StatsText(DayTitle(group.Key, s.Now), 14, bold: true));
-            var totals = StatsText($"{StatsFormat.Duration(day.Seconds)} · {StatsFormat.Pages(day.Pages)}", 12.5, secondary: true);
-            totals.HorizontalAlignment = HorizontalAlignment.Right;
-            head.Children.Add(totals);
-            panel.Children.Add(head);
-
-            var rows = new StackPanel();
-            var card = new Border { CornerRadius = new CornerRadius(14), Background = Look.Brush(p.Hover), Padding = new Thickness(4), Child = rows };
-            foreach (var session in group)
+            foreach (var session in newest.Skip(shown).Take(count))
             {
-                if (rows.Children.Count > 0) rows.Children.Add(new Rectangle { Height = 1, Fill = Look.Brush(p.Divider), Margin = new Thickness(12, 0, 12, 0) });
+                var date = session.Start.ToLocalTime().Date;
+                if (date != lastDay)
+                {
+                    var day = s.DayAt(date);
+                    var head = new Grid { Margin = new Thickness(4, lastDay is null ? 0 : 14, 4, 2) };
+                    head.Children.Add(StatsText(DayTitle(date, s.Now), 14, bold: true));
+                    var totals = StatsText($"{StatsFormat.Duration(day.Seconds)} · {StatsFormat.Pages(day.Pages)}", 12.5, secondary: true);
+                    totals.HorizontalAlignment = HorizontalAlignment.Right;
+                    head.Children.Add(totals);
+                    panel.Children.Add(head);
+                    rows = new StackPanel();
+                    panel.Children.Add(new Border { CornerRadius = new CornerRadius(14), Background = Look.Brush(p.Hover), Padding = new Thickness(4), Child = rows });
+                    lastDay = date;
+                }
+                // The line starts at the text, past the cover, as on the iPad.
+                if (rows.Children.Count > 0) rows.Children.Add(new Rectangle { Height = 1, Fill = Look.Brush(p.Divider), Margin = new Thickness(64, 0, 12, 0) });
                 rows.Children.Add(HistoryRow(state, session));
             }
-            panel.Children.Add(card);
+            shown = Math.Min(newest.Count, shown + count);
         }
-        if (s.Sessions.Count > state.HistoryShown)
+        AddRows(state.HistoryShown);
+        if (shown < newest.Count)
         {
-            var more = TextButton("Show More", () => { state.HistoryShown += HistoryPageSize; RenderStats(state); });
+            Button more = null!;
+            more = TextButton("Show More", () =>
+            {
+                state.HistoryShown += HistoryPageSize;
+                panel.Children.Remove(more);
+                AddRows(HistoryPageSize);
+                if (shown < newest.Count) panel.Children.Add(more);
+            });
             more.HorizontalAlignment = HorizontalAlignment.Center;
             more.Margin = new Thickness(0, 8, 0, 0);
             panel.Children.Add(more);
@@ -597,13 +620,48 @@ public sealed partial class LibraryWindow
         return panel;
     }
 
+    /// <summary>A session's cover in the history; a plain tile until (or unless) there is one.</summary>
+    Border HistoryCover(StatsState state, ReadingSession session)
+    {
+        var key = session.LibraryId + "/" + session.BookId;
+        if (!state.Covers.TryGetValue(key, out var source)) state.Covers[key] = source = SessionCover(session);
+        var image = new Image { Source = source, Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        if (!state.CoverImages.TryGetValue(session.BookId, out var images)) state.CoverImages[session.BookId] = images = [];
+        images.Add((image, session));
+        return new Border
+        {
+            Width = 40,
+            Height = 57,
+            CornerRadius = new CornerRadius(4),
+            Background = Look.Brush(palette.Divider),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = image,
+        };
+    }
+
+    /// <summary>A book's thumbnail was made or changed: show it on the history rows on screen.</summary>
+    void RefreshHistoryCovers(string bookId)
+    {
+        if (statsState is not { } state) return;
+        foreach (var key in state.Covers.Keys.Where(k => k.EndsWith("/" + bookId, StringComparison.Ordinal)).ToList()) state.Covers.Remove(key);
+        if (state.Tab != "history" || !state.CoverImages.TryGetValue(bookId, out var images)) return;
+        foreach (var (image, session) in images)
+        {
+            var key = session.LibraryId + "/" + session.BookId;
+            if (!state.Covers.TryGetValue(key, out var source)) state.Covers[key] = source = SessionCover(session);
+            image.Source = source;
+        }
+    }
+
     UIElement HistoryRow(StatsState state, ReadingSession session)
     {
         var p = palette;
         var row = new Grid { Padding = new Thickness(12, 9, 12, 9), ColumnSpacing = 12, Background = Look.Brush(Colors.Transparent) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var left = new StackPanel { Spacing = 2 };
+        row.Children.Add(HistoryCover(state, session));
+        var left = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         var title = StatsText(session.DisplayTitle, 14);
         title.TextWrapping = TextWrapping.NoWrap;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -617,6 +675,7 @@ public sealed partial class LibraryWindow
         var device = StatsText(DeviceName(state, session.Device), 11.5, secondary: true);
         device.Opacity = 0.75;
         left.Children.Add(device);
+        Grid.SetColumn(left, 1);
         row.Children.Add(left);
 
         var right = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
@@ -626,7 +685,7 @@ public sealed partial class LibraryWindow
         var pages = StatsText(session.Finished ? $"{StatsFormat.Pages(session.Pages)} · Finished" : StatsFormat.Pages(session.Pages), 12, secondary: true);
         pages.HorizontalAlignment = HorizontalAlignment.Right;
         right.Children.Add(pages);
-        Grid.SetColumn(right, 1);
+        Grid.SetColumn(right, 2);
         row.Children.Add(right);
 
         var menu = new MenuFlyout();
