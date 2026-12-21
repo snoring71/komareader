@@ -72,7 +72,7 @@ $menuItem = [System.Windows.Automation.ControlType]::MenuItem
 @{ DataRoot = (Join-Path $env:USERPROFILE "iCloudDrive\iCloud~com~zach~comicreader"); LibraryFolder = (Join-Path $env:USERPROFILE "iCloudDrive\iCloud~com~example~Comics"); GridScale = 1; Theme = "light"; ShowTitles = $true } |
   ConvertTo-Json | Set-Content (Join-Path $env:LOCALAPPDATA "KomaReader\settings.json")
 
-foreach ($run in "10,0", "10,1", "1,0") {
+foreach ($run in "10,0", "1,1") {
   $slow, $effects = $run.Split(",")
   [Film]::SystemParametersInfo(0x1043, 0, [IntPtr][int]$effects, 3) | Out-Null
   [Film]::SystemParametersInfo(0x1042, 0, [ref]$anim, 0) | Out-Null
