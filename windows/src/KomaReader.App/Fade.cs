@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 
 namespace KomaReader.App;
@@ -48,15 +49,25 @@ public static class Fade
 
     // MARK: Menus and popovers
 
-    /// <summary>The app-wide menu style: WinUI's, with the fade.</summary>
+    /// <summary>
+    /// The app-wide menu style: WinUI's, with the fade. WinUI's frosted backdrop sits behind the menu
+    /// and can't fade with it, so the menu paints the same frosting itself. That only blurs the
+    /// menu's own window, so menus stay inside the window (<see cref="Menu"/>).
+    /// </summary>
     public static void AddMenuStyle(ResourceDictionary resources)
     {
-        var style = new Style(typeof(MenuFlyoutPresenter)) { BasedOn = (Style)resources["DefaultMenuFlyoutPresenterStyle"] };
+        var style = (Style)XamlReader.Load("""
+            <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="MenuFlyoutPresenter">
+              <Setter Property="SystemBackdrop" Value="{x:Null}" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"/>
+              <Setter Property="Background" Value="{ThemeResource AcrylicInAppFillColorDefaultBrush}"/>
+            </Style>
+            """);
+        style.BasedOn = (Style)resources["DefaultMenuFlyoutPresenterStyle"];
         style.Setters.Add(new Setter(IsOnProperty, true));
         resources[typeof(MenuFlyoutPresenter)] = style;
     }
 
-    public static MenuFlyout Menu() => Fading(new MenuFlyout());
+    public static MenuFlyout Menu() => Fading(new MenuFlyout { ShouldConstrainToRootBounds = true });
 
     /// <summary>Makes the flyout fade out when it closes. (Its presenter's style fades it in.)</summary>
     public static T Fading<T>(T flyout) where T : FlyoutBase
