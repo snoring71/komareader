@@ -669,6 +669,12 @@ public sealed partial class ReaderWindow : Window
     /// <summary>The longest a page is decoded at when its pixels are worked on (adjustments, Auto Trim), as the iPad decodes at screen size.</summary>
     int WorkingSize => (int)Math.Clamp(Math.Max(root.ActualWidth, root.ActualHeight) * (root.XamlRoot?.RasterizationScale ?? 1) * 1.25, 2400, 4096);
 
+    /// <summary>
+    /// One page's pixels are worked on at a time: each takes a few hundred MB while it runs, and
+    /// flipping switches quickly used to start many at once.
+    /// </summary>
+    readonly SemaphoreSlim pixelGate = new(1, 1);
+
     async Task<ImageSource?> ImageAsync(int page)
     {
         var look = PageLookKey;
@@ -681,7 +687,7 @@ public sealed partial class ReaderWindow : Window
         await stream.WriteAsync(bytes.AsBuffer());
         stream.Seek(0);
 
-        ImageSource result;
+        ImageSource? result;
         int w, h;
         var lookNow = CurrentLook;
         var adjustments = lookNow.Adjustments;
@@ -696,31 +702,14 @@ public sealed partial class ReaderWindow : Window
 
             if (!adjustments.IsNone || trim || lookNow.SharperScaling)
             {
-                var decoder = await BitmapDecoder.CreateAsync(stream);
-                w = (int)decoder.OrientedPixelWidth;
-                h = (int)decoder.OrientedPixelHeight;
-                // Big scans are worked on at about screen size, which is all that shows.
-                var limit = WorkingSize;
-                var shrink = Math.Min(1, (double)limit / Math.Max(1, Math.Max(w, h)));
-                var transform = new BitmapTransform { InterpolationMode = BitmapInterpolationMode.Fant };
-                if (shrink < 1)
+                await pixelGate.WaitAsync();
+                try
                 {
-                    var exifSwapped = decoder.OrientedPixelWidth != decoder.PixelWidth;
-                    var sw = (uint)Math.Max(1, Math.Round((exifSwapped ? h : w) * shrink));
-                    var sh = (uint)Math.Max(1, Math.Round((exifSwapped ? w : h) * shrink));
-                    transform.ScaledWidth = sw;
-                    transform.ScaledHeight = sh;
+                    // The look changed while this page waited: a newer drawing wants it another way.
+                    if (cachedLook != look) return null;
+                    (result, w, h) = await PixelImageAsync(page, stream, adjustments, trim, lookNow.SharperScaling);
                 }
-                var data = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
-                    transform, ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
-                var pixels = data.DetachPixelData();
-                var pw = shrink < 1 ? (int)Math.Max(1, Math.Round(w * shrink)) : w;
-                var ph = shrink < 1 ? (int)Math.Max(1, Math.Round(h * shrink)) : h;
-                if (pixels.Length < pw * ph * 4) return null;
-                if (trim) trims[page] = await Task.Run(() => PageFilter.AutoTrim(pixels, pw, ph));
-                if (!adjustments.IsNone) await Task.Run(() => PageFilter.Apply(pixels, pw, ph, adjustments, seed: page));
-                if (lookNow.SharperScaling) KeepPixels(page, pixels, pw, ph);
-                result = await BitmapFrom(pixels, pw, ph);
+                finally { pixelGate.Release(); }
             }
             else
             {
@@ -736,6 +725,7 @@ public sealed partial class ReaderWindow : Window
             Log.Error($"Decoding page {page + 1}", e);
             return null;
         }
+        if (result is null) return null;
 
         sizes[page] = (w, h);
         if (cachedLook != look) return result;
@@ -747,6 +737,35 @@ public sealed partial class ReaderWindow : Window
                 cache.Remove(far);
         }
         return result;
+    }
+
+    async Task<(ImageSource? Image, int Width, int Height)> PixelImageAsync(int page, IRandomAccessStream stream, PageAdjustments adjustments, bool trim, bool sharper)
+    {
+        var decoder = await BitmapDecoder.CreateAsync(stream);
+        var w = (int)decoder.OrientedPixelWidth;
+        var h = (int)decoder.OrientedPixelHeight;
+        // Big scans are worked on at about screen size, which is all that shows.
+        var limit = WorkingSize;
+        var shrink = Math.Min(1, (double)limit / Math.Max(1, Math.Max(w, h)));
+        var transform = new BitmapTransform { InterpolationMode = BitmapInterpolationMode.Fant };
+        if (shrink < 1)
+        {
+            var exifSwapped = decoder.OrientedPixelWidth != decoder.PixelWidth;
+            var sw = (uint)Math.Max(1, Math.Round((exifSwapped ? h : w) * shrink));
+            var sh = (uint)Math.Max(1, Math.Round((exifSwapped ? w : h) * shrink));
+            transform.ScaledWidth = sw;
+            transform.ScaledHeight = sh;
+        }
+        var data = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+            transform, ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        var pixels = data.DetachPixelData();
+        var pw = shrink < 1 ? (int)Math.Max(1, Math.Round(w * shrink)) : w;
+        var ph = shrink < 1 ? (int)Math.Max(1, Math.Round(h * shrink)) : h;
+        if (pixels.Length < pw * ph * 4) return (null, w, h);
+        if (trim) trims[page] = await Task.Run(() => PageFilter.AutoTrim(pixels, pw, ph));
+        if (!adjustments.IsNone) await Task.Run(() => PageFilter.Apply(pixels, pw, ph, adjustments, seed: page));
+        if (sharper) KeepPixels(page, pixels, pw, ph);
+        return (await BitmapFrom(pixels, pw, ph), w, h);
     }
 
     static async Task<WriteableBitmap> BitmapFrom(byte[] pixels, int width, int height)
@@ -890,7 +909,7 @@ public sealed partial class ReaderWindow : Window
             library.SaveProgress(book, page, source.PageCount, finished);
             if (book.Latest is { } latest) handledProgress = latest.Progress.UpdatedAt;
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             savedSpread = -1;
         }

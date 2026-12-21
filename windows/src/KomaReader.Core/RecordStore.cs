@@ -417,30 +417,46 @@ public static class AtomicFile
         File.WriteAllBytes(temp, data);
         try
         {
-            if (File.Exists(path))
+            // iCloud for Windows holds a file for a moment while it uploads it, and the swap is then
+            // refused ("Access to the path is denied"), as when reader settings change quickly.
+            // Try again for a little under a second before giving up.
+            for (var attempt = 0; ; attempt++)
             {
                 try
                 {
-                    // ReplaceFile keeps the original file's identity, which sync engines track.
-                    File.Replace(temp, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                    Swap(temp, path);
+                    return;
                 }
-                catch (IOException)
+                catch (Exception e) when (attempt < RetryDelays.Length && e is IOException or UnauthorizedAccessException)
                 {
-                    File.Move(temp, path, overwrite: true);
+                    Thread.Sleep(RetryDelays[attempt]);
                 }
-                catch (PlatformNotSupportedException)
-                {
-                    File.Move(temp, path, overwrite: true);
-                }
-            }
-            else
-            {
-                File.Move(temp, path);
             }
         }
         finally
         {
-            if (File.Exists(temp)) File.Delete(temp);
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    static readonly int[] RetryDelays = [20, 40, 80, 160, 320];
+
+    static void Swap(string temp, string path)
+    {
+        if (!File.Exists(path))
+        {
+            File.Move(temp, path);
+            return;
+        }
+        try
+        {
+            // ReplaceFile keeps the original file's identity, which sync engines track.
+            File.Replace(temp, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            File.Move(temp, path, overwrite: true);
         }
     }
 }

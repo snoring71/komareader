@@ -33,7 +33,12 @@ public sealed class App : Application, Microsoft.UI.Xaml.Markup.IXamlMetadataPro
 
     public App()
     {
-        UnhandledException += (_, e) => Log.Error("Unhandled", e.Exception);
+        UnhandledException += (_, e) =>
+        {
+            Log.Error("Unhandled", e.Exception);
+            // A file iCloud held for too long (a save that failed) isn't worth closing the app over.
+            if (e.Exception is IOException or UnauthorizedAccessException) e.Handled = true;
+        };
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("Unhandled (domain)", e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("Unobserved task", e.Exception); e.SetObserved(); };
     }

@@ -623,7 +623,7 @@ public sealed partial class ReaderWindow
     void Save(Action change)
     {
         try { change(); }
-        catch (IOException e) { Log.Error("Saving the book's record", e); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("Saving the book's record", e); }
     }
 
     void SetOption(Action<ReaderOptions> change)
