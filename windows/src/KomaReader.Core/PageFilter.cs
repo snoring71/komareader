@@ -466,6 +466,64 @@ public static class PageFilter
         return [minX, minY, maxX - minX, maxY - minY];
     }
 
+    // MARK: Upscale Small Scans
+
+    /// <summary>Pages whose long side is smaller than this are upscaled, as on the iPad.</summary>
+    public const int SmallPage = 1800;
+
+    /// <summary>
+    /// Upscale Small Scans (#121): twice the pixels for a page under <see cref="SmallPage"/>, or
+    /// null when it is big enough. The iPad uses MetalFX's spatial scaler (FSR-like: edge-aware
+    /// resampling, then sharpening); here, Lanczos to twice the size and then contrast-adaptive
+    /// sharpening, which crisps ink edges without ringing on flat paper.
+    /// </summary>
+    public static (byte[] Pixels, int Width, int Height)? Upscale(byte[] bgra, int width, int height)
+    {
+        if (Math.Max(width, height) >= SmallPage || width < 16 || height < 16) return null;
+        var w = width * 2;
+        var h = height * 2;
+        var larger = Lanczos(bgra, width, height, w, h);
+        return (AdaptiveSharpen(larger, w, h, 0.6), w, h);
+    }
+
+    /// <summary>
+    /// Contrast-adaptive sharpening (AMD CAS, as FSR's RCAS pass): a cross-shaped sharpen whose
+    /// strength drops where the neighbourhood already spans the full range, so edges get
+    /// crisper but never overshoot. <paramref name="sharpness"/> 0 to 1.
+    /// </summary>
+    public static byte[] AdaptiveSharpen(byte[] bgra, int width, int height, double sharpness)
+    {
+        var result = new byte[bgra.Length];
+        var peak = -1.0f / (float)(8 - 3 * Math.Clamp(sharpness, 0, 1));
+        Parallel.For(0, height, y =>
+        {
+            var up = Math.Max(0, y - 1) * width;
+            var down = Math.Min(height - 1, y + 1) * width;
+            var row = y * width;
+            for (var x = 0; x < width; x++)
+            {
+                var left = row + Math.Max(0, x - 1);
+                var right = row + Math.Min(width - 1, x + 1);
+                var i = (row + x) * 4;
+                int a = (up + x) * 4, b = left * 4, d = right * 4, e = (down + x) * 4;
+                // How much room there is, from the green channel (closest to brightness).
+                int g0 = bgra[i + 1], ga = bgra[a + 1], gb = bgra[b + 1], gd = bgra[d + 1], ge = bgra[e + 1];
+                var mn = Math.Min(g0, Math.Min(Math.Min(ga, gb), Math.Min(gd, ge)));
+                var mx = Math.Max(g0, Math.Max(Math.Max(ga, gb), Math.Max(gd, ge)));
+                var amp = mx == 0 ? 0 : MathF.Sqrt(Math.Clamp(Math.Min(mn, 255 - mx) / (float)mx, 0, 1));
+                var wgt = amp * peak;
+                var norm = 1 / (1 + 4 * wgt);
+                for (var c = 0; c < 3; c++)
+                {
+                    var v = (bgra[i + c] + wgt * (bgra[a + c] + bgra[b + c] + bgra[d + c] + bgra[e + c])) * norm;
+                    result[i + c] = (byte)Math.Clamp(v + 0.5f, 0, 255);
+                }
+                result[i + 3] = bgra[i + 3];
+            }
+        });
+        return result;
+    }
+
     // MARK: Sharper Scaling
 
     /// <summary>Resizes BGRA pixels with Lanczos (a = 3) resampling, the iPad's Sharper Scaling.</summary>

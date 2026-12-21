@@ -329,6 +329,7 @@ public sealed partial class ReaderWindow
         scan.Children.Add(Slider("Descreen", 0, l => l.Descreen, (l, v) => l with { Descreen = v }, false).Root);
         scan.Children.Add(Slider("Clean Up JPEG", 0, l => l.JpegCleanup, (l, v) => l with { JpegCleanup = v }, false).Root);
         scan.Children.Add(Toggle("Sharper Scaling", l => l.SharperScaling, (l, v) => l with { SharperScaling = v }).Root);
+        scan.Children.Add(Toggle("Upscale Small Scans", l => l.Upscale, (l, v) => l with { Upscale = v }).Root);
         var hasCrop = Crop is { IsNone: false };
         var autoTrim = new MonoToggleRow("Auto Trim Margins", AutoTrim, p, on => SetOption(o => o.AutoTrim = on));
         if (hasCrop) { autoTrim.Root.Opacity = 0.4; autoTrim.Root.IsHitTestVisible = false; }
@@ -336,7 +337,7 @@ public sealed partial class ReaderWindow
         scan.Children.Add(Toggle("Keep Color Pages", l => l.KeepColorPages, (l, v) => l with { KeepColorPages = v }).Root);
         scan.Children.Add(PanelNote(hasCrop
             ? "This book has its own crop, which Auto Trim leaves in place."
-            : "Descreen softens printing dots and JPEG blocks. Sharper Scaling resizes pages with Lanczos. Keep Color Pages leaves colour pages alone under Black and White, Auto-Fix and Sepia."));
+            : "Descreen softens printing dots and JPEG blocks. Sharper Scaling resizes pages with Lanczos. Upscale Small Scans doubles pages under 1,800 pixels. Keep Color Pages leaves colour pages alone under Black and White, Auto-Fix and Sepia."));
 
         // Night
         var night = pageFor["night"];

@@ -328,9 +328,10 @@ public sealed partial class LibraryWindow
             Slider("Descreen", "descreen", 0, look.Descreen),
             Slider("Clean Up JPEG", "jpegCleanup", 0, look.JpegCleanup),
             SettingsToggle("Sharper Scaling", look.SharperScaling, on => Set("sharperScaling", on)),
+            SettingsToggle("Upscale Small Scans", look.Upscale, on => Set("upscale", on)),
             SettingsToggle("Auto Trim Margins", d.AutoTrim, on => Set("autoTrim", on)),
             SettingsToggle("Keep Color Pages", look.KeepColorPages, on => Set("keepColorPages", on))));
-        body.Children.Add(SettingsFooter("Descreen softens printing dots and JPEG blocks. Sharper Scaling resizes pages to the screen with Lanczos. Auto Trim cuts each page's plain border as it loads, unless the book has its own crop. Keep Color Pages leaves colour pages alone under Black and White, Auto-Fix and Sepia. (Upscale Small Scans is iPad and iPhone only.)"));
+        body.Children.Add(SettingsFooter("Descreen softens printing dots and JPEG blocks. Sharper Scaling resizes pages to the screen with Lanczos. Upscale Small Scans doubles the resolution of pages under 1,800 pixels (a trial). Auto Trim cuts each page's plain border as it loads, unless the book has its own crop. Keep Color Pages leaves colour pages alone under Black and White, Auto-Fix and Sepia."));
 
         body.Children.Add(SettingsHeader("Night"));
         body.Children.Add(SettingsCard(

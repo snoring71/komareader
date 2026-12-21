@@ -90,16 +90,19 @@ public sealed partial class ReaderWindow : Window
         root.Children.Add(canvas);
         BuildChrome();
         BuildOverlays();
+        BuildLoupe();
         PaintChrome();
         Content = root;
 
         root.KeyDown += OnKey;
+        root.KeyUp += (_, e) => { if (e.Key == VirtualKey.Z) HideLoupe(); };
         previewRender.Tick += (_, _) => { previewRender.Stop(); _ = ShowAsync(); };
         root.PointerWheelChanged += (_, e) =>
         {
             if (OverlayOpen) return;
             var delta = e.GetCurrentPoint(root).Properties.MouseWheelDelta;
-            Scroll(delta < 0 ? 1 : -1, wheel: true);
+            if (IsDown(VirtualKey.Control)) ZoomBy(delta > 0 ? ZoomStep : 1 / ZoomStep, e.GetCurrentPoint(root).Position);
+            else Scroll(delta < 0 ? 1 : -1, wheel: true);
             e.Handled = true;
         };
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
@@ -110,6 +113,8 @@ public sealed partial class ReaderWindow : Window
         }), handledEventsToo: true);
         root.PointerMoved += (_, e) =>
         {
+            pointer = e.GetCurrentPoint(root).Position;
+            if (loupe.Visibility == Visibility.Visible) MoveLoupe();
             if (dragFrom is not { } from || !e.GetCurrentPoint(root).Properties.IsLeftButtonPressed) return;
             var at = e.GetCurrentPoint(root).Position;
             if (!dragged && Math.Abs(at.X - from.X) + Math.Abs(at.Y - from.Y) < 6) return;
@@ -151,7 +156,7 @@ public sealed partial class ReaderWindow : Window
         Activated += (_, e) =>
         {
             isActive = e.WindowActivationState != WindowActivationState.Deactivated;
-            if (!isActive) { EndReading(); return; }
+            if (!isActive) { HideLoupe(); EndReading(); return; }
             activatedAt = DateTime.UtcNow;
             NoteReading(resumed: true);
             // Windows may have turned dark or light meanwhile ("Only in Dark Mode").
@@ -253,6 +258,9 @@ public sealed partial class ReaderWindow : Window
         HideEnd();
         if (index == current) { turnBy = 0; return; }
         current = index;
+        // Each page opens at its fitted size, as on the iPad.
+        zoom = 1;
+        zoomAnchor = null;
         startAtEnd = fromEnd;
         _ = ShowAsync();
         saveSoon.Stop();
@@ -372,6 +380,7 @@ public sealed partial class ReaderWindow : Window
             "height" => vh,
             _ => Math.Min(vh, vw / total),
         };
+        height *= zoom;
 
         var turn = turnBy;
         turnBy = 0;
@@ -446,9 +455,21 @@ public sealed partial class ReaderWindow : Window
 
         stageWidth = x + edgeRoom;
         stageHeight = height;
-        if (startAtEnd) { offsetX = rightToLeft ? 0 : double.MaxValue; offsetY = double.MaxValue; }
+        shownLayout = pieces.Select((piece, i) => (piece, images.GetValueOrDefault(piece.Page), frames[i].X, frames[i].Width)).ToList();
+        shownLayoutHeight = height;
+        layoutVersion++;
+        if (zoomAnchor is { } anchor)
+        {
+            // Zoomed: the point that was under the pointer stays under it.
+            offsetX = anchor.Fx * stageWidth - anchor.At.X;
+            offsetY = anchor.Fy * stageHeight - anchor.At.Y;
+            zoomAnchor = null;
+        }
+        else if (zoom > 1 && shownIndex == lastShown) { /* Redrawn while zoomed (a setting changed): stay where the reader was. */ }
+        else if (startAtEnd) { offsetX = rightToLeft ? 0 : double.MaxValue; offsetY = double.MaxValue; }
         else { offsetX = rightToLeft ? double.MaxValue : 0; offsetY = 0; }
         startAtEnd = false;
+        lastShown = shownIndex;
         PlaceStage();
         if (outgoing is not null) StartTurnAnimation(turn);
         ApplyPageBackground(spread[0].Page);
@@ -763,6 +784,9 @@ public sealed partial class ReaderWindow : Window
         var ph = shrink < 1 ? (int)Math.Max(1, Math.Round(h * shrink)) : h;
         if (pixels.Length < pw * ph * 4) return (null, w, h);
         if (trim) trims[page] = await Task.Run(() => PageFilter.AutoTrim(pixels, pw, ph));
+        // Upscale Small Scans: twice the pixels first, so every later step works at the new size.
+        if (adjustments.Upscale && await Task.Run(() => PageFilter.Upscale(pixels, pw, ph)) is { } larger)
+            (pixels, pw, ph) = larger;
         if (!adjustments.IsNone) await Task.Run(() => PageFilter.Apply(pixels, pw, ph, adjustments, seed: page));
         if (sharper) KeepPixels(page, pixels, pw, ph);
         return (await BitmapFrom(pixels, pw, ph), w, h);
@@ -874,6 +898,10 @@ public sealed partial class ReaderWindow : Window
         else if (e.Key == VirtualKey.I) ShowInfoModal();
         else if (e.Key == VirtualKey.F11 || (e.Key == VirtualKey.Enter && IsDown(VirtualKey.Menu))) ToggleFullScreen();
         else if (e.Key == VirtualKey.W && IsDown(VirtualKey.Control)) Close();
+        else if (IsDown(VirtualKey.Control) && e.Key is VirtualKey.Add or (VirtualKey)187) ZoomBy(ZoomStep, null);
+        else if (IsDown(VirtualKey.Control) && e.Key is VirtualKey.Subtract or (VirtualKey)189) ZoomBy(1 / ZoomStep, null);
+        else if (IsDown(VirtualKey.Control) && e.Key is VirtualKey.Number0 or VirtualKey.NumberPad0) ZoomBy(1 / zoom, null);
+        else if (e.Key == VirtualKey.Z && !IsDown(VirtualKey.Control)) ShowLoupe();
         else return;
         e.Handled = true;
     }

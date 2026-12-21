@@ -90,6 +90,9 @@ public sealed class CoverCache
 
     public string PathFor(string bookId) => Path.Combine(directory, $"{bookId}.jpg");
 
+    /// <summary>Where a book's library thumbnail is kept (its edited cover, as the grid shows it).</summary>
+    public static string ThumbnailPath(string bookId) => Path.Combine(AppSettings.Directory, "Thumbnails", $"{bookId}.jpg");
+
     /// <summary>The thumbnail if it is made and up to date; otherwise null (and one is queued).</summary>
     public string? Get(LibraryBook book)
     {

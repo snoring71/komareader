@@ -450,8 +450,15 @@ public sealed partial class ReaderWindow
         }
     }
 
+    /// <summary>The cover as the library shows it (a custom or edited cover too), else the first page.</summary>
     async Task LoadCoverThumbnailAsync()
     {
+        if (await LibraryCoverAsync() is { } cover)
+        {
+            coverThumbImage.Source = cover;
+            coverButtonBorder.Visibility = Visibility.Visible;
+            return;
+        }
         if (await ThumbAsync(0) is { } thumb)
         {
             coverThumbImage.Source = thumb;
@@ -581,6 +588,27 @@ public sealed partial class ReaderWindow
         lastPreviewPage = page;
         var thumb = await ThumbAsync(page);
         if (lastPreviewPage == page) previewImage.Source = thumb;
+    }
+
+    async Task<BitmapImage?> LibraryCoverAsync()
+    {
+        try
+        {
+            var path = CoverCache.ThumbnailPath(book.BookId);
+            if (!File.Exists(path)) return null;
+            var bytes = await File.ReadAllBytesAsync(path);
+            var image = new BitmapImage { DecodePixelHeight = 240, DecodePixelType = DecodePixelType.Logical };
+            using var stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(bytes.AsBuffer());
+            stream.Seek(0);
+            await image.SetSourceAsync(stream);
+            return image;
+        }
+        catch (Exception e)
+        {
+            Log.Error("Reading the library cover", e);
+            return null;
+        }
     }
 
     async Task<BitmapImage?> ThumbAsync(int page)

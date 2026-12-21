@@ -185,7 +185,7 @@ public sealed partial class ReaderWindow
         RepaintActionButton(pageTableDone);
         if (PanelOpen) RefreshPageTable();
 
-        infoCard.Background = Look.Brush(p.PanelFill);
+        infoCard.Background = Look.PanelGlass(p);
         infoCard.BorderBrush = Look.Brush(p.PanelBorder);
     }
 
@@ -259,24 +259,38 @@ public sealed partial class ReaderWindow
         });
 
         // What the PC's ••• menu used to hold: the book's marks, as in the iPad's Book Info.
-        var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        // Two to a row, each half the card wide, so long titles like Remove Bookmark always fit.
+        var buttons = new List<Button>();
         if (!book.IsFinished)
-            marks.Children.Add(MonoActionButton("Mark as Read", primary: false, (_, _) => { MarkAsRead(); ShowInfoModal(); }));
+            buttons.Add(MonoActionButton("Mark as Read", primary: false, (_, _) => { MarkAsRead(); ShowInfoModal(); }));
         if (book.Latest is not null)
-            marks.Children.Add(MonoActionButton("Mark as Unread", primary: false, (_, _) => { MarkAsUnread(); ShowInfoModal(); }));
+            buttons.Add(MonoActionButton("Mark as Unread", primary: false, (_, _) => { MarkAsUnread(); ShowInfoModal(); }));
         var bookmarked = book.IsBookmarked;
-        marks.Children.Add(MonoActionButton(bookmarked ? "Remove Bookmark" : "Bookmark Book", primary: false, (_, _) =>
+        buttons.Add(MonoActionButton(bookmarked ? "Remove Bookmark" : "Bookmark Book", primary: false, (_, _) =>
         {
             Save(() => library.SetBookmarked(book, !bookmarked));
             ShowInfoModal();
         }));
-        panel.Children.Add(marks);
-
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        actions.Children.Add(MonoActionButton("Show in Explorer", primary: false, (_, _) =>
+        buttons.Add(MonoActionButton("Show in Explorer", primary: false, (_, _) =>
             System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{book.File.FullPath}\"")));
-        actions.Children.Add(MonoActionButton("Done", primary: true, (_, _) => CloseInfoModal()));
-        panel.Children.Add(actions);
+        var grid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < buttons.Count; i++)
+        {
+            if (i % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var b = buttons[i];
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.HorizontalContentAlignment = HorizontalAlignment.Center;
+            Grid.SetRow(b, i / 2);
+            Grid.SetColumn(b, i % 2);
+            grid.Children.Add(b);
+        }
+        panel.Children.Add(grid);
+
+        var done = MonoActionButton("Done", primary: true, (_, _) => CloseInfoModal());
+        done.HorizontalAlignment = HorizontalAlignment.Right;
+        panel.Children.Add(done);
 
         infoCard.Child = panel;
         infoOverlay.Visibility = Visibility.Visible;

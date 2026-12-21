@@ -128,6 +128,27 @@ public class PageLookTests
     }
 
     [Fact]
+    public void UpscaleDoublesSmallPagesAndSharpensEdges()
+    {
+        Assert.Null(PageFilter.Upscale(Page(1800, 20, 255, 255, 255), 1800, 20));
+        // Light grey paper with a darker grey bar down the middle (a soft scan's edge).
+        var px = Page(40, 40, 180, 180, 180);
+        for (var y = 0; y < 40; y++)
+            for (var x = 18; x < 22; x++) { var i = (y * 40 + x) * 4; px[i] = px[i + 1] = px[i + 2] = 100; }
+        var up = PageFilter.Upscale(px, 40, 40);
+        Assert.NotNull(up);
+        var (pixels, w, h) = up.Value;
+        Assert.Equal((80, 80), (w, h));
+        Assert.Equal(80 * 80 * 4, pixels.Length);
+        // Flat paper is left alone.
+        Assert.Equal(180, At(pixels, 80, 5, 40).G);
+        // Across the edge the step is steeper than plain Lanczos makes it.
+        var plain = PageFilter.Lanczos(px, 40, 40, 80, 80);
+        int Step(byte[] p) => At(p, 80, 34, 40).G - At(p, 80, 37, 40).G;
+        Assert.True(Step(pixels) > Step(plain), $"{Step(pixels)} vs {Step(plain)}");
+    }
+
+    [Fact]
     public void BookValuesWinOverDefaultsAndOnlyChangesAreWritten()
     {
         var defaults = new ReaderDefaults(JsonNode.Parse("""{"direction":"rtl","contrast":0.25,"nightMode":"dim","future":1}"""));
