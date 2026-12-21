@@ -40,6 +40,10 @@ jobs:
         shell: pwsh
         run: ./scripts/smoke.ps1 -Exe "$PWD/publish/KomaReader/KomaReader.exe" -Out screenshots
 
+      - name: Fade check (temporary)
+        shell: pwsh
+        run: ./scripts/fade-check.ps1 -Exe "$PWD/publish/KomaReader/KomaReader.exe"
+
       - name: Upload screenshots
         if: success() || failure()
         uses: actions/upload-artifact@v4
