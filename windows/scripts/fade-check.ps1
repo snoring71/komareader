@@ -72,39 +72,32 @@ $menuItem = [System.Windows.Automation.ControlType]::MenuItem
 @{ DataRoot = (Join-Path $env:USERPROFILE "iCloudDrive\iCloud~com~zach~comicreader"); LibraryFolder = (Join-Path $env:USERPROFILE "iCloudDrive\iCloud~com~example~Comics"); GridScale = 1; Theme = "light"; ShowTitles = $true } |
   ConvertTo-Json | Set-Content (Join-Path $env:LOCALAPPDATA "KomaReader\settings.json")
 
-foreach ($run in "10,0", "1,1") {
-  $slow, $effects = $run.Split(",")
-  [Film]::SystemParametersInfo(0x1043, 0, [IntPtr][int]$effects, 3) | Out-Null
-  [Film]::SystemParametersInfo(0x1042, 0, [ref]$anim, 0) | Out-Null
-  Write-Host "CURVE == slowdown $slow, animation effects $anim"
-  $env:KOMAREADER_FADE_SLOWDOWN = $slow
-  $film = $slow -eq "10"; $ms = if ($film) { 2000 } else { 400 }; $every = if ($film) { 100 } else { 15 }
+foreach ($theme in "light", "charcoal") {
+  (Get-Content (Join-Path $env:LOCALAPPDATA "KomaReader\settings.json") -Raw).Replace('"light"', "`"$theme`"") | Set-Content (Join-Path $env:LOCALAPPDATA "KomaReader\settings.json")
+  $env:KOMAREADER_FADE_SLOWDOWN = "10"
   $app = Start-Process -FilePath $Exe -PassThru
-  Start-Sleep -Seconds 10
-  $options = Find $button "Options"; $filter = Find $button "Filter"
-  $empty = [pscustomobject]@{ X = 500; Y = $bounds.Height - 60 }
-  [Film]::Move($options.X, $options.Y); Start-Sleep 1
-  Take "menu-open-x$slow-e$effects" { [Film]::Click($false) } $ms $every $film
-  $sort = Find $menuItem "Sort By"
-  if ($sort) {
-    [Film]::Move($sort.X, $sort.Y)
-    Take "submenu-open-x$slow-e$effects" { [Film]::Click($false) } $ms $every $film
-  }
-  if ($film) { Start-Sleep 1 }
-  Take "menu-close-x$slow-e$effects" { [Film]::Move(30, 740); [Film]::Click($false) } $ms $every $film
-  [Film]::Move($filter.X, $filter.Y); Start-Sleep 1
-  Take "filter-open-x$slow-e$effects" { [Film]::Click($false) } $ms $every $film
-  Take "filter-close-x$slow-e$effects" { [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } $ms $every $film
-  Take "settings-open-x$slow-e$effects" { [System.Windows.Forms.SendKeys]::SendWait("^,") } $ms $every $film
-  Take "settings-close-x$slow-e$effects" { [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } $ms $every $film
-  [Film]::Move(300, 450); Start-Sleep 1
-  Take "context-open-x$slow-e$effects" { [Film]::Click($true) } $ms $every $film
-  [Film]::Move(560, 460)
-  Take "context-again-x$slow-e$effects" { [Film]::Click($true) } $ms $every $film
-  [Film]::Move(30, 740)
-  Take "context-dismiss-x$slow-e$effects" { [Film]::Click($false) } $ms $every $film
-  if ($app.HasExited) { Write-Host "EXITED $($app.ExitCode)"; Get-Content (Join-Path $env:LOCALAPPDATA "KomaReader\log.txt") | Select-Object -Last 40 | Write-Host; throw "exited" }
-  Stop-Process -Id $app.Id -Force
-  Start-Sleep 2
+  Start-Sleep 10
+  $options = Find $button "Options"; [Film]::Move($options.X, $options.Y); Start-Sleep 1
+  Take "menu-$theme" { [Film]::Click($false) } 2000 100 $true
+  $item = Find $menuItem "New Reading List…"
+  if ($item) { [Film]::Move($item.X, $item.Y); Take "dialog-$theme" { [Film]::Click($false); Start-Sleep 2; [System.Windows.Forms.SendKeys]::SendWait("typed here") } 1000 200 $true }
+  if ($app.HasExited) { throw "exited" }
+  Stop-Process -Id $app.Id -Force; Start-Sleep 1
 }
+$env:KOMAREADER_SHOW_CONTROLS = "1"
+$app = Start-Process -FilePath $Exe -ArgumentList "`"$(Join-Path $env:USERPROFILE "iCloudDrive\iCloud~com~example~Comics\Saga\Saga 002.cbz")`"" -PassThru
+Start-Sleep 12
+[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), $button)) | ForEach-Object { "CURVE button " + $_.Current.Name } | Write-Host
+[System.Windows.Forms.SendKeys]::SendWait("{END}"); Start-Sleep 1
+Take "end-open" { [System.Windows.Forms.SendKeys]::SendWait("{RIGHT}") } 2000 100 $true
+Take "end-close" { [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } 2000 100 $true
+foreach ($name in "Adjustments", "Page Layout", "More") {
+  $b = Find $button $name; if (-not $b) { continue }
+  [Film]::Move($b.X, $b.Y); Start-Sleep 1
+  Take "reader-open" { [Film]::Click($false) } 2000 100 $true
+  Take "reader-close" { [System.Windows.Forms.SendKeys]::SendWait("{ESC}") } 2000 100 $true
+  break
+}
+if ($app.HasExited) { throw "exited" }
+Stop-Process -Id $app.Id -Force
 Get-Content (Join-Path $env:LOCALAPPDATA "KomaReader\log.txt") | Select-String ERROR | Write-Host
