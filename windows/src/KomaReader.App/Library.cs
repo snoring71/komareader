@@ -47,34 +47,141 @@ public sealed class Library : IDisposable
         DeviceId = DeviceIdentity.Current(Path.Combine(AppSettings.Directory, "device-id"));
     }
 
-    /// <summary>Opens the library in the settings, matching it to the shared data on first use.</summary>
+    /// <summary>Opens the library in the settings (or All Libraries), matching it to the shared data on first use.</summary>
     public static Library Open(AppSettings settings, DispatcherQueue dispatcher)
     {
+        if (settings.IsAllLibraries) return OpenAll(settings, dispatcher);
+        var place = settings.CurrentPlace()!;
+        var library = OpenPlace(settings, place, dispatcher);
+        settings.LibraryFolderName = place.FolderName;
+        settings.LibrarySourceKey = place.SourceKey;
+        settings.Save();
+        return library;
+    }
+
+    /// <summary>Opens one library of this PC's list.</summary>
+    static Library OpenPlace(AppSettings settings, LibraryPlace place, DispatcherQueue dispatcher)
+    {
         var dataRoot = settings.DataRoot!;
-        var folder = settings.LibraryFolder!;
-        if (settings.LibraryFolderName is null)
+        var folder = place.Folder;
+        if (place.FolderName is null)
         {
             var match = LibraryMatcher.Match(dataRoot, folder);
-            settings.LibraryFolderName = match?.FolderName ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
-            settings.LibrarySourceKey = match?.SourceKey;
+            place.FolderName = match?.FolderName ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+            place.SourceKey = match?.SourceKey;
             settings.Save();
         }
-        var store = RecordStore.Open(dataRoot, settings.LibraryFolderName, settings.LibrarySourceKey);
-        var library = new Library(settings, store, folder, dataRoot, dispatcher);
-        if (settings.CurrentPlace() is { Network: { Downloads: true } network, Id: { } id } place)
+        var store = RecordStore.Open(dataRoot, place.FolderName, place.SourceKey);
+        var library = new Library(settings, store, folder, dataRoot, dispatcher) { Name = place.Name };
+        if (place is { Network: { Downloads: true } network, Id: { } id })
         {
             library.Network = network;
             library.Remote = network.Client(Credentials.Read(id));
-            library.Name = place.Name;
             Directory.CreateDirectory(folder);
         }
-        else if (settings.CurrentPlace() is { Network: { } smb } smbPlace)
+        else if (place.Network is { } smb)
         {
             library.Network = smb;
-            library.Name = smbPlace.Name;
         }
         library.StartWatching();
         return library;
+    }
+
+    // MARK: All Libraries
+
+    /// <summary>
+    /// In All Libraries, the libraries shown together (each opened as on its own, watching its own
+    /// folder and records); null for one library. Every change to a book goes to the library it
+    /// belongs to (<see cref="Own"/>), as the iPad's All Libraries routes them.
+    /// </summary>
+    public IReadOnlyList<Library>? Parts { get; private set; }
+
+    public bool IsAll => Parts is not null;
+
+    /// <summary>This library, or each library in All Libraries.</summary>
+    public IReadOnlyList<Library> Members => Parts ?? new[] { this };
+
+    /// <summary>The library a book belongs to (itself unless this is All Libraries).</summary>
+    public Library Own(LibraryBook book) => book.Owner is Library owner && !ReferenceEquals(owner, this) && IsAll ? owner : this;
+
+    /// <summary>The library with this id in the data folder, among <see cref="Members"/>.</summary>
+    public Library? Member(string libraryId) => Members.FirstOrDefault(m => m.LibraryId == libraryId);
+
+    /// <summary>Opens every library on this PC that isn't hidden from All Libraries.</summary>
+    static Library OpenAll(AppSettings settings, DispatcherQueue dispatcher)
+    {
+        var parts = new List<Library>();
+        foreach (var place in settings.Libraries.Where(l => !settings.HiddenFromAll.Contains(l.Folder, StringComparer.OrdinalIgnoreCase)))
+        {
+            try { parts.Add(OpenPlace(settings, place, dispatcher)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error($"Opening {place.Name} for All Libraries", e); }
+        }
+        if (parts.Count == 0) throw new IOException("None of the libraries could be opened.");
+        var all = new Library(settings, parts[0].Store, AppSettings.AllLibrariesFolder, settings.DataRoot!, dispatcher)
+        {
+            Name = "All Libraries",
+            Parts = parts,
+        };
+        foreach (var part in parts)
+        {
+            part.Changed += (structural, changed) => all.Combine(structural, changed);
+            part.DownloadProgress += (book, fraction) => all.DownloadProgress?.Invoke(book, fraction);
+            part.CoverFileChanged += id => all.CoverFileChanged?.Invoke(id);
+        }
+        return all;
+    }
+
+    /// <summary>All Libraries' books, lists and tags, put together again after a library changed.</summary>
+    void Combine(bool structural, IReadOnlyCollection<LibraryBook> changed)
+    {
+        if (Parts is not { } parts) return;
+        if (structural || Books.Count == 0)
+        {
+            var several = parts.Count > 1;
+            foreach (var part in parts)
+                foreach (var book in part.Books) book.FolderPrefix = several ? part.Name : null;
+            Books = parts.SelectMany(p => p.Books).ToList();
+        }
+        CombineLists();
+        Shared = parts[0].Shared;
+        PendingDownloads = parts.Sum(p => p.PendingDownloads);
+        var errors = parts.Select(p => p.NetworkError).OfType<string>().ToList();
+        NetworkError = errors.Count == 0 ? null : string.Join(" ", errors);
+        catalog = null;
+        RaiseChanged(structural, changed);
+    }
+
+    /// <summary>Which library each list is kept in, so a change to it goes there.</summary>
+    readonly Dictionary<string, Library> listOwners = [];
+
+    void CombineLists()
+    {
+        if (Parts is not { } parts) return;
+        listOwners.Clear();
+        LibraryLists? lists = null;
+        TagList? tags = null;
+        foreach (var part in parts)
+        {
+            if (part.Lists is { } l)
+            {
+                foreach (var entry in l.Entries) listOwners.TryAdd(entry.Key, part);
+                lists = lists is null ? new LibraryLists((System.Text.Json.Nodes.JsonObject)l.Json.DeepClone()) : lists.Merged(l);
+            }
+            if (part.Tags is { } t) tags = tags is null ? new TagList((System.Text.Json.Nodes.JsonObject)t.Json.DeepClone()) : tags.Merged(t);
+        }
+        Lists = lists;
+        Tags = tags;
+    }
+
+    /// <summary>The library a list is kept in (in All Libraries), else this one.</summary>
+    Library ListOwner(string id) => IsAll && listOwners.TryGetValue(id, out var owner) ? owner : this;
+
+    /// <summary>A new list goes into the library of its first book, else the first library shown, as on the iPad.</summary>
+    Library NewListOwner(IEnumerable<string> bookIds)
+    {
+        if (Parts is not { } parts) return this;
+        var first = bookIds.FirstOrDefault();
+        return (first is null ? null : Book(first)) is { } book ? Own(book) : parts[0];
     }
 
     // MARK: Network libraries (WebDAV, SMB, Komga, Kavita)
@@ -101,11 +208,14 @@ public sealed class Library : IDisposable
     public event Action<LibraryBook, double?>? DownloadProgress;
 
     /// <summary>Whether the book's file is on this PC: downloaded from its server, or not just a placeholder in iCloud.</summary>
-    public bool IsDownloaded(LibraryBook book) => Remote is null
+    public bool IsDownloaded(LibraryBook book) => Own(book) is var o && o != this ? o.IsDownloaded(book) : Remote is null
         ? !CloudFiles.IsCloudOnly(book.File.FullPath)
         : RemoteMirror.IsDownloaded(book.File.FullPath, book.File.Format, book.File.Size);
 
-    public bool IsDownloading(LibraryBook book) => downloads.ContainsKey(book.BookId);
+    public bool IsDownloading(LibraryBook book) => Own(book) is var o && o != this ? o.IsDownloading(book) : downloads.ContainsKey(book.BookId);
+
+    /// <summary>Whether the book comes from a server (and so can be downloaded or removed from this PC).</summary>
+    public bool IsFromServer(LibraryBook book) => Own(book).Remote is not null;
 
     /// <summary>The book's path on its server.</summary>
     string ServerPath(LibraryBook book) => listing?.ServerPath(book.File.RelativePath) ?? book.File.RelativePath;
@@ -113,6 +223,7 @@ public sealed class Library : IDisposable
     /// <summary>Downloads a network library's book if it isn't on this PC yet. Throws with a message a person can act on.</summary>
     public Task EnsureDownloadedAsync(LibraryBook book)
     {
+        if (Own(book) is var o && o != this) return o.EnsureDownloadedAsync(book);
         if (Remote is not { } remote || IsDownloaded(book)) return Task.CompletedTask;
         if (downloads.TryGetValue(book.BookId, out var running)) return running;
         var progress = new Progress<double>(fraction => DownloadProgress?.Invoke(book, fraction));
@@ -147,6 +258,11 @@ public sealed class Library : IDisposable
     /// <summary>Frees the space a network library's downloaded books take on this PC.</summary>
     public void RemoveDownloads(IEnumerable<LibraryBook> books)
     {
+        if (IsAll)
+        {
+            foreach (var group in books.GroupBy(Own)) group.Key.RemoveDownloads(group);
+            return;
+        }
         if (Remote is null) return;
         var changed = new List<LibraryBook>();
         foreach (var book in books)
@@ -168,6 +284,7 @@ public sealed class Library : IDisposable
     /// </summary>
     public async Task<T?> WithBookFileAsync<T>(LibraryBook book, Func<ScannedBook, Task<T?>> read)
     {
+        if (Own(book) is var o && o != this) return await o.WithBookFileAsync(book, read);
         if (Remote is not { } remote || IsDownloaded(book)) return await read(book.File);
         var scratch = Path.Combine(AppSettings.Directory, "Scratch", $"{Guid.NewGuid():N}{Path.GetExtension(book.File.FullPath)}");
         try
@@ -184,6 +301,7 @@ public sealed class Library : IDisposable
     /// <summary>A Komga or Kavita book's cover from the server; null for other libraries or when the server has none.</summary>
     public async Task<byte[]?> ServerCoverAsync(LibraryBook book)
     {
+        if (Own(book) is var o && o != this) return await o.ServerCoverAsync(book);
         if (Remote is not IComicServerClient server) return null;
         try { return await server.CoverAsync(ServerPath(book), closing.Token); }
         catch (Exception e) when (e is RemoteException or HttpRequestException) { return null; }
@@ -257,6 +375,12 @@ public sealed class Library : IDisposable
     /// </summary>
     public async Task ReloadAsync(bool scanFolder = true)
     {
+        if (Parts is { } parts)
+        {
+            await Task.WhenAll(parts.Select(p => p.ReloadAsync(scanFolder)));
+            Combine(true, Array.Empty<LibraryBook>());
+            return;
+        }
         IReadOnlyDictionary<string, ServerProgress> serverProgress = new Dictionary<string, ServerProgress>();
         if (scanFolder || files.Count == 0)
         {
@@ -266,6 +390,7 @@ public sealed class Library : IDisposable
             {
                 // First load: show the books before their records are read.
                 Books = LibraryBooks.Join(files, []);
+                foreach (var book in Books) book.Owner = this;
                 catalog = null;
                 RaiseChanged(true, Array.Empty<LibraryBook>());
             }
@@ -305,6 +430,7 @@ public sealed class Library : IDisposable
             }
         }
         var structural = merged.Count != Books.Count || merged.Where((b, i) => !ReferenceEquals(b, Books[i])).Any();
+        foreach (var book in merged) book.Owner = this;
         Books = merged;
         catalog = null;
         RaiseChanged(structural, changed);
@@ -520,6 +646,12 @@ public sealed class Library : IDisposable
     /// <summary>Saves the filter as a new smart list (lists.json, synced). Returns its id.</summary>
     public string SaveSmartList(string name, LibraryFilter filter, string? sort = null, bool? ascending = null)
     {
+        if (Parts is { } parts)
+        {
+            var made = parts[0].SaveSmartList(name, filter, sort, ascending);
+            CombineLists();
+            return made;
+        }
         var id = Guid.NewGuid().ToString().ToUpperInvariant();
         Lists = Store.UpdateLists(lists =>
         {
@@ -536,6 +668,13 @@ public sealed class Library : IDisposable
     /// <summary>A new reading list (lists.json, synced) holding the books given. Returns its id.</summary>
     public string CreateReadingList(string name, IEnumerable<string> bookIds)
     {
+        if (IsAll)
+        {
+            var ids = bookIds.ToList();
+            var made = NewListOwner(ids).CreateReadingList(name, ids);
+            CombineLists();
+            return made;
+        }
         var id = Guid.NewGuid().ToString().ToUpperInvariant();
         Lists = Store.UpdateLists(lists =>
         {
@@ -565,7 +704,16 @@ public sealed class Library : IDisposable
 
     public void RenameList(string id, string name) => ChangeList(id, entry => entry.Name = name);
 
-    public void MoveList(string id, int offset) => Lists = Store.UpdateLists(lists => lists.Move(id, offset, DateTimeOffset.UtcNow));
+    public void MoveList(string id, int offset)
+    {
+        if (ListOwner(id) is var owner && owner != this)
+        {
+            owner.MoveList(id, offset);
+            CombineLists();
+            return;
+        }
+        Lists = Store.UpdateLists(lists => lists.Move(id, offset, DateTimeOffset.UtcNow));
+    }
 
     /// <summary>Moves books within a reading list to just before <paramref name="beforeBookId"/> (null for the end).</summary>
     public void MoveInReadingList(string id, IReadOnlyCollection<string> bookIds, string? beforeBookId) => ChangeList(id, entry =>
@@ -585,6 +733,12 @@ public sealed class Library : IDisposable
 
     void ChangeList(string id, Action<LibraryLists.Entry> change)
     {
+        if (ListOwner(id) is var owner && owner != this)
+        {
+            owner.ChangeList(id, change);
+            CombineLists();
+            return;
+        }
         Lists = Store.UpdateLists(lists =>
         {
             if (lists.Shown.FirstOrDefault(l => l.Id == id) is not { } entry) return;
@@ -597,6 +751,12 @@ public sealed class Library : IDisposable
     /// <summary>Deletes a list everywhere (it keeps a deleted entry so older copies can't bring it back).</summary>
     public void DeleteList(string id)
     {
+        if (ListOwner(id) is var owner && owner != this)
+        {
+            owner.DeleteList(id);
+            CombineLists();
+            return;
+        }
         Lists = Store.UpdateLists(lists =>
         {
             if (lists.Shown.FirstOrDefault(l => l.Id == id) is not { } entry) return;
@@ -640,6 +800,13 @@ public sealed class Library : IDisposable
     /// </summary>
     public void SetShared(string group, Action<JsonObject> change)
     {
+        if (Parts is { } parts)
+        {
+            // One settings file for every library: each keeps its copy in step.
+            foreach (var part in parts) part.SetShared(group, change);
+            Shared = parts[0].Shared;
+            return;
+        }
         var values = (Shared?.Values(group)?.DeepClone() as JsonObject) ?? new JsonObject();
         change(values);
         if (Shared?.Values(group) is { } before && JsonNode.DeepEquals(before, values)) return;
@@ -715,6 +882,7 @@ public sealed class Library : IDisposable
     /// <summary>Applies a change to a book's record, writes it (merged with the copy on disk) and updates the book.</summary>
     public void Update(LibraryBook book, Action<BookRecord> change)
     {
+        if (Own(book) is var o && o != this) { o.Update(book, change); return; }
         var record = LibraryBooks.RecordFor(book);
         change(record);
         book.Record = Store.Write(record);
@@ -724,6 +892,12 @@ public sealed class Library : IDisposable
     /// <summary>Changes many books' records, with one Changed for them all.</summary>
     public void UpdateMany(IEnumerable<LibraryBook> books, Action<LibraryBook, BookRecord> change)
     {
+        if (IsAll)
+        {
+            foreach (var group in books.GroupBy(Own).ToList()) group.Key.UpdateMany(group, change);
+            catalog = null;
+            return;
+        }
         var changed = new List<LibraryBook>();
         foreach (var book in books)
         {
@@ -780,6 +954,7 @@ public sealed class Library : IDisposable
 
     public void SaveProgress(LibraryBook book, int page, int pageCount, bool finished)
     {
+        if (Own(book) is var o && o != this) { o.SaveProgress(book, page, pageCount, finished); return; }
         var finishedElsewhere = false;
         Update(book, r => finishedElsewhere = r.SetProgress(DeviceId, page, pageCount, finished, DateTimeOffset.UtcNow));
         // Komga and Kavita hear about it too, as from the iPad.
@@ -844,6 +1019,7 @@ public sealed class Library : IDisposable
     /// <summary>The user's edits to the book's data (Edit Info); the series, author and publisher groups follow.</summary>
     public void SetMetadata(LibraryBook book, Action<Metadata> change)
     {
+        if (Own(book) is var o && o != this) { o.SetMetadata(book, change); catalog = null; return; }
         Update(book, r =>
         {
             var metadata = r.Metadata ?? new Metadata();
@@ -857,6 +1033,7 @@ public sealed class Library : IDisposable
     /// <summary>Saves a cover edit and the cover made from it (covers/&lt;id&gt;.custom.jpg), as the iPad does.</summary>
     public void SaveCoverEdit(LibraryBook book, CoverEdit edit, byte[] jpeg)
     {
+        if (Own(book) is var o && o != this) { o.SaveCoverEdit(book, edit, jpeg); return; }
         Store.WriteCover(jpeg, book.BookId, custom: true);
         edit.UpdatedAt = DateTimeOffset.UtcNow;
         Update(book, r => r.Cover = edit);
@@ -865,6 +1042,7 @@ public sealed class Library : IDisposable
     /// <summary>Back to the first page: the edited cover goes, on every device.</summary>
     public void ResetCover(LibraryBook book)
     {
+        if (Own(book) is var o && o != this) { o.ResetCover(book); return; }
         Store.DeleteCover(book.BookId, custom: true);
         Update(book, r => r.Cover = new CoverEdit { Page = 0, UpdatedAt = DateTimeOffset.UtcNow });
     }
@@ -872,6 +1050,7 @@ public sealed class Library : IDisposable
     /// <summary>Throws away every cover the book has (edited and shared default), so they are made again.</summary>
     public void RegenerateCover(LibraryBook book)
     {
+        if (Own(book) is var o && o != this) { o.RegenerateCover(book); return; }
         Store.DeleteCover(book.BookId, custom: true);
         Store.DeleteCover(book.BookId, custom: false);
         Update(book, r => r.Cover = new CoverEdit { Page = 0, UpdatedAt = DateTimeOffset.UtcNow });
@@ -900,6 +1079,7 @@ public sealed class Library : IDisposable
     /// <summary>The book after this one in its folder, in name order.</summary>
     public LibraryBook? NextBook(LibraryBook book)
     {
+        if (Own(book) is var o && o != this) return o.NextBook(book);
         var siblings = Books.Where(b => b.File.Folder == book.File.Folder).NaturallySorted(b => b.File.RelativePath);
         var index = siblings.FindIndex(b => b.BookId == book.BookId);
         return index >= 0 && index + 1 < siblings.Count ? siblings[index + 1] : null;
@@ -911,6 +1091,7 @@ public sealed class Library : IDisposable
     public void Dispose()
     {
         closing.Cancel();
+        if (Parts is { } parts) foreach (var part in parts) part.Dispose();
         Remote?.Dispose();
         recordWatcher?.Dispose();
         folderWatcher?.Dispose();

@@ -80,7 +80,7 @@ public sealed partial class LibraryWindow
         {
             var pins = new MenuFlyoutSubItem { Text = "Pin", Icon = new FontIcon { Glyph = "\uE718" } };
             if (book.Series.Trim().Length > 0) pins.Items.Add(PinItem("series:" + book.Series, "Series"));
-            if (book.File.Folder.Length > 0) pins.Items.Add(PinItem("folder:" + book.File.Folder, "Folder"));
+            if (book.FolderPath.Length > 0) pins.Items.Add(PinItem("folder:" + book.FolderPath, "Folder"));
             if (pins.Items.Count > 0) top.Add(pins);
         }
 

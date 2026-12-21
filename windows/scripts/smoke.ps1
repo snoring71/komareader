@@ -179,5 +179,25 @@ Shot "14-library-nord.png"
 if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
 
+Start-Sleep -Seconds 2
+
+# 7. All Libraries: the comics folder and a second library, in one view.
+$second = Join-Path $drive "Second Library"
+New-Item -ItemType Directory -Force (Join-Path $second "Extra") | Out-Null
+Copy-Item (Join-Path $comics "Saga\Saga 001.cbz") (Join-Path $second "Extra\Extra 001.cbz")
+Copy-Item (Join-Path $comics "ARIA\ARIA 001.cbz") (Join-Path $second "Loose 001.cbz")
+@{
+  DataRoot = $data
+  LibraryFolder = "*all-libraries*"
+  GridScale = 1
+  Theme = "light"
+  Libraries = @(@{ Folder = $comics; Name = "Comics" }, @{ Folder = $second; Name = "Second" })
+} | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $settingsDir "settings.json")
+$app = Start-Process -FilePath $Exe -PassThru
+Start-Sleep -Seconds 15
+Shot "15-all-libraries.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+
 Get-ChildItem (Join-Path $data "Libraries") -Recurse | Select-Object FullName | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
 Report

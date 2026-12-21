@@ -7,6 +7,15 @@ public sealed class LibraryBook(ScannedBook file, string bookId, BookRecord? rec
 {
     public ScannedBook File { get; } = file;
     public string BookId { get; } = bookId;
+
+    /// <summary>The library the book belongs to (set by the app), so All Libraries can send each change to the right one.</summary>
+    public object? Owner { get; set; }
+
+    /// <summary>In All Libraries, the library's name, put before the book's folder so each library's folders stay apart.</summary>
+    public string? FolderPrefix { get; set; }
+
+    /// <summary>The folder the library files the book under: its folder in the library, after the library's name in All Libraries.</summary>
+    public string FolderPath => FolderPrefix is not { } prefix ? File.Folder : File.Folder.Length == 0 ? prefix : $"{prefix}/{File.Folder}";
     BookRecord? current = record;
 
     /// <summary>The synced record. Setting it (every change does) clears the values read from it.</summary>

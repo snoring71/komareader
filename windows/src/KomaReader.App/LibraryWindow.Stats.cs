@@ -104,7 +104,7 @@ public sealed partial class LibraryWindow
 
         // Authors follow later edits to a book, as on the iPad: read them from the library
         // each time. Sessions from other libraries keep the authors they were saved with.
-        foreach (var book in lib.Books) state.Authors[lib.LibraryId + "/" + book.BookId] = book.Authors;
+        foreach (var book in lib.Books) state.Authors[lib.Own(book).LibraryId + "/" + book.BookId] = book.Authors;
         state.DeviceNames = names;
         state.DeviceNames[lib.DeviceId] = "This PC";
         state.Stats = new ReadingStats(sessions, state.Authors);
@@ -737,7 +737,7 @@ public sealed partial class LibraryWindow
     ImageSource? SessionCover(ReadingSession session)
     {
         if (library is not { } lib) return null;
-        if (session.LibraryId == lib.LibraryId && lib.Books.FirstOrDefault(b => b.BookId == session.BookId) is { } book)
+        if (lib.Member(session.LibraryId) is { } member && member.Books.FirstOrDefault(b => b.BookId == session.BookId) is { } book)
             return Bitmap(book);
         var covers = System.IO.Path.Combine(lib.DataRoot, "Libraries", session.LibraryId, "covers");
         foreach (var name in new[] { session.BookId + ".custom.jpg", session.BookId + ".jpg" })
