@@ -642,6 +642,9 @@ public sealed partial class LibraryWindow : Window
         OpenFromCommandLine();
         // The CI smoke test's screenshot of Settings › Theme.
         if (Environment.GetEnvironmentVariable("KOMAREADER_SHOW_THEME_SETTINGS") == "1") ShowThemeSettings(ShowSettings);
+        // And of Reading Stats: a tab, and how far to scroll it ("overview,320").
+        if (Environment.GetEnvironmentVariable("KOMAREADER_SHOW_STATS")?.Split(',') is { } stats)
+            ShowStatsModal(stats[0], stats.Length > 1 && double.TryParse(stats[1], out var scroll) ? scroll : 0);
         _ = BackUpIfDueAsync();
     }
 

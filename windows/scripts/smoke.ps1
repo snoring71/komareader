@@ -199,5 +199,35 @@ Shot "15-all-libraries.png"
 if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
 
+Start-Sleep -Seconds 2
+
+# 8. Reading Stats, with 30 days of made-up reading on an iPad and a PC.
+foreach ($device in @(@{ Id = "ipad-smoke"; Name = "iPad" }, @{ Id = "windows-smoke"; Name = "Windows PC" })) {
+  $dir = Join-Path $data "History\$($device.Id)"
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  $sessions = foreach ($d in 0..29) {
+    $start = (Get-Date).ToUniversalTime().AddDays(-$d).AddHours(-1)
+    $length = 300 + 120 * ($d % 7)
+    @{
+      id = "$($device.Id)-$d"; libraryId = "smoke"; bookId = "saga-1"; title = "Saga 001"; series = "Saga"
+      start = $start.ToString("yyyy-MM-ddTHH:mm:ssZ"); end = $start.AddSeconds($length).ToString("yyyy-MM-ddTHH:mm:ssZ")
+      seconds = $length; pages = 10 + $d; fromPage = 0; toPage = 9 + $d; pageCount = 60; finished = ($d % 9 -eq 0)
+    }
+  }
+  # One file is enough: the month in the name only matters when saving.
+  @{ schema = 1; device = $device.Id; deviceName = $device.Name; sessions = @($sessions) } |
+    ConvertTo-Json -Depth 5 | Set-Content (Join-Path $dir "2000-01.json")
+}
+foreach ($view in @(@("16-stats-overview.png", "overview"), @("17-stats-last-30-days.png", "overview,330"), @("18-stats-history.png", "history"))) {
+  $env:KOMAREADER_SHOW_STATS = $view[1]
+  $app = Start-Process -FilePath $Exe -PassThru
+  Start-Sleep -Seconds 12
+  Shot $view[0]
+  if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+  Stop-Process -Id $app.Id -Force
+  Start-Sleep -Seconds 2
+}
+$env:KOMAREADER_SHOW_STATS = $null
+
 Get-ChildItem (Join-Path $data "Libraries") -Recurse | Select-Object FullName | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
 Report

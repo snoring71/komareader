@@ -42,11 +42,11 @@ public sealed partial class LibraryWindow
     int YearlyGoal => (int)(new JsonValueReader(library?.Shared?.Values(GoalsGroup)).Number(YearlyGoalKey) ?? 0);
     int DailyGoal => (int)(new JsonValueReader(library?.Shared?.Values(GoalsGroup)).Number(DailyGoalKey) ?? 0);
 
-    async void ShowStatsModal()
+    async void ShowStatsModal(string tab = "overview", double scrollTo = 0)
     {
         if (library is not { } lib) return;
         var p = palette;
-        var state = new StatsState();
+        var state = new StatsState { Tab = tab };
         statsState = state;
 
         var panel = new Grid
@@ -110,6 +110,7 @@ public sealed partial class LibraryWindow
         state.Stats = new ReadingStats(sessions, state.Authors);
         state.Loaded = true;
         RenderStats(state);
+        if (scrollTo > 0) state.Scroll.ChangeView(null, scrollTo, null, true);
     }
 
     void RenderStats(StatsState state)
@@ -183,7 +184,8 @@ public sealed partial class LibraryWindow
             : $"Average {StatsFormat.Duration(days.Sum(d => d.Seconds) / readingDays)} a day";
         panel.Children.Add(StatsCard("Last 30 Days", BarChart(
             days.Select(d => (double)value(d)).ToList(),
-            days.Select((d, i) => i % 7 == 0 || i == days.Count - 1 ? d.Date.ToString("MMM d", CultureInfo.CurrentCulture) : null).ToList(),
+            // Weekly, counted back from today.
+            days.Select((d, i) => (days.Count - 1 - i) % 7 == 0 ? d.Date.ToString("MMM d", CultureInfo.CurrentCulture) : null).ToList(),
             days.Select(d => $"{d.Date:D}\n{Amount(d)}").ToList()), average));
 
         var (start, end) = ReadingStats.YearRange(state.Year);
@@ -337,23 +339,23 @@ public sealed partial class LibraryWindow
         var s = state.Stats;
         var weeks = s.HeatmapWeeks(state.Year);
         var levels = s.HeatmapLevels(state.Year, value);
-        const double cell = 11, gap = 3;
+        const double legendCell = 11;
 
         var detail = StatsText("Select a day to see its reading.", 12.5, secondary: true);
-        var map = new Grid { ColumnSpacing = gap, RowSpacing = gap, HorizontalAlignment = HorizontalAlignment.Left };
-        map.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        for (var r = 0; r < 7; r++) map.RowDefinitions.Add(new RowDefinition { Height = new GridLength(cell) });
+        // Placed by hand: grid columns are rounded up to whole pixels one by one at 125% or 150%
+        // display scaling, which pushed the last weeks of the year off the card.
+        var map = new Canvas();
+        var months = new List<(TextBlock Label, int Week)>();
+        var squares = new List<(Rectangle Square, int Week, int Day)>();
         var monthNames = CultureInfo.CurrentCulture.DateTimeFormat.AbbreviatedMonthNames;
         Rectangle? selected = null;
         for (var w = 0; w < weeks.Count; w++)
         {
-            map.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(cell) });
             if (weeks[w].FirstOrDefault(d => d is { Date.Day: 1 }) is { } firstOfMonth)
             {
                 var label = StatsText(monthNames[firstOfMonth.Date.Month - 1], 10.5, secondary: true);
-                label.Margin = new Thickness(0, 0, 0, 2);
-                Grid.SetColumn(label, w);
-                Grid.SetColumnSpan(label, 4);
+                label.TextWrapping = TextWrapping.NoWrap;
+                months.Add((label, w));
                 map.Children.Add(label);
             }
             for (var d = 0; d < 7; d++)
@@ -362,8 +364,6 @@ public sealed partial class LibraryWindow
                 var level = ReadingStats.Level(value(day), levels);
                 var square = new Rectangle
                 {
-                    Width = cell,
-                    Height = cell,
                     RadiusX = 2.5,
                     RadiusY = 2.5,
                     Fill = Look.Brush(HeatColor(level, p)),
@@ -382,16 +382,31 @@ public sealed partial class LibraryWindow
                     detail.Text = text;
                     detail.Foreground = Look.Brush(p.Text);
                 };
-                Grid.SetColumn(square, w);
-                Grid.SetRow(square, d + 1);
+                squares.Add((square, w, d));
                 map.Children.Add(square);
             }
         }
 
+        const double labelHeight = 19;
+        void Place(double width)
+        {
+            var layout = new HeatmapLayout(weeks.Count, width, root.XamlRoot?.RasterizationScale ?? 1);
+            foreach (var (label, week) in months) Canvas.SetLeft(label, layout.Offset(week));
+            foreach (var (square, week, day) in squares)
+            {
+                square.Width = square.Height = layout.Cell;
+                Canvas.SetLeft(square, layout.Offset(week));
+                Canvas.SetTop(square, labelHeight + layout.Offset(day));
+            }
+            map.Height = labelHeight + layout.Offset(6) + layout.Cell;
+        }
+        Place(736); // The card's inner width, until the real one is known.
+        map.SizeChanged += (_, e) => { if (e.NewSize.Width != e.PreviousSize.Width) Place(e.NewSize.Width); };
+
         var legend = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         legend.Children.Add(StatsText("Less", 11, secondary: true));
         for (var level = 0; level <= 4; level++)
-            legend.Children.Add(new Rectangle { Width = cell, Height = cell, RadiusX = 2.5, RadiusY = 2.5, Fill = Look.Brush(HeatColor(level, p)), Margin = new Thickness(level == 0 ? 4 : 0, 0, level == 4 ? 4 : 0, 0) });
+            legend.Children.Add(new Rectangle { Width = legendCell, Height = legendCell, RadiusX = 2.5, RadiusY = 2.5, Fill = Look.Brush(HeatColor(level, p)), Margin = new Thickness(level == 0 ? 4 : 0, 0, level == 4 ? 4 : 0, 0) });
         legend.Children.Add(StatsText("More", 11, secondary: true));
         var footer = new Grid();
         footer.Children.Add(detail);
@@ -441,10 +456,28 @@ public sealed partial class LibraryWindow
                 var label = StatsText(text, 10.5, secondary: true);
                 label.Margin = new Thickness(0, 5, 0, 0);
                 label.TextWrapping = TextWrapping.NoWrap;
-                Grid.SetColumn(label, i);
                 Grid.SetRow(label, 1);
-                Grid.SetColumnSpan(label, Math.Min(values.Count - i, values.Count > 20 ? 6 : 1));
-                if (values.Count <= 20) label.HorizontalAlignment = HorizontalAlignment.Center;
+                // Centered under its bar. Narrow bars borrow room from the bars on both sides; the
+                // first and last have a side missing, so they line up with the chart's edge.
+                var last = values.Count - 1;
+                if (values.Count <= 20)
+                {
+                    Grid.SetColumn(label, i);
+                    label.HorizontalAlignment = HorizontalAlignment.Center;
+                }
+                else if (i == 0 || i == last)
+                {
+                    Grid.SetColumn(label, i == 0 ? 0 : last - 3);
+                    Grid.SetColumnSpan(label, 4);
+                    label.HorizontalAlignment = i == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                }
+                else
+                {
+                    var side = Math.Min(2, Math.Min(i, last - i));
+                    Grid.SetColumn(label, i - side);
+                    Grid.SetColumnSpan(label, side * 2 + 1);
+                    label.HorizontalAlignment = HorizontalAlignment.Center;
+                }
                 chart.Children.Add(label);
             }
         }
@@ -535,7 +568,6 @@ public sealed partial class LibraryWindow
         var s = state.Stats;
         var panel = new StackPanel { Spacing = 6, Padding = new Thickness(0, 0, 0, 12) };
         var newest = s.Sessions.Reverse().Take(state.HistoryShown).ToList();
-        var multipleDevices = s.Sessions.Select(x => x.Device).Distinct().Skip(1).Any();
         foreach (var group in newest.GroupBy(x => x.Start.ToLocalTime().Date))
         {
             var day = s.DayAt(group.Key);
@@ -551,7 +583,7 @@ public sealed partial class LibraryWindow
             foreach (var session in group)
             {
                 if (rows.Children.Count > 0) rows.Children.Add(new Rectangle { Height = 1, Fill = Look.Brush(p.Divider), Margin = new Thickness(12, 0, 12, 0) });
-                rows.Children.Add(HistoryRow(state, session, multipleDevices));
+                rows.Children.Add(HistoryRow(state, session));
             }
             panel.Children.Add(card);
         }
@@ -565,7 +597,7 @@ public sealed partial class LibraryWindow
         return panel;
     }
 
-    UIElement HistoryRow(StatsState state, ReadingSession session, bool showDevice)
+    UIElement HistoryRow(StatsState state, ReadingSession session)
     {
         var p = palette;
         var row = new Grid { Padding = new Thickness(12, 9, 12, 9), ColumnSpacing = 12, Background = Look.Brush(Colors.Transparent) };
@@ -580,8 +612,11 @@ public sealed partial class LibraryWindow
         var end = session.End.ToLocalTime();
         var detail = $"{start:t}–{end:t}";
         if (session.PageCount > 0) detail += $" · p. {session.FromPage + 1}–{session.ToPage + 1} of {session.PageCount}";
-        if (showDevice) detail += " · " + DeviceName(state, session.Device);
         left.Children.Add(StatsText(detail, 12, secondary: true));
+        // The device on its own line, as on the iPad.
+        var device = StatsText(DeviceName(state, session.Device), 11.5, secondary: true);
+        device.Opacity = 0.75;
+        left.Children.Add(device);
         row.Children.Add(left);
 
         var right = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
