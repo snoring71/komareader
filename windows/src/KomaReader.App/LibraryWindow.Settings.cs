@@ -803,7 +803,7 @@ public sealed partial class LibraryWindow
     {
         if (backupWorking is not null || settings.DataRoot is not { } data || BackupsFolder is not { } folder) return false;
         backupWorking = "Backing Up…";
-        if (!automatic && modalCard.Visibility == Visibility.Visible) ShowBackupSettings();
+        if (!automatic && Fade.IsShown(modalCard)) ShowBackupSettings();
         var now = DateTimeOffset.Now;
         try
         {
@@ -844,7 +844,7 @@ public sealed partial class LibraryWindow
     async Task BackUpNowAsync()
     {
         await BackUpAsync(automatic: false);
-        if (modalCard.Visibility == Visibility.Visible) ShowBackupSettings();
+        if (Fade.IsShown(modalCard)) ShowBackupSettings();
     }
 
     /// <summary>The weekly backup, if it is on and due. Called when a library opens.</summary>
@@ -881,7 +881,7 @@ public sealed partial class LibraryWindow
         if (await Dialog($"Restore the backup from {when}?", text, "Restore").ShowAsync() != ContentDialogResult.Primary) return;
         if (!await BackUpAsync(automatic: false)) return;
         backupWorking = "Restoring…";
-        if (modalCard.Visibility == Visibility.Visible) ShowBackupSettings();
+        if (Fade.IsShown(modalCard)) ShowBackupSettings();
         try
         {
             await Task.Run(() =>
@@ -913,7 +913,7 @@ public sealed partial class LibraryWindow
             backupWorking = null;
             await ShowNotice("Could not restore", e.Message);
         }
-        if (modalCard.Visibility == Visibility.Visible) ShowBackupSettings();
+        if (Fade.IsShown(modalCard)) ShowBackupSettings();
     }
 
     async Task ExportSettingsAsync()

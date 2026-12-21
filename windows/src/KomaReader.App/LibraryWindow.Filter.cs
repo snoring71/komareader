@@ -25,12 +25,11 @@ public sealed partial class LibraryWindow
     void ShowFilterPopover(FrameworkElement anchor)
     {
         var p = palette;
-        var flyout = new Flyout
+        var flyout = Fade.Fading(new Flyout
         {
-            AreOpenCloseAnimationsEnabled = false,
             FlyoutPresenterStyle = Look.PopoverPresenterStyle(p),
             Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
-        };
+        });
         var panel = new StackPanel { Spacing = 12, Padding = new Thickness(18), Width = 340, RequestedTheme = root.ActualTheme };
         var scroll = new ScrollViewer { Content = panel, MaxHeight = Math.Max(320, root.ActualHeight - 120), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 

@@ -553,12 +553,11 @@ public sealed partial class ReaderWindow
 
     void ShowPopover(Func<Action, FrameworkElement> buildContent, PillButton anchor, Action? closed = null)
     {
-        var flyout = new Flyout
+        var flyout = Fade.Fading(new Flyout
         {
-            AreOpenCloseAnimationsEnabled = false,
             FlyoutPresenterStyle = Look.PopoverPresenterStyle(chromePalette),
             Placement = FlyoutPlacementMode.Bottom,
-        };
+        });
         flyout.Content = buildContent(() => flyout.Hide());
         flyout.Closed += (_, _) =>
         {

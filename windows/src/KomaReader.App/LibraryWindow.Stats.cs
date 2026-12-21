@@ -753,7 +753,7 @@ public sealed partial class LibraryWindow
     void ShowGoalsFlyout(FrameworkElement anchor, StatsState state)
     {
         var p = palette;
-        var flyout = new Flyout { AreOpenCloseAnimationsEnabled = false, FlyoutPresenterStyle = Look.PopoverPresenterStyle(p), Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var flyout = Fade.Fading(new Flyout { FlyoutPresenterStyle = Look.PopoverPresenterStyle(p), Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
         var panel = new StackPanel { Spacing = 12, Padding = new Thickness(18), Width = 300, RequestedTheme = root.ActualTheme };
         panel.Children.Add(StatsText("Reading Goals", 16, bold: true));
         panel.Children.Add(StatsText("Goals are shared with your other devices. Leave a goal at 0 to turn it off.", 12.5, secondary: true));
