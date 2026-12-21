@@ -327,7 +327,8 @@ public sealed partial class LibraryWindow : Window
         grid.PointerWheelChanged += (_, e) =>
         {
             if (!e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control)) return;
-            Zoom(e.GetCurrentPoint(grid).Properties.MouseWheelDelta > 0 ? 1.1 : 1 / 1.1);
+            var point = e.GetCurrentPoint(grid);
+            Zoom(point.Properties.MouseWheelDelta > 0 ? 1.1 : 1 / 1.1, point.Position);
             e.Handled = true;
         };
         grid.Loaded += (_, _) =>
@@ -832,13 +833,19 @@ public sealed partial class LibraryWindow : Window
             return;
         }
 
+        var keep = keepInPlace;
+        keepInPlace = null;
         var offset = userAction ? 0 : Scroller?.VerticalOffset ?? 0;
         var selected = grid.SelectedItems.OfType<LibraryBook>().ToHashSet();
         shown = items;
         grid.ItemsSource = items;
         foreach (var book in list.Where(selected.Contains)) grid.SelectedItems.Add(book);
 
-        if (offset > 0)
+        if (keep is { } anchor && Scroller is { } keepScroller)
+        {
+            PutBack(keepScroller, anchor);
+        }
+        else if (offset > 0)
         {
             grid.UpdateLayout();
             Scroller?.ChangeView(null, offset, null, disableAnimation: true);
@@ -1035,12 +1042,63 @@ public sealed partial class LibraryWindow : Window
         return Math.Round(value * scale) / scale;
     }
 
-    void Zoom(double factor)
+    /// <summary>
+    /// Makes the covers larger or smaller and keeps the library where it was: the cover under the
+    /// pointer (Ctrl+wheel), or else the first cover at the top of the window, stays at the same
+    /// height on screen. At the very top (shelves showing), the library stays at the top.
+    /// </summary>
+    void Zoom(double factor, Point? pointer = null)
     {
-        settings.GridScale = Math.Clamp(settings.GridScale * factor, 0.65, 2.2);
+        var scale = Math.Clamp(settings.GridScale * factor, 0.65, 2.2);
+        if (scale == settings.GridScale) return;
+        var anchor = ZoomAnchor(pointer);
+        settings.GridScale = scale;
         settings.Save();
         bitmaps.Clear();
-        ShowGrid();
+        keepInPlace = anchor;
+        // Forget what's shown, so every cell is laid out again at the new size.
+        shown = [];
+        ShowGrid(userAction: anchor is null && (Scroller?.VerticalOffset ?? 0) < 1, Array.Empty<LibraryBook>());
+    }
+
+    /// <summary>A cover or tile, and how far below the top of the scrolling area it sits.</summary>
+    readonly record struct ScreenAnchor(object Item, double Y);
+
+    ScreenAnchor? keepInPlace;
+
+    ScreenAnchor? ZoomAnchor(Point? pointer)
+    {
+        if (Scroller is not { } sv || sv.VerticalOffset < 1 || grid.ItemsPanelRoot is not { } panel) return null;
+        var viewport = sv.ViewportHeight;
+        ScreenAnchor? first = null;
+        var firstIndex = int.MaxValue;
+        foreach (var child in panel.Children)
+        {
+            if (child is not FrameworkElement cell || cell.Visibility != Visibility.Visible || cell.ActualHeight <= 0) continue;
+            var item = grid.ItemFromContainer(cell);
+            if (item is null) continue;
+            var bounds = cell.TransformToVisual(grid).TransformBounds(new Rect(0, 0, cell.ActualWidth, cell.ActualHeight));
+            var top = cell.TransformToVisual(sv).TransformPoint(new Point(0, 0)).Y;
+            if (pointer is { } p && bounds.Contains(p)) return new ScreenAnchor(item, top);
+            // The first cover that is at least half on screen.
+            var middle = top + cell.ActualHeight / 2;
+            if (middle < 0 || middle > viewport) continue;
+            var index = grid.IndexFromContainer(cell);
+            if (index >= 0 && index < firstIndex) { firstIndex = index; first = new ScreenAnchor(item, top); }
+        }
+        return first;
+    }
+
+    /// <summary>Scrolls so the anchor's cover is back at the height it had before the zoom.</summary>
+    void PutBack(ScrollViewer sv, ScreenAnchor anchor)
+    {
+        grid.ScrollIntoView(anchor.Item, ScrollIntoViewAlignment.Leading);
+        grid.UpdateLayout();
+        if (grid.ContainerFromItem(anchor.Item) is not UIElement cell) return;
+        var top = cell.TransformToVisual(sv).TransformPoint(new Point(0, 0)).Y;
+        var target = Math.Clamp(sv.VerticalOffset + top - anchor.Y, 0, sv.ScrollableHeight);
+        sv.ChangeView(null, target, null, disableAnimation: true);
+        UpdateBarOnScroll(target);
     }
 
     // MARK: Actions & Context Menu
