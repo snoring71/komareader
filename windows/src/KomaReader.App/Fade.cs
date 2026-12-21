@@ -51,15 +51,14 @@ public static class Fade
 
     /// <summary>
     /// The app-wide menu style: WinUI's, with the fade. WinUI's frosted backdrop sits behind the menu
-    /// and can't fade with it, so the menu paints the same frosting itself. That only blurs the
-    /// menu's own window, so menus stay inside the window (<see cref="Menu"/>).
+    /// and can't fade with it, so the menu paints its own solid background in the same shade.
     /// </summary>
     public static void AddMenuStyle(ResourceDictionary resources)
     {
         var style = (Style)XamlReader.Load("""
             <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="MenuFlyoutPresenter">
               <Setter Property="SystemBackdrop" Value="{x:Null}" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"/>
-              <Setter Property="Background" Value="{ThemeResource AcrylicInAppFillColorDefaultBrush}"/>
+              <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"/>
             </Style>
             """);
         style.BasedOn = (Style)resources["DefaultMenuFlyoutPresenterStyle"];
@@ -67,7 +66,7 @@ public static class Fade
         resources[typeof(MenuFlyoutPresenter)] = style;
     }
 
-    public static MenuFlyout Menu() => Fading(new MenuFlyout { ShouldConstrainToRootBounds = true });
+    public static MenuFlyout Menu() => Fading(new MenuFlyout());
 
     /// <summary>Makes the flyout fade out when it closes. (Its presenter's style fades it in.)</summary>
     public static T Fading<T>(T flyout) where T : FlyoutBase
