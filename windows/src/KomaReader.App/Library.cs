@@ -981,16 +981,6 @@ public sealed class Library : IDisposable
 
     public void MarkUnread(LibraryBook book) => Update(book, r => r.ResetProgress(DateTimeOffset.UtcNow));
 
-    /// <summary>A Book Defaults setting from the shared settings (settings.json › bookDefaults › readerDefaults).</summary>
-    public string? Default(string key) =>
-        Shared?.Values("bookDefaults")?["readerDefaults"]?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-
-    public double? DefaultNumber(string key) =>
-        Shared?.Values("bookDefaults")?["readerDefaults"]?[key] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
-
-    public bool? DefaultFlag(string key) =>
-        Shared?.Values("bookDefaults")?["readerDefaults"]?[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
-
     /// <summary>Changes the book's own reader options (left-out values follow Book Defaults).</summary>
     public void SetReaderOptions(LibraryBook book, Action<ReaderOptions> change) => Update(book, r =>
     {
