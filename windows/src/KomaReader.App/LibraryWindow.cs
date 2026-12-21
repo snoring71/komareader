@@ -297,12 +297,12 @@ public sealed partial class LibraryWindow : Window
         grid.DoubleTapped += (_, e) =>
         {
             if (FindBook(e.OriginalSource as DependencyObject) is not { } book) return;
-            QueueOpen(book);
+            QueueOpen(book, GridContext());
         };
         grid.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => OpenPending()), handledEventsToo: true);
         grid.KeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter && grid.SelectedItem is LibraryBook book) { Read(book); e.Handled = true; }
+            if (e.Key == VirtualKey.Enter && grid.SelectedItem is LibraryBook book) { Read(book, GridContext()); e.Handled = true; }
             else if (e.Key == VirtualKey.Enter && grid.SelectedItem is BookGroup group) { Navigate(group.Section); e.Handled = true; }
             else if (e.Key == VirtualKey.Back && backStack.Count > 0) { GoBack(); e.Handled = true; }
         };
@@ -320,7 +320,7 @@ public sealed partial class LibraryWindow : Window
             }
             if (FindBook(e.OriginalSource as DependencyObject) is not { } book) return;
             if (!grid.SelectedItems.Contains(book)) grid.SelectedItem = book;
-            ContextMenu(book).ShowAt(e.OriginalSource as FrameworkElement, e.GetPosition(e.OriginalSource as UIElement));
+            ContextMenu(book, inGrid: true).ShowAt(e.OriginalSource as FrameworkElement, e.GetPosition(e.OriginalSource as UIElement));
             e.Handled = true;
         };
         grid.PointerWheelChanged += (_, e) =>
@@ -642,6 +642,9 @@ public sealed partial class LibraryWindow : Window
         OpenFromCommandLine();
         // The CI smoke test's screenshot of Settings › Theme.
         if (Environment.GetEnvironmentVariable("KOMAREADER_SHOW_THEME_SETTINGS") == "1") ShowThemeSettings(ShowSettings);
+        // And of Reading Stats: a tab, and how far to scroll it ("overview,320").
+        if (Environment.GetEnvironmentVariable("KOMAREADER_SHOW_STATS")?.Split(',') is { } stats)
+            ShowStatsModal(stats[0], stats.Length > 1 && double.TryParse(stats[1], out var scroll) ? scroll : 0);
         _ = BackUpIfDueAsync();
     }
 
@@ -1201,11 +1204,19 @@ public sealed partial class LibraryWindow : Window
 
     // MARK: Actions & Context Menu
 
-    LibraryBook? pendingOpen;
+    (LibraryBook Book, ReadingContext? Context)? pendingOpen;
 
-    void QueueOpen(LibraryBook book)
+    /// <summary>
+    /// The books in the grid as shown now, for what a book's last page offers next. The Continue
+    /// Reading and Up Next shelves have none: books opened there follow their series, as on the iPad.
+    /// </summary>
+    ReadingContext GridContext() => new(
+        section.StartsWith("list:", StringComparison.Ordinal) ? SectionTitle(section) : null,
+        shown.OfType<LibraryBook>().ToList());
+
+    void QueueOpen(LibraryBook book, ReadingContext? context = null)
     {
-        pendingOpen = book;
+        pendingOpen = (book, context);
         var fallback = DispatcherQueue.CreateTimer();
         fallback.Interval = TimeSpan.FromMilliseconds(450);
         fallback.IsRepeating = false;
@@ -1215,18 +1226,17 @@ public sealed partial class LibraryWindow : Window
 
     void OpenPending()
     {
-        if (pendingOpen is not { } book) return;
+        if (pendingOpen is not { } pending) return;
         pendingOpen = null;
-        Read(book);
+        Read(pending.Book, pending.Context);
     }
 
-    void Read(LibraryBook book)
+    void Read(LibraryBook book, ReadingContext? context = null)
     {
-        // The book's own library, so the reader works the same in All Libraries.
-        if (library is { } lib) DispatcherQueue.TryEnqueue(() => ReaderWindow.Show(lib.Own(book), book));
+        if (library is { } lib) DispatcherQueue.TryEnqueue(() => ReaderWindow.Show(lib, book, context));
     }
 
-    MenuFlyout ContextMenu(LibraryBook book, bool inUpNext = false)
+    MenuFlyout ContextMenu(LibraryBook book, bool inUpNext = false, bool inGrid = false)
     {
         var menu = Fade.Menu();
         var books = grid.SelectedItems.OfType<LibraryBook>().ToList();
@@ -1241,8 +1251,8 @@ public sealed partial class LibraryWindow : Window
 
         if (books.Count == 1)
         {
-            Add("Read", "\uE736", () => Read(book));
-            Add("Book Info", "\uE946", () => ShowBookInfoModal(book));
+            Add("Read", "\uE736", () => Read(book, inGrid ? GridContext() : null));
+            Add("Book Info", "\uE946", () => ShowBookInfoModal(book, inGrid ? GridContext() : null));
         }
         if (library is not { } lib) return menu;
         AddTopActions(menu, book, books);

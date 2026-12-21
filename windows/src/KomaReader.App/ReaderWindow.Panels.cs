@@ -45,7 +45,7 @@ public sealed partial class ReaderWindow
     readonly TextBlock endHeading = new() { Text = "End of Book", FontSize = 22, FontWeight = FontWeights.Bold, FontFamily = Look.DisplayFont };
     readonly TextBlock endText = new() { FontSize = 14, FontFamily = Look.Font, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 18) };
     Button endNext = null!, endClose = null!;
-    LibraryBook? nextBook;
+    NextBook? nextBook;
 
     // Full-screen Page Overview grid.
     readonly Grid pageTablePanel = new() { Visibility = Visibility.Collapsed };
@@ -138,8 +138,9 @@ public sealed partial class ReaderWindow
         var endButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         endNext = MonoActionButton("Read Next Book", primary: true, (_, _) =>
         {
-            if (nextBook is null) return;
-            Show(library, nextBook);
+            if (nextBook is not { Book: var next }) return;
+            // The same grid or list goes on in the next book.
+            Show(shelf, next, context);
             Close();
         });
         endClose = MonoActionButton("Close Book", primary: false, (_, _) => Close());
@@ -342,8 +343,8 @@ public sealed partial class ReaderWindow
     void ShowEnd()
     {
         SaveProgress();
-        nextBook = library.NextBook(book);
-        endText.Text = nextBook is null ? "You've reached the last page of this book." : $"Up next: {nextBook.Title}";
+        nextBook = NextBook.After(book, context, shelf.Books);
+        endText.Text = nextBook is null ? "You've reached the last page of this book." : $"{nextBook.Heading}: {nextBook.Book.Title}";
         endNext.Visibility = nextBook is null ? Visibility.Collapsed : Visibility.Visible;
         Fade.Show(endPanel);
     }

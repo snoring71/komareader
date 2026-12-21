@@ -131,6 +131,7 @@ public sealed partial class LibraryWindow
     void RefreshCover(string bookId)
     {
         bitmaps.Remove(bookId);
+        RefreshHistoryCovers(bookId);
         var book = library?.Book(bookId);
         if (book is not null) Refresh(book);
     }

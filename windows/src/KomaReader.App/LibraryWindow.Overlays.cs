@@ -494,7 +494,7 @@ public sealed partial class LibraryWindow
         UpdatePassThrough();
     }
 
-    void ShowBookInfoModal(LibraryBook book)
+    void ShowBookInfoModal(LibraryBook book, ReadingContext? context = null)
     {
         var p = palette;
         var panel = new StackPanel { Spacing = 16, Width = 440 };
@@ -558,7 +558,7 @@ public sealed partial class LibraryWindow
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         var readBtn = ActionPillButton("Read Now", primary: true);
-        readBtn.Click += (_, _) => { CloseModal(); Read(book); };
+        readBtn.Click += (_, _) => { CloseModal(); Read(book, context); };
         var exploreBtn = ActionPillButton("Show in Explorer", primary: false);
         exploreBtn.Click += (_, _) => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{book.File.FullPath}\"");
         actions.Children.Add(readBtn);
