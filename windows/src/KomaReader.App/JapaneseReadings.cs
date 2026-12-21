@@ -15,11 +15,15 @@ static class JapaneseReadings
     /// <summary>Whether the dictionary answers off the UI thread, so keys can be made in the background.</summary>
     static Task<bool>? worksInBackground;
     static Microsoft.UI.Dispatching.DispatcherQueue? ui;
+    static bool warmingOnUi;
 
     public static void Install(Microsoft.UI.Dispatching.DispatcherQueue dispatcher)
     {
         ui = dispatcher;
         SearchKey.Reader = Read;
+        // A search on the UI thread never waits on the dictionary (typing froze the window while
+        // thousands of titles were read): keys get their readings in the background.
+        SearchKey.CanReadNow = () => warmingOnUi || ui?.HasThreadAccess != true;
         Log.Info($"Japanese readings on the UI thread: {Check()}");
         worksInBackground ??= Task.Run(() =>
         {
@@ -132,7 +136,9 @@ static class JapaneseReadings
         ui.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             var end = Math.Min(list.Count, start + 40);
-            for (var i = start; i < end; i++) SearchKey.For(list[i]);
+            warmingOnUi = true;
+            try { for (var i = start; i < end; i++) SearchKey.For(list[i]); }
+            finally { warmingOnUi = false; }
             if (end < list.Count) WarmOnUiThread(list, end);
             else Log.Info($"Search readings for {list.Count} books made on the UI thread"
                 + (SearchKey.LastReaderError is { } e ? $"; last error: {e.GetType().Name} {e.Message}" : ""));

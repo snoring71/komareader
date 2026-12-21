@@ -45,12 +45,18 @@ public sealed partial class RecordStore
         foreach (var dir in Directory.EnumerateDirectories(libraries))
         {
             if (ReadBytes(Path.Combine(dir, "library.json")) is { } data
-                && LibraryInfo.Parse(data) is { } info && info.MatchKey == matchKey)
+                && LibraryInfo.Parse(data) is { } info
+                && (info.MatchKey == matchKey || sourceKey is not null && info.SourceKey is { } theirs && SameSource(theirs, sourceKey)))
             {
                 matches.Add((dir, info));
             }
         }
 
+        // The same server written another way by another device (upper-case host, :443, a
+        // trailing slash): use theirs, so both devices share one library, and bring this
+        // device's own copy into it.
+        if (matches.FirstOrDefault(m => m.Info.MatchKey != matchKey) is { Info.SourceKey: { } theirKey })
+            matchKey = theirKey;
         var preferredId = StableId.Library(matchKey);
         if (matches.Count == 0)
         {
@@ -68,6 +74,8 @@ public sealed partial class RecordStore
 
         matches.Sort((a, b) =>
         {
+            bool ak = a.Info.MatchKey == matchKey, bk = b.Info.MatchKey == matchKey;
+            if (ak != bk) return ak ? -1 : 1;
             bool ap = a.Info.LibraryId == preferredId, bp = b.Info.LibraryId == preferredId;
             if (ap != bp) return ap ? -1 : 1;
             return string.CompareOrdinal(a.Info.LibraryId, b.Info.LibraryId);
@@ -80,6 +88,41 @@ public sealed partial class RecordStore
             catch (UnauthorizedAccessException) { }
         }
         return kept;
+    }
+
+    /// <summary>
+    /// Whether two network libraries' source keys name the same place, however each device wrote
+    /// the address: case, a default port (:80, :443) or a slash at the end.
+    /// A server on this computer itself (localhost) is the same as the one other devices reach
+    /// by its network address, when the kind, port and path agree: Kavita running on the PC is
+    /// localhost:5000 here and 192.168.0.2:5000 on the iPad.
+    /// </summary>
+    public static bool SameSource(string a, string b)
+    {
+        var (x, y) = (NormalSource(a), NormalSource(b));
+        if (x == y) return true;
+        if (x.Kind != y.Kind || x.Port != y.Port || x.Path != y.Path || x.Kind is "smb" or "") return false;
+        return IsLoopback(x.Host) || IsLoopback(y.Host);
+    }
+
+    static bool IsLoopback(string host) => host is "localhost" or "127.0.0.1" or "[::1]" or "::1";
+
+    static (string Kind, string Host, string Port, string Path) NormalSource(string key)
+    {
+        var i = key.IndexOf("://", StringComparison.Ordinal);
+        if (i < 0) return ("", key, "", "");
+        var rest = key[(i + 3)..];
+        var slash = rest.IndexOf('/');
+        var host = (slash < 0 ? rest : rest[..slash]).ToLowerInvariant();
+        var port = "";
+        var colon = host.LastIndexOf(':');
+        if (colon > 0 && !host.EndsWith(']') && host[(colon + 1)..].All(char.IsAsciiDigit))
+        {
+            port = host[(colon + 1)..] is "80" or "443" ? "" : host[(colon + 1)..];
+            host = host[..colon];
+        }
+        var path = slash < 0 ? "" : rest[slash..].TrimEnd('/');
+        return (key[..i].ToLowerInvariant(), host, port, path);
     }
 
     /// <summary>Merges another data folder's records and covers into this one.</summary>

@@ -229,7 +229,7 @@ public sealed partial class LibraryWindow
         foreach (var place in settings.Libraries)
         {
             var isCurrent = string.Equals(place.Folder, settings.LibraryFolder, StringComparison.OrdinalIgnoreCase);
-            var row = SettingsNavRow(place.Name, isCurrent ? "Open" : null, () => _ = SwitchLibraryAsync(place), place.Folder, chevron: false);
+            var row = SettingsNavRow(place.Name, isCurrent ? "Open" : null, () => _ = SwitchLibraryAsync(place), place.Detail, chevron: false);
             var menu = new MenuFlyout();
             menu.Items.Add(Item("Rename…", "\uE8AC", () => _ = RenameLibraryAsync(place)));
             var remove = Item("Remove from This PC", "\uE738", () => _ = RemoveLibraryAsync(place));
@@ -239,10 +239,9 @@ public sealed partial class LibraryWindow
             rows.Add(row);
         }
         body.Children.Add(SettingsCard(rows));
-        body.Children.Add(SettingsFooter("Click a library to open it; right-click to rename or remove it. Reading progress, covers, tags and lists are kept for each library and sync through iCloud. Removing a library from this PC never deletes its books."));
+        body.Children.Add(SettingsFooter("Click a library to open it; right-click to rename or remove it. Reading progress, covers, tags and lists are kept for each library and sync through iCloud. Removing a library from this PC never deletes its books (a network library's downloads on this PC are removed)."));
 
         var add = ActionPillButton("Add Library Folder…", primary: false);
-        add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Click += async (_, _) =>
         {
             if (await PickFolderAsync() is not { } path) return;
@@ -252,7 +251,17 @@ public sealed partial class LibraryWindow
             settings.Save();
             await SwitchLibraryAsync(place);
         };
-        body.Children.Add(add);
+        var network = ActionPillButton("Add Network Library…", primary: false);
+        var networkMenu = new MenuFlyout { Placement = FlyoutPlacementMode.Bottom };
+        networkMenu.Items.Add(Item("WebDAV Folder…", "\uE774", () => ShowNetworkLibraryForm("webdav")));
+        networkMenu.Items.Add(Item("SMB Shared Folder…", "\uE8CE", () => ShowNetworkLibraryForm("smb")));
+        networkMenu.Items.Add(Item("Komga Server…", "\uE968", () => ShowNetworkLibraryForm("komga")));
+        networkMenu.Items.Add(Item("Kavita Server…", "\uE968", () => ShowNetworkLibraryForm("kavita")));
+        network.Click += (_, _) => networkMenu.ShowAt(network);
+        var adds = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        adds.Children.Add(add);
+        adds.Children.Add(network);
+        body.Children.Add(adds);
         ShowSettingsPage("Libraries", body, ShowSettings);
     }
 
@@ -271,6 +280,16 @@ public sealed partial class LibraryWindow
         if (await Dialog($"Remove “{place.Name}” from this PC?", text, "Remove Library").ShowAsync() != ContentDialogResult.Primary) return;
         settings.Libraries.Remove(place);
         settings.Save();
+        if (place is { Network: not null, Id: { } id })
+        {
+            // Its password, and the books downloaded from its server.
+            Credentials.Delete(id);
+            if (place.Network.Downloads)
+            {
+                try { if (Directory.Exists(place.Folder)) Directory.Delete(place.Folder, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("Removing a library's downloads", e); }
+            }
+        }
         UpdateSidebarTitle();
         ShowLibrariesSettings();
     }
@@ -281,10 +300,16 @@ public sealed partial class LibraryWindow
         CloseModal();
         CloseSidebar();
         if (string.Equals(place.Folder, settings.LibraryFolder, StringComparison.OrdinalIgnoreCase)) return;
-        if (!Directory.Exists(place.Folder))
+        string? networkError = null;
+        if (place.Network is not null)
         {
-            syncStatus.Text = $"Could not find {place.Folder}.";
+            syncStatus.Text = $"Connecting to {place.Name}…";
             syncStatus.Visibility = Visibility.Visible;
+            networkError = await PrepareNetworkAsync(place);
+        }
+        else if (!Directory.Exists(place.Folder))
+        {
+            ShowNotice($"Could not find {place.Folder}.");
             return;
         }
         ReaderWindow.CloseAll();
@@ -296,7 +321,7 @@ public sealed partial class LibraryWindow
         backStack.Clear();
         filter = new LibraryFilter();
         SelectSection("all");
-        await OpenLibraryAsync();
+        await OpenLibraryAsync(networkError);
         settings.CurrentPlace();
         settings.Save();
         UpdateSidebarTitle();

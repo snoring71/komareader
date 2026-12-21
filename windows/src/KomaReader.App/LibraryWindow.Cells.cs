@@ -311,14 +311,14 @@ public sealed partial class LibraryWindow
             ((TextBlock)topBand.Child).Text = details;
             var lines = new List<string>();
             if (CoverInfoNameText(book) is { } name) lines.Add(name);
-            if (CoverInfoLocation) lines.Add(book.File.Folder.Length == 0 ? System.IO.Path.GetFileName(library?.Folder ?? "") : book.File.Folder);
+            if (CoverInfoLocation) lines.Add(book.File.Folder.Length == 0 ? library?.Name ?? System.IO.Path.GetFileName(library?.Folder ?? "") : book.File.Folder);
             bottomBand.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             var bottomText = (TextBlock)bottomBand.Child;
             bottomText.MaxLines = lines.Count + 1;
             bottomText.Text = string.Join("\n", lines);
         }
 
-        var isCloudOnly = !showInfo && CloudFiles.IsCloudOnly(book.File.FullPath);
+        var isCloudOnly = !showInfo && !IsDownloaded(book);
         cloudBadge.Visibility = isCloudOnly ? Visibility.Visible : Visibility.Collapsed;
         if (isCloudOnly)
         {

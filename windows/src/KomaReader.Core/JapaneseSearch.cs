@@ -29,6 +29,13 @@ public sealed class SearchKey
     }
     static Func<string, IReadOnlyList<(string Text, string? Reading)>>? reader;
 
+    /// <summary>
+    /// Whether <see cref="Reader"/> may be asked now. The app says no on its UI thread, so a
+    /// search never waits on the dictionary: a key made without it is not kept, and the
+    /// background warm-up fills in the readings.
+    /// </summary>
+    public static Func<bool>? CanReadNow { get; set; }
+
     static readonly ConcurrentDictionary<string, SearchKey> cache = new();
 
     /// <summary>A key for the text, made once and kept: readings cost a dictionary lookup per word.</summary>
@@ -164,11 +171,16 @@ public sealed class SearchKey
 
     static IReadOnlyList<(string Text, string? Reading)> Words(string text)
     {
-        if (Reader is { } reader)
+        if (Reader is { } reader && CanReadNow?.Invoke() == false)
+        {
+            // Not now (the UI thread): the words without readings, made again later.
+            failedNow = true;
+        }
+        else if (Reader is { } r)
         {
             try
             {
-                var words = reader(text);
+                var words = r(text);
                 if (words.Count > 0) return words;
             }
             catch (Exception e)

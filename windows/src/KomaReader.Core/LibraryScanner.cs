@@ -8,9 +8,16 @@ public enum BookFormat { Zip, Rar, SevenZip, Tar, Pdf, Folder }
 public sealed record ScannedBook(string FullPath, string RelativePath, BookFormat Format, long? Size, DateTimeOffset? Modified)
 {
     /// <summary>The file name without its extension, as the library shows it until it has data.</summary>
-    public string Title => Format == BookFormat.Folder
-        ? System.IO.Path.GetFileName(FullPath)
-        : System.IO.Path.GetFileNameWithoutExtension(FullPath);
+    public string Title
+    {
+        get
+        {
+            // From the library path, not the file on this PC: a network library's copy may have
+            // a name made safe for Windows.
+            var name = RelativePath.Length == 0 ? System.IO.Path.GetFileName(FullPath) : RelativePath[(RelativePath.LastIndexOf('/') + 1)..];
+            return Format == BookFormat.Folder ? name : System.IO.Path.GetFileNameWithoutExtension(name);
+        }
+    }
 
     /// <summary>The folder the book is in, relative to the library ("" at the top).</summary>
     public string Folder
