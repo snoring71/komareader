@@ -51,7 +51,7 @@ public sealed class CoverCache
         {
             foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*.jpg"))
                 made[Path.GetFileNameWithoutExtension(file.Name)] = file.LastWriteTimeUtc;
-            foreach (var file in new DirectoryInfo(library.Store.CoversDirectory).EnumerateFiles("*.jpg"))
+            foreach (var file in library.Members.SelectMany(m => new DirectoryInfo(m.Store.CoversDirectory).EnumerateFiles("*.jpg")))
             {
                 if (IsCloudOnly(file.Attributes)) continue;
                 var id = file.Name.Split('.')[0];
@@ -68,8 +68,7 @@ public sealed class CoverCache
     /// <summary>A synced cover arrived, changed or finished downloading: remake that book's thumbnail.</summary>
     void SyncedCoverChanged(string bookId)
     {
-        var store = library.Store;
-        var local = new[] { store.CoverPath(bookId), store.CoverPath(bookId, custom: true) }
+        var local = library.Members.SelectMany(m => new[] { m.Store.CoverPath(bookId), m.Store.CoverPath(bookId, custom: true) })
             .Select(p => new System.IO.FileInfo(p))
             .Where(f => f.Exists && !IsCloudOnly(f.Attributes))
             .ToList();
@@ -153,7 +152,8 @@ public sealed class CoverCache
 
     async Task<byte[]?> MakeAsync(LibraryBook book)
     {
-        var store = library.Store;
+        // In All Libraries, from the book's own library.
+        var store = library.Own(book).Store;
         var custom = store.CoverPath(book.BookId, custom: true);
         if (File.Exists(custom)) return await ScaleAsync(await File.ReadAllBytesAsync(custom), null);
 

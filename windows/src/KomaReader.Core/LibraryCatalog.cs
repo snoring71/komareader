@@ -102,7 +102,7 @@ public static class LibraryCatalog
             "publisher" => name.Length == 0
                 ? books.Where(b => string.IsNullOrWhiteSpace(b.Publisher))
                 : books.Where(b => string.Equals(b.Publisher?.Trim(), name, StringComparison.OrdinalIgnoreCase)),
-            "folder" => books.Where(b => b.File.Folder == name),
+            "folder" => books.Where(b => b.FolderPath == name),
             _ => [],
         };
         return InReadingOrder(found);
@@ -118,7 +118,7 @@ public static class LibraryCatalog
         var folders = new Dictionary<string, List<LibraryBook>>(StringComparer.Ordinal);
         foreach (var book in books)
         {
-            var folder = book.File.Folder;
+            var folder = book.FolderPath;
             if (folder.Length == 0 || !folder.StartsWith(prefix, StringComparison.Ordinal) || folder.Length == prefix.Length) continue;
             var rest = folder[prefix.Length..];
             var slash = rest.IndexOf('/');

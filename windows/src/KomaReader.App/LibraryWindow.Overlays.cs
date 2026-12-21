@@ -378,7 +378,7 @@ public sealed partial class LibraryWindow
             foreach (var key in pins)
             {
                 var count = Count("pin:" + key, () => key.StartsWith("folder:", StringComparison.Ordinal)
-                    ? all.Count(b => b.File.Folder == key[7..] || b.File.Folder.StartsWith(key[7..] + "/", StringComparison.Ordinal))
+                    ? all.Count(b => b.FolderPath == key[7..] || b.FolderPath.StartsWith(key[7..] + "/", StringComparison.Ordinal))
                     : LibraryCatalog.BooksOf(all, key).Count);
                 var row = AddRow(key, SectionTitle(key), GlyphFor(key), count);
                 var menu = new MenuFlyout();
@@ -424,6 +424,21 @@ public sealed partial class LibraryWindow
             AddSectionHeader("Tags");
             foreach (var (name, count) in tags)
                 AddRow($"tag:{name}", name, "\uE8EC", count);
+        }
+
+        // All Libraries: which libraries it shows (the iPad's Libraries section), with their books.
+        if (settings.IsAllLibraries && settings.Libraries.Count > 1)
+        {
+            AddSectionHeader("Libraries");
+            var parts = library?.Parts ?? Array.Empty<Library>();
+            foreach (var place in settings.Libraries)
+            {
+                var shown = !settings.HiddenFromAll.Contains(place.Folder, StringComparer.OrdinalIgnoreCase);
+                var part = parts.FirstOrDefault(l => string.Equals(l.Folder, place.Folder, StringComparison.OrdinalIgnoreCase));
+                var target = place;
+                var row = AddRow($"_library:{place.Folder}", place.Name, shown ? "\uE73A" : "\uE739", part?.Books.Count, () => _ = ToggleInAllAsync(target));
+                ToolTipService.SetToolTip(row, shown ? "Shown in All Libraries: click to hide" : "Hidden from All Libraries: click to show");
+            }
         }
 
         sidebarRows.Children.Add(new Rectangle

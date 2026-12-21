@@ -215,11 +215,14 @@ public sealed partial class LibraryWindow
             menu.Items.Add(lookUp);
         }
         menu.Items.Add(PinItem(group.Section, group.Kind switch { "series" => "Series", "author" => "Author", "publisher" => "Publisher", _ => "Folder" }));
-        if (group.Kind == "folder" && library?.Folder is { } root)
+        // The folder in its own library (in All Libraries, its name starts with the library's).
+        if (group.Kind == "folder" && library is { } lib && group.Books.FirstOrDefault() is { } first
+            && lib.Own(first) is { Remote: null } owner && (first.FolderPrefix is not { } prefix ? group.Name
+                : group.Name == prefix ? "" : group.Name.StartsWith(prefix + "/", StringComparison.Ordinal) ? group.Name[(prefix.Length + 1)..] : null) is { } inLibrary)
         {
             var show = new MenuFlyoutItem { Text = "Show in File Explorer", Icon = new FontIcon { Glyph = "\uEC50" } };
             show.Click += (_, _) => System.Diagnostics.Process.Start("explorer.exe",
-                $"\"{System.IO.Path.Combine(root, group.Name.Replace('/', System.IO.Path.DirectorySeparatorChar))}\"");
+                $"\"{System.IO.Path.Combine(owner.Folder, inLibrary.Replace('/', System.IO.Path.DirectorySeparatorChar))}\"");
             menu.Items.Add(show);
         }
         return menu;

@@ -226,6 +226,9 @@ public sealed partial class LibraryWindow
         settings.CurrentPlace();
         var body = new StackPanel { Spacing = 14 };
         var rows = new List<UIElement>();
+        if (settings.Libraries.Count > 1)
+            rows.Add(SettingsNavRow("All Libraries", settings.IsAllLibraries ? "Open" : null, () => _ = SwitchToAllAsync(),
+                "Books from every library together", chevron: false));
         foreach (var place in settings.Libraries)
         {
             var isCurrent = string.Equals(place.Folder, settings.LibraryFolder, StringComparison.OrdinalIgnoreCase);
@@ -279,7 +282,14 @@ public sealed partial class LibraryWindow
         var text = SettingsText("The books are not deleted, and their progress and covers stay in iCloud for when you add the library again.");
         if (await Dialog($"Remove “{place.Name}” from this PC?", text, "Remove Library").ShowAsync() != ContentDialogResult.Primary) return;
         settings.Libraries.Remove(place);
+        settings.HiddenFromAll.RemoveAll(f => string.Equals(f, place.Folder, StringComparison.OrdinalIgnoreCase));
         settings.Save();
+        if (settings.IsAllLibraries)
+        {
+            // All Libraries shows the rest, or the one left on its own.
+            if (settings.Libraries.Count > 1) await ReopenAllAsync();
+            else if (settings.Libraries.FirstOrDefault() is { } last) { settings.LibraryFolder = null; await SwitchLibraryAsync(last); }
+        }
         if (place is { Network: not null, Id: { } id })
         {
             // Its password, and the books downloaded from its server.
@@ -327,18 +337,61 @@ public sealed partial class LibraryWindow
         UpdateSidebarTitle();
     }
 
+    /// <summary>Opens All Libraries: every library's books in one view, as on the iPad.</summary>
+    async Task SwitchToAllAsync()
+    {
+        CloseModal();
+        CloseSidebar();
+        if (settings.IsAllLibraries || settings.Libraries.Count < 2) return;
+        await ReopenAllAsync();
+    }
+
+    /// <summary>(Re)opens All Libraries, after it is chosen or its libraries change.</summary>
+    async Task ReopenAllAsync()
+    {
+        ReaderWindow.CloseAll();
+        settings.CurrentPlace();
+        settings.LibraryFolder = AppSettings.AllLibrariesFolder;
+        settings.LibraryFolderName = null;
+        settings.LibrarySourceKey = null;
+        settings.Save();
+        backStack.Clear();
+        filter = new LibraryFilter();
+        SelectSection("all");
+        await OpenLibraryAsync(await PrepareAllAsync());
+        UpdateSidebarTitle();
+    }
+
+    /// <summary>Shows or hides a library in All Libraries (one always stays).</summary>
+    async Task ToggleInAllAsync(LibraryPlace place)
+    {
+        var hidden = settings.HiddenFromAll;
+        if (hidden.RemoveAll(f => string.Equals(f, place.Folder, StringComparison.OrdinalIgnoreCase)) == 0)
+        {
+            if (settings.Libraries.Count(l => !hidden.Contains(l.Folder, StringComparer.OrdinalIgnoreCase)) <= 1) return;
+            hidden.Add(place.Folder);
+        }
+        settings.Save();
+        await ReopenAllAsync();
+        if (sidebarOpen) BuildSidebarRows();
+    }
+
     /// <summary>The sidebar's title is the open library's name, a menu of libraries when there are several (the iPad's switch at the top of the sidebar).</summary>
     void UpdateSidebarTitle()
     {
         var place = settings.CurrentPlace();
         sidebarTitle.TextTrimming = TextTrimming.CharacterEllipsis;
-        sidebarTitle.Text = settings.Libraries.Count > 1 && place is not null ? place.Name : "Library";
+        sidebarTitle.Text = settings.IsAllLibraries ? "All Libraries" : settings.Libraries.Count > 1 && place is not null ? place.Name : "Library";
         sidebarTitleChevron.Visibility = settings.Libraries.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     MenuFlyout LibrariesMenu()
     {
         var menu = new MenuFlyout();
+        var all = new ToggleMenuFlyoutItem { Text = "All Libraries", IsChecked = settings.IsAllLibraries };
+        all.Click += (_, _) => _ = SwitchToAllAsync();
+        menu.Items.Add(all);
+        menu.Items.Add(new MenuFlyoutSeparator());
         foreach (var place in settings.Libraries)
         {
             var item = new ToggleMenuFlyoutItem

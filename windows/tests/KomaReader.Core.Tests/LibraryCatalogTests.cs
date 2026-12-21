@@ -47,6 +47,21 @@ public class LibraryCatalogTests
         Assert.Equal(new[] { "ARIA", "Yotsuba" }, manga.Select(g => g.DisplayName));
         Assert.Equal(2, LibraryCatalog.BooksOf(books, "folder:Manga/ARIA").Count);
     }
+
+    [Fact]
+    public void AllLibrariesKeepEachLibrarysFoldersApart()
+    {
+        var mine = new[] { Book("Manga/ARIA/ARIA 01.cbz"), Book("Loose.cbz") };
+        var other = new[] { Book("Manga/ARIA/ARIA 01.cbz") };
+        foreach (var b in mine) b.FolderPrefix = "Comics";
+        foreach (var b in other) b.FolderPrefix = "NAS";
+        var all = mine.Concat(other).ToList();
+        Assert.Equal(new[] { "Comics", "NAS" }, LibraryCatalog.Subfolders(all, "").Select(g => g.Name));
+        Assert.Equal("Comics", mine[1].FolderPath);
+        Assert.Single(LibraryCatalog.BooksOf(all, "folder:NAS/Manga/ARIA"));
+        // The book's own folder (for its record and file) is unchanged.
+        Assert.Equal("Manga/ARIA", other[0].File.Folder);
+    }
 }
 
 public class IndexKeyTests

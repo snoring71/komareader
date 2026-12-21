@@ -36,10 +36,18 @@ public sealed class AppSettings
     /// <summary>Every library added on this PC; the open one is <see cref="LibraryFolder"/>.</summary>
     public List<LibraryPlace> Libraries { get; set; } = [];
 
-    /// <summary>Keeps <see cref="Libraries"/> holding the open library.</summary>
+    /// <summary>What <see cref="LibraryFolder"/> holds while All Libraries is open (the iPad's LibraryEntry.allId).</summary>
+    public const string AllLibrariesFolder = "*all-libraries*";
+
+    public bool IsAllLibraries => LibraryFolder == AllLibrariesFolder;
+
+    /// <summary>Libraries (by folder) left out of All Libraries, from its sidebar's Libraries section.</summary>
+    public List<string> HiddenFromAll { get; set; } = [];
+
+    /// <summary>Keeps <see cref="Libraries"/> holding the open library (none while All Libraries is open).</summary>
     public LibraryPlace? CurrentPlace()
     {
-        if (LibraryFolder is null) return null;
+        if (LibraryFolder is null || IsAllLibraries) return null;
         var place = Libraries.FirstOrDefault(l => string.Equals(l.Folder, LibraryFolder, StringComparison.OrdinalIgnoreCase));
         if (place is null)
         {
