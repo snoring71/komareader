@@ -42,7 +42,7 @@ struct CoverIntroView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                background
+                CoverIntroBackground(color: intro.color)
                 cover(in: geo.size)
                     .offset(offset)
                     .scaleEffect(offset.height < 0 ? 1 + offset.height / 2000 : 1)
@@ -63,30 +63,22 @@ struct CoverIntroView: View {
         .task { await loadFullSize() }
     }
 
-    /// Lighter at the top, deeper at the bottom, like light falling on a table.
-    private var background: some View {
-        let color = intro.color
-        return LinearGradient(
-            colors: [Color(uiColor: color.mixed(with: .white, amount: 0.22)),
-                     Color(uiColor: color.mixed(with: .black, amount: 0.15)),
-                     Color(uiColor: color.mixed(with: .black, amount: 0.62))],
-            startPoint: .top, endPoint: .bottom
-        )
-        .overlay {
-            // A soft pool of light behind the cover.
-            RadialGradient(colors: [.white.opacity(0.16), .clear], center: UnitPoint(x: 0.5, y: 0.42), startRadius: 0, endRadius: 520)
-        }
+    /// Where a cover of this shape sits on a screen of this size.
+    static func coverRect(for image: CGSize, in size: CGSize) -> CGRect {
+        let aspect = image.height > 0 ? image.width / image.height : 2.0 / 3.0
+        let height = min(size.height * 0.84, size.width * 0.84 / aspect)
+        let width = height * aspect
+        return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
     }
 
     private func cover(in size: CGSize) -> some View {
         let image = fullSize ?? intro.fullSizeURL.flatMap { Self.fullSizes.object(forKey: $0 as NSURL) } ?? intro.image
-        let aspect = image.size.height > 0 ? image.size.width / image.size.height : 2.0 / 3.0
-        let height = min(size.height * 0.84, size.width * 0.84 / aspect)
+        let rect = Self.coverRect(for: image.size, in: size)
         let radius = coverStyle.roundedCorners ? 8.0 : 0
         return Image(uiImage: image)
             .resizable()
             .interpolation(.high)
-            .frame(width: height * aspect, height: height)
+            .frame(width: rect.width, height: rect.height)
             .overlay {
                 // The spine: a fold of light and shade along the bound edge.
                 LinearGradient(stops: [
@@ -169,6 +161,25 @@ struct CoverIntroView: View {
         guard let image else { return }
         Self.fullSizes.setObject(image, forKey: url as NSURL)
         if !Task.isCancelled { fullSize = image }
+    }
+}
+
+/// The cover's colour behind it, lighter at the top, deeper at the bottom, like light falling
+/// on a table.
+struct CoverIntroBackground: View {
+    let color: UIColor
+
+    var body: some View {
+        LinearGradient(
+            colors: [Color(uiColor: color.mixed(with: .white, amount: 0.22)),
+                     Color(uiColor: color.mixed(with: .black, amount: 0.15)),
+                     Color(uiColor: color.mixed(with: .black, amount: 0.62))],
+            startPoint: .top, endPoint: .bottom
+        )
+        .overlay {
+            // A soft pool of light behind the cover.
+            RadialGradient(colors: [.white.opacity(0.16), .clear], center: UnitPoint(x: 0.5, y: 0.42), startRadius: 0, endRadius: 520)
+        }
     }
 }
 

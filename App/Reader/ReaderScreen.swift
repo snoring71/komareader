@@ -25,6 +25,8 @@ struct ReaderScreen: View {
     @State private var coverWaits = false
     /// Fading out after a swipe up, before the reader goes away.
     @State private var closing = false
+    /// The book is on its way back to its cover in the library (see `ShelfFlight`).
+    @State private var goingHome = false
     /// A newer position from another device, until the reader jumps there or says no.
     @State private var handOff: AppModel.HandOff?
     /// A Read book was turned off its last page: asks whether to start reading it again.
@@ -182,6 +184,7 @@ struct ReaderScreen: View {
         .statusBarHidden(!state.showChrome)
         .persistentSystemOverlays(state.showChrome ? .automatic : .hidden)
         .onAppear {
+            ShelfFlight.shared.readerAppeared(state)
             let bookId = state.book.id, count = state.pageCount
             let appModel = model
             let handOffPrompt = $handOff
@@ -256,6 +259,8 @@ struct ReaderScreen: View {
             state.prefetch()
         }
         .onDisappear {
+            // Last, once the library has the final position.
+            defer { ShelfFlight.shared.readerDisappeared(state) }
             state.cancel()
             model.endReading(state)
             // Closing anywhere but the cover counts as reading, even on the first page. From
@@ -276,7 +281,7 @@ struct ReaderScreen: View {
             fadeChrome(shown)
         }
         .onChange(of: state.closeRequested) { _, requested in
-            if requested { closeBySwipe() }
+            if requested, !closeToShelf(swipedUp: true) { fadeOut() }
         }
         // Back from the first page, by a tap or a swipe: the pager has turned to its copy of
         // the cover, and the reader's cover replaces it at once. Fading it in over an
@@ -348,7 +353,7 @@ struct ReaderScreen: View {
                 .keyboardShortcut(.space, modifiers: .shift)
             // Closes an open panel first; with nothing open, the book.
             Button("Close Book") {
-                if openPanel != nil { openPanel = nil } else if !closing, !showInfo, !showCrop, !state.pageTableShown { dismiss() }
+                if openPanel != nil { openPanel = nil } else if !closing, !showInfo, !showCrop, !state.pageTableShown { close() }
             }
             .keyboardShortcut(.escape, modifiers: [])
         }
@@ -376,8 +381,33 @@ struct ReaderScreen: View {
         withAnimation(.easeInOut(duration: 0.4)) { showingCover = true }
     }
 
-    /// After a swipe up: the page has flown up; fade the reader to the library and close.
-    private func closeBySwipe() {
+    /// The close button and Escape.
+    private func close() {
+        if !closeToShelf() { dismiss() }
+    }
+
+    /// Back onto the cover the book was opened from (#127); false if it wasn't opened from one.
+    private func closeToShelf(swipedUp: Bool = false) -> Bool {
+        guard !goingHome else { return true }
+        let departure: ShelfFlight.Departure
+        if swipedUp {
+            departure = .swipedUp
+        } else if showingCover, let cover {
+            departure = .cover(cover)
+        } else {
+            departure = .page
+        }
+        goingHome = ShelfFlight.shared.close(bookId: state.book.id, cover: model.coverNow(for: state.book.id), from: departure) {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { model.openBook = nil }
+        }
+        return goingHome
+    }
+
+    /// After a swipe up, when there is no cover to go back to: the page has flown up; fade the
+    /// reader to the library and close.
+    private func fadeOut() {
         guard !closing else { return }
         withAnimation(.easeOut(duration: 0.25)) { closing = true }
         Task { @MainActor in
@@ -442,7 +472,7 @@ struct ReaderScreen: View {
             } buttons: {
                 Button {
                     self.handOff = nil
-                    closeBySwipe()
+                    if !closeToShelf() { fadeOut() }
                 } label: {
                     Text("Close Book").foregroundStyle(Color.onAccent)
                 }
@@ -545,7 +575,7 @@ struct ReaderScreen: View {
     private var topBar: some View {
         HStack(spacing: 12) {
             Button {
-                dismiss()
+                close()
             } label: {
                 Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 28, height: 28)
             }

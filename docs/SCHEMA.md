@@ -33,7 +33,8 @@ Comic Reader/
 Settings that follow the user to every device, in groups: `bookDefaults` (Book Defaults and
 saved looks), `fileNames` (how series, numbers and authors are read from file names),
 `libraryAppearance` (cover shape, corners, shadow), `reading` (Show Cover First, page-turn
-sound and haptics) and `readingGoals` (`stats.yearlyBooksGoal`, `stats.dailyMinutesGoal`). A setting left at its built-in value is absent. Each group changes as a
+sound and haptics), `openingBooks` (Open from the Shelf) and `readingGoals`
+(`stats.yearlyBooksGoal`, `stats.dailyMinutesGoal`). A setting left at its built-in value is absent. Each group changes as a
 whole: merge two copies group by group, keeping whichever has the later `updatedAt`. Keep
 groups you do not know as they are. Settings about one device (Wi-Fi-only cover making, grid
 size, pinned items) are not here.
