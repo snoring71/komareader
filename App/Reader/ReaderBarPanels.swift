@@ -155,19 +155,19 @@ struct BackgroundPanel: View {
             VStack(spacing: 6) {
                 ZStack {
                     swatchFill(choice)
-                    Circle().stroke(Color.primary.opacity(0.25), lineWidth: 1)
+                    Circle().stroke(Color.ink.opacity(0.25), lineWidth: 1)
                 }
                 .frame(width: 34, height: 34)
                 .padding(4)
                 .overlay {
                     Circle()
-                        .stroke(Color.primary, lineWidth: 2.5)
+                        .stroke(Color.themeAccent, lineWidth: 2.5)
                         .opacity(selected ? 1 : 0)
                         .scaleEffect(selected ? 1 : 0.85)
                 }
                 Text(choice == .dynamic ? "Match" : choice == .custom ? "Custom" : choice.title)
                     .font(.caption.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .foregroundStyle(selected ? Color.ink : Color.inkSecondary)
                     .lineLimit(1)
             }
             .contentShape(Rectangle())
@@ -401,9 +401,9 @@ struct AdjustmentsPanel: View {
                 } label: {
                     HStack {
                         Image(systemName: applied ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(applied ? Color.primary : Color.secondary)
+                            .foregroundStyle(applied ? Color.ink : Color.inkSecondary)
                         Text(named.name)
-                            .foregroundStyle(Color.primary)
+                            .foregroundStyle(Color.ink)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -626,9 +626,9 @@ struct MoreSettingsPanel: View {
             HStack(spacing: 12) {
                 Image(systemName: systemImage)
                     .frame(width: 20)
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(Color.ink)
                 Text(title)
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(Color.ink)
                 Spacer()
             }
             .font(.body)
@@ -772,14 +772,14 @@ private struct BookmarkRow: View {
                         if let thumbnail {
                             Image(uiImage: thumbnail).resizable().scaledToFit()
                         } else {
-                            Color.primary.opacity(0.08)
+                            Color.ink.opacity(0.08)
                         }
                     }
                     .frame(width: 36, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
                     Text("Page \(page + 1)")
                         .font(.body.monospacedDigit())
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(Color.ink)
                     if state.currentPages.contains(page) {
                         Text("Showing")
                             .font(.caption)

@@ -239,9 +239,9 @@ public sealed partial class LibraryWindow
         var slots = (StackPanel)marks.Children[0];
         slots.Margin = new Thickness(edgeInset, 0, 0, 5);
         slots.Spacing = iconSize * 0.42;
-        SetMark((ContentControl)slots.Children[0], book.IsFavorite, iconSize, p.Mode, () => Look.Heart(iconSize, true, p.Text));
-        SetMark((ContentControl)slots.Children[1], book.HasBookmarks, iconSize, p.Mode, () => Look.BookmarkIcon(iconSize, true, p.Text));
-        SetMark((ContentControl)slots.Children[2], book.Tags.Count > 0, iconSize, p.Mode, () => Look.TagIcon(iconSize));
+        SetMark((ContentControl)slots.Children[0], book.IsFavorite, iconSize, p.ThemeId, () => Look.Heart(iconSize, true, p.Text));
+        SetMark((ContentControl)slots.Children[1], book.HasBookmarks, iconSize, p.ThemeId, () => Look.BookmarkIcon(iconSize, true, p.Text));
+        SetMark((ContentControl)slots.Children[2], book.Tags.Count > 0, iconSize, p.ThemeId, () => Look.TagIcon(iconSize));
 
         var percent = (TextBlock)marks.Children[1];
         percent.FontSize = iconSize;
@@ -374,7 +374,7 @@ public sealed partial class LibraryWindow
         return $"{bytes} B";
     }
 
-    static void SetMark(ContentControl slot, bool shown, double size, ThemeMode mode, Func<UIElement> make)
+    static void SetMark(ContentControl slot, bool shown, double size, string mode, Func<UIElement> make)
     {
         var key = (size, mode);
         if (slot.Content is null || !Equals(slot.Tag, key))

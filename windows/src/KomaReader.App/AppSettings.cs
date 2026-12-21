@@ -15,8 +15,12 @@ public sealed class AppSettings
     public string? LibraryFolderName { get; set; }
     public string? LibrarySourceKey { get; set; }
     public double GridScale { get; set; } = 1;
-    /// <summary>"system", "light", "charcoal", or "dark".</summary>
+    /// <summary>"system" (Match System: <see cref="LightTheme"/> or <see cref="DarkTheme"/> by Windows' app mode) or one theme's id (<see cref="Themes"/>).</summary>
     public string Theme { get; set; } = "system";
+    /// <summary>The theme for Windows' light app mode with Match System.</summary>
+    public string LightTheme { get; set; } = "light";
+    /// <summary>The theme for Windows' dark app mode with Match System.</summary>
+    public string DarkTheme { get; set; } = "dark";
     /// <summary>Series hidden from Up Next (lower-cased name) and when; kept on this PC, as on the iPad.</summary>
     public Dictionary<string, DateTimeOffset> UpNextHidden { get; set; } = [];
     /// <summary>The iPad's sort names: "title", "author", "releaseYear", "recentlyAdded", "recentlyRead", "dateFinished", "fileSize", "pageCount", "rating".</summary>

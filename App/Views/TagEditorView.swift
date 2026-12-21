@@ -42,7 +42,7 @@ struct TagEditorView: View {
         let state = tagState()
         let total = state.books.count
         if total > 0 {
-            Form {
+            ThemedForm {
                 Section {
                     HStack {
                         TextField("New Tag", text: $newTag)
@@ -91,13 +91,13 @@ struct TagEditorView: View {
                 label()
                 Spacer()
                 if count == total {
-                    Image(systemName: "checkmark").foregroundStyle(Color.primary)
+                    Image(systemName: "checkmark").foregroundStyle(Color.ink)
                 } else if count > 0 {
                     Text("\(count) of \(total)")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                    Image(systemName: "minus").foregroundStyle(Color.primary)
+                    Image(systemName: "minus").foregroundStyle(Color.ink)
                 }
             }
             .contentShape(Rectangle())

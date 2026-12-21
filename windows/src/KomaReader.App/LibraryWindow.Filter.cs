@@ -297,7 +297,7 @@ public sealed partial class LibraryWindow
                 Height = 28,
                 Padding = new Thickness(12, 0, 10, 0),
                 CornerRadius = new CornerRadius(14),
-                Background = Look.Brush(p.Text),
+                Background = Look.Brush(p.Accent),
             };
             ToolTipService.SetToolTip(chip, $"Remove {rule.Summary}");
             chip.Click += (_, _) =>
@@ -338,7 +338,7 @@ public sealed partial class LibraryWindow
         {
             // Editing a smart list's rules: the filter is its rules until Update or Cancel.
             var update = TextButton($"Update “{editing.Name}”", UpdateEditedSmartList);
-            update.Background = Look.Brush(p.Text);
+            update.Background = Look.Brush(p.Accent);
             if (update.Content is TextBlock label) label.Foreground = Look.Brush(p.OnAccent);
             update.Padding = new Thickness(12, 0, 12, 0);
             filterChipsRow.Children.Add(update);

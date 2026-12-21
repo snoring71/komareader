@@ -37,12 +37,14 @@ foreach ($series in "ARIA", "Saga", "Yotsuba", $japanese) {
 
 $settingsDir = Join-Path $env:LOCALAPPDATA "KomaReader"
 New-Item -ItemType Directory -Force $settingsDir | Out-Null
-function Write-AppSettings([string]$theme) {
+function Write-AppSettings([string]$theme, [string]$light = "light", [string]$dark = "dark") {
   @{
     DataRoot = $data
     LibraryFolder = $comics
     GridScale = 1
     Theme = $theme
+    LightTheme = $light
+    DarkTheme = $dark
     ShowTitles = $true
   } | ConvertTo-Json | Set-Content (Join-Path $settingsDir "settings.json")
 }
@@ -135,7 +137,51 @@ Shot "09-reader-charcoal.png"
 if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
 
-# 6. All Libraries: the comics folder and a second library, in one view.
+Start-Sleep -Seconds 2
+
+# 6. Dracula library and reader, Settings › Theme, and Match System with Paper (the runner is in Light mode).
+Write-AppSettings "dracula"
+$app = Start-Process -FilePath $Exe -PassThru
+Start-Sleep -Seconds 12
+Shot "10-library-dracula.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+Start-Sleep -Seconds 2
+
+$app = Start-Process -FilePath $Exe -ArgumentList "`"$comics\Yotsuba\Yotsuba 001.cbz`"" -PassThru
+Start-Sleep -Seconds 12
+Shot "11-reader-dracula.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+Start-Sleep -Seconds 2
+
+$env:KOMAREADER_SHOW_THEME_SETTINGS = "1"
+$app = Start-Process -FilePath $Exe -PassThru
+Start-Sleep -Seconds 12
+Shot "12-theme-settings-dracula.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+Start-Sleep -Seconds 2
+
+Write-AppSettings "system" "paper" "nord"
+$app = Start-Process -FilePath $Exe -PassThru
+Start-Sleep -Seconds 12
+Shot "13-theme-settings-system-paper.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+$env:KOMAREADER_SHOW_THEME_SETTINGS = $null
+Start-Sleep -Seconds 2
+
+Write-AppSettings "nord"
+$app = Start-Process -FilePath $Exe -PassThru
+Start-Sleep -Seconds 12
+Shot "14-library-nord.png"
+if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
+Stop-Process -Id $app.Id -Force
+
+Start-Sleep -Seconds 2
+
+# 7. All Libraries: the comics folder and a second library, in one view.
 $second = Join-Path $drive "Second Library"
 New-Item -ItemType Directory -Force (Join-Path $second "Extra") | Out-Null
 Copy-Item (Join-Path $comics "Saga\Saga 001.cbz") (Join-Path $second "Extra\Extra 001.cbz")
@@ -149,10 +195,9 @@ Copy-Item (Join-Path $comics "ARIA\ARIA 001.cbz") (Join-Path $second "Loose 001.
 } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $settingsDir "settings.json")
 $app = Start-Process -FilePath $Exe -PassThru
 Start-Sleep -Seconds 15
-Shot "10-all-libraries.png"
+Shot "15-all-libraries.png"
 if ($app.HasExited) { Report; throw "The app exited with code $($app.ExitCode)" }
 Stop-Process -Id $app.Id -Force
-Start-Sleep -Seconds 2
 
 Get-ChildItem (Join-Path $data "Libraries") -Recurse | Select-Object FullName | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
 Report

@@ -79,7 +79,7 @@ struct CatalogsView: View {
     @State private var password = ""
 
     var body: some View {
-        List {
+        ThemedListView {
             Section {
                 ForEach(catalogs) { catalog in
                     if let client = catalog.client(), let root = URL(string: catalog.url) {
@@ -110,7 +110,7 @@ struct CatalogsView: View {
         .navigationTitle("Catalogues")
         .sheet(isPresented: $adding) {
             NavigationStack {
-                Form {
+                ThemedForm {
                     Section {
                         TextField("https://komga.local/opds/v1.2/catalog", text: $url)
                             .keyboardType(.URL)
@@ -148,6 +148,7 @@ struct CatalogsView: View {
                     }
                 }
             }
+            .appStyle()
         }
     }
 }
@@ -167,7 +168,7 @@ struct CatalogFeedView: View {
     @State private var loadingMore = false
 
     var body: some View {
-        List {
+        ThemedListView {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             }

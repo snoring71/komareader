@@ -13,7 +13,7 @@ struct ReadingListPicker: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            ThemedListView {
                 Section {
                     Button {
                         name = ""
@@ -81,7 +81,7 @@ struct ReadingListOrderView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            ThemedListView {
                 ForEach(ids, id: \.self) { id in
                     let book = model.book(id: id)
                     HStack(spacing: 12) {
@@ -134,7 +134,7 @@ struct StarRating: View {
                 } label: {
                     Image(systemName: (value ?? 0) >= star ? "star.fill" : "star")
                         .font(.system(size: size))
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(Color.ink)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(star == 1 ? "1 star" : "\(star) stars")

@@ -90,7 +90,7 @@ struct PageOverview: View {
                 DispatchQueue.main.async { proxy.scrollTo(current, anchor: .center) }
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .background(Color.themeGrouped.ignoresSafeArea())
         .accessibilityIdentifier("page-overview")
     }
 
@@ -109,7 +109,7 @@ struct PageOverview: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(uiColor: .secondarySystemGroupedBackground)))
         .overlay {
             if isCurrent {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary, lineWidth: 2)
+                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.themeAccent, lineWidth: 2)
             }
         }
         .opacity(card.hidden ? 0.45 : 1)
@@ -272,7 +272,7 @@ struct PageOverview: View {
         } label: {
             Label("Shift Pairs by One", systemImage: "rectangle.split.2x1")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(on ? Color.onAccent : Color.primary)
+                .foregroundStyle(on ? Color.onAccent : Color.ink)
         }
         .accessibilityValue(on ? "On" : "Off")
         .accessibilityIdentifier("page-overview-shift")
@@ -298,7 +298,7 @@ private struct OverviewPicture: View {
                 Image(uiImage: image).resizable().scaledToFit()
                     .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
             } else {
-                Color.primary.opacity(0.05)
+                Color.ink.opacity(0.05)
             }
         }
         .task(id: Int(pixels)) {

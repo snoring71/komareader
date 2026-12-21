@@ -1,31 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// The app's black-and-white look (#55). The accent color (`AccentColor` in the asset catalog)
-/// is black in light mode and white in dark mode, so anything drawn on an accent fill needs
-/// the opposite color, `Color.onAccent`, to stay readable in both.
-extension Color {
-    /// White in light mode, black in dark mode: text and symbols on an accent (primary) fill.
-    static let onAccent = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? .black : .white
-    })
+// The app's black-and-white look (#55). The theme colors (`Color.ink`, `Color.themeAccent`,
+// `Color.onAccent`, the Read tab's colors) are in Theme/ThemeStore.swift: in Light, Black and
+// Charcoal the accent is the text color, so these stay black and white there.
 
-    /// The Read tab's fill: black in light mode; in dark mode a dark grey that stands out from
-    /// the black background without the glare of a white tab (#73).
-    static let readTabFill = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x3A / 255, green: 0x3A / 255, blue: 0x3C / 255, alpha: 1)
-            : .black
-    })
-
-    /// The Read tab's checkmark: white in light mode; in dark mode a lighter grey, not full
-    /// white, so it reads clearly without drawing the eye (#73).
-    static let readTabCheck = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 0xA8 / 255, alpha: 1) : .white
-    })
-}
-
-/// A switch in black and white instead of green: on is a solid primary track with an inverted
+/// A switch in the theme's accent (black and white in Light and Black) instead of green: on is a solid accent track with an inverted
 /// knob on the right, off is the usual grey track with a white knob on the left. Set once at
 /// the app root, so every `Toggle` uses it.
 struct MonoToggleStyle: ToggleStyle {
@@ -61,7 +41,7 @@ struct MonoToggleStyle: ToggleStyle {
             let knob = size.height - MonoToggleStyle.inset * 2
             let on = configuration.isOn
             return Capsule()
-                .fill(on ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Color(uiColor: .systemFill)))
+                .fill(on ? Color.themeAccent : Color.themeSwitchOff)
                 .frame(width: size.width, height: size.height)
                 .overlay(alignment: on ? .trailing : .leading) {
                     Circle()
@@ -80,7 +60,7 @@ struct MonoToggleStyle: ToggleStyle {
     }
 }
 
-/// A thin bar showing how far through a book the reader is: the primary color at full
+/// A thin bar showing how far through a book the reader is: the theme's accent at full
 /// strength on a faded track of the same color.
 struct MonoProgressBar: View {
     let fraction: Double
@@ -89,8 +69,8 @@ struct MonoProgressBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.2))
-                Capsule().fill(Color.primary)
+                Capsule().fill(Color.themeAccent.opacity(0.2))
+                Capsule().fill(Color.themeAccent)
                     .frame(width: geo.size.width * min(max(fraction, 0), 1))
             }
         }

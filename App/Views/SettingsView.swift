@@ -19,7 +19,18 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var policy = model.coverPolicy
         NavigationStack {
-            Form {
+            ThemedForm {
+                Section {
+                    NavigationLink {
+                        ThemeSettingsView()
+                    } label: {
+                        LabeledContent("Theme", value: ThemeStore.shared.choice.summary)
+                    }
+                    .accessibilityIdentifier("settings-theme")
+                } header: {
+                    Text("Appearance")
+                }
+
                 Section {
                     Toggle("Make Covers for Books in iCloud", isOn: $policy.makeCoversForCloudBooks)
                         .accessibilityIdentifier("settings-cloud-covers")
@@ -27,7 +38,7 @@ struct SettingsView: View {
                         .disabled(!policy.makeCoversForCloudBooks)
                     LabeledContent("Status") {
                         Text(policy.pauseReason ?? "Running")
-                            .foregroundStyle(policy.pauseReason == nil ? Color.secondary : Color.orange)
+                            .foregroundStyle(policy.pauseReason == nil ? Color.inkSecondary : Color.orange)
                     }
                 } header: {
                     Text("Covers")

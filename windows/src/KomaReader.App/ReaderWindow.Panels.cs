@@ -99,7 +99,7 @@ public sealed partial class ReaderWindow
             Height = 34,
             Padding = new Thickness(16, 0, 16, 0),
             CornerRadius = new CornerRadius(17),
-            Background = Look.Brush(primary ? p.Text : p.Hover),
+            Background = Look.Brush(primary ? p.Accent : p.Hover),
             Tag = primary ? "primary" : "secondary",
         };
         btn.Click += click;
@@ -111,7 +111,7 @@ public sealed partial class ReaderWindow
         if (btn is null) return;
         var p = chromePalette;
         var primary = Equals(btn.Tag, "primary");
-        btn.Background = Look.Brush(primary ? p.Text : p.Hover);
+        btn.Background = Look.Brush(primary ? p.Accent : p.Hover);
         if (btn.Content is TextBlock tb) tb.Foreground = Look.Brush(primary ? p.OnAccent : p.Text);
     }
 

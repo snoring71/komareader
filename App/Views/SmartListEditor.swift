@@ -22,7 +22,7 @@ struct SmartListEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     TextField("Name", text: $name, prompt: Text("Unread sci-fi added this year"))
                         .accessibilityIdentifier("smart-name")

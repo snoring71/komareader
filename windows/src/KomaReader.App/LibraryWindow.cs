@@ -25,7 +25,7 @@ public sealed partial class LibraryWindow : Window
 {
     readonly AppSettings settings = AppSettings.Load();
     Library? library;
-    Palette palette = new(ThemeMode.Light);
+    Palette palette = Palette.LightPalette;
 
     readonly Grid root = new();
     // Covers scroll behind the translucent topBar; the vertical ScrollBar itself is inset below y=68.
@@ -123,7 +123,7 @@ public sealed partial class LibraryWindow : Window
     {
         Title = "Koma Reader";
         AppWindow.Resize(new SizeInt32(1500, 980));
-        root.RequestedTheme = Look.ParseTheme(settings.Theme);
+        root.RequestedTheme = Themes.Requested(settings);
         Content = root;
 
         BuildGrid();
@@ -179,10 +179,9 @@ public sealed partial class LibraryWindow : Window
         _ = StartAsync();
     }
 
-    void OnThemePreferenceChanged(string themeSetting)
+    void OnThemePreferenceChanged()
     {
-        settings.Theme = themeSetting;
-        root.RequestedTheme = Look.ParseTheme(themeSetting);
+        root.RequestedTheme = Themes.Requested(settings);
         ApplyTheme();
     }
 
@@ -465,7 +464,7 @@ public sealed partial class LibraryWindow : Window
 
     void ApplyTheme()
     {
-        palette = Palette.For(root, settings.Theme);
+        palette = Palette.For(root, settings);
         var p = palette;
 
         root.Background = Look.Brush(p.Background);
@@ -641,6 +640,8 @@ public sealed partial class LibraryWindow : Window
         settings.Save();
         UpdateSidebarTitle();
         OpenFromCommandLine();
+        // The CI smoke test's screenshot of Settings › Theme.
+        if (Environment.GetEnvironmentVariable("KOMAREADER_SHOW_THEME_SETTINGS") == "1") ShowThemeSettings(ShowSettings);
         _ = BackUpIfDueAsync();
     }
 
@@ -773,7 +774,7 @@ public sealed partial class LibraryWindow : Window
             Height = 38,
             Padding = new Thickness(18, 0, 18, 0),
             CornerRadius = new CornerRadius(19),
-            Background = Look.Brush(primary ? p.Text : p.Hover),
+            Background = Look.Brush(primary ? p.Accent : p.Hover),
             BorderBrush = Look.Brush(primary ? Colors.Transparent : p.PillBorder),
             BorderThickness = new Thickness(primary ? 0 : 1),
         };
@@ -1350,20 +1351,10 @@ public sealed partial class LibraryWindow : Window
         coverAppearance.Click += (_, _) => ShowCoverAppearanceModal();
         menu.Items.Add(coverAppearance);
 
-        // Appearance: System / Light / Charcoal (Notion dark) / Black.
-        var themeSub = new MenuFlyoutSubItem { Text = "Appearance", Icon = new FontIcon { Glyph = "\uE793" } };
-        foreach (var (key, label) in new[] { ("system", "System"), ("light", "Light"), ("charcoal", "Charcoal"), ("dark", "Black") })
-        {
-            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "theme", IsChecked = settings.Theme == key };
-            item.Click += (_, _) =>
-            {
-                settings.Theme = key;
-                settings.Save();
-                Look.NotifyThemeChanged(key);
-            };
-            themeSub.Items.Add(item);
-        }
-        menu.Items.Add(themeSub);
+        // Theme: opens Settings › Theme (Match System, or one theme, with previews).
+        var themeItem = new MenuFlyoutItem { Text = "Theme…", Icon = new FontIcon { Glyph = "\uE790" } };
+        themeItem.Click += (_, _) => ShowThemeSettings(null);
+        menu.Items.Add(themeItem);
 
         menu.Items.Add(new MenuFlyoutSeparator());
         var rescan = new MenuFlyoutItem { Text = library?.Network is { Downloads: true } ? "Refresh from Server" : "Rescan Library", Icon = new FontIcon { Glyph = "\uE72C" }, KeyboardAcceleratorTextOverride = "F5" };

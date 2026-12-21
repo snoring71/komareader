@@ -201,6 +201,9 @@ public sealed partial class LibraryWindow
         var place = settings.CurrentPlace();
         var count = library?.Books.Count ?? 0;
 
+        body.Children.Add(SettingsHeader("Appearance"));
+        body.Children.Add(SettingsCard(SettingsNavRow("Theme", Themes.Summary(settings), () => ShowThemeSettings(ShowSettings))));
+
         body.Children.Add(SettingsHeader("Library"));
         body.Children.Add(SettingsCard(
             SettingsNavRow("Libraries", place?.Name, ShowLibrariesSettings),

@@ -12,7 +12,7 @@ struct LibrariesView: View {
     @State private var networkForm: NetworkLibraryForm.Kind?
 
     var body: some View {
-        Form {
+        ThemedForm {
             Section {
                 ForEach(model.libraries) { entry in
                     Button {
@@ -82,7 +82,7 @@ struct LibrariesView: View {
         .navigationTitle("Libraries")
         .toolbar { EditButton() }
         .sheet(item: $networkForm) { kind in
-            NetworkLibraryForm(kind: kind).environment(model)
+            NetworkLibraryForm(kind: kind).appStyle().environment(model)
         }
         .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {

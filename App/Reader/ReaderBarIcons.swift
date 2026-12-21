@@ -13,10 +13,10 @@ struct ProgressRingIcon: View {
         let percent = Int((min(max(fraction, 0), 1) * 100).rounded())
         ZStack {
             Circle()
-                .stroke(Color.primary.opacity(0.22), lineWidth: 2.4)
+                .stroke(Color.ink.opacity(0.22), lineWidth: 2.4)
             Circle()
                 .trim(from: 0, to: min(max(fraction, 0), 1))
-                .stroke(Color.primary, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                .stroke(Color.ink, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.easeInOut(duration: 0.3), value: fraction)
             Text(verbatim: "\(percent)")
@@ -85,7 +85,7 @@ struct FitIcon: View {
             switch fit {
             case .screen:
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(Color.primary.opacity(0.85))
+                    .fill(Color.ink.opacity(0.85))
                     .frame(width: 8, height: 11)
             case .width:
                 Image(systemName: "arrow.left.and.right")
@@ -170,7 +170,7 @@ struct BackgroundIcon: View {
                     .frame(width: 7, height: 10)
                     .shadow(color: .black.opacity(0.3), radius: 1)
             }
-            Circle().stroke(Color.primary.opacity(0.85), lineWidth: line)
+            Circle().stroke(Color.ink.opacity(0.85), lineWidth: line)
         }
         .frame(width: 21, height: 21)
         .frame(width: 24, height: 24)

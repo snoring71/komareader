@@ -92,6 +92,9 @@ public sealed partial class LibraryWindow
     void ReserveIndexRoom(bool on)
     {
         var right = on ? 66.0 : 20.0;
+        // The Resume pill moves in too, so it doesn't sit over the index (22 wide, 22 from the edge).
+        var pillRight = on ? 58.0 : 26.0;
+        if (resumePill.Margin.Right != pillRight) resumePill.Margin = new Thickness(0, 0, pillRight, 24);
         if (grid.Padding.Right != right) grid.Padding = new Thickness(grid.Padding.Left, grid.Padding.Top, right, grid.Padding.Bottom);
     }
 

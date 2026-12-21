@@ -14,7 +14,7 @@ struct WiFiUploadView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     switch state {
                     case .starting:

@@ -8,7 +8,7 @@ struct LookupSettingsView: View {
 
     var body: some View {
         @Bindable var model = model
-        Form {
+        ThemedForm {
             Section {
                 ForEach($model.lookupSettings.sources) { $entry in
                     Toggle(isOn: $entry.isOn) {

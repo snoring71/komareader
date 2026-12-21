@@ -130,10 +130,10 @@ struct SidebarView: View {
                             .lineLimit(1)
                         Spacer(minLength: 0)
                         Image(systemName: shown ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(shown ? Color.primary : Color.secondary)
+                            .foregroundStyle(shown ? Color.ink : Color.inkSecondary)
                     }
                     .font(.subheadline)
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(Color.ink)
                     .padding(.horizontal, 18)
                     .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                     .contentShape(Rectangle())
@@ -215,7 +215,7 @@ struct SidebarView: View {
                 .font(.subheadline)
                 // The primary colour, like the other rows: secondary did not draw on the
                 // sidebar's glass, leaving an empty gap.
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(Color.ink)
                 .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                 .contentShape(Rectangle())
@@ -346,11 +346,11 @@ struct SidebarView: View {
                 Spacer(minLength: 0)
             }
             .font(.subheadline)
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(Color.ink)
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
             // Selected: a plain band across the whole panel, edge to edge.
-            .background(selected ? Color.primary.opacity(0.1) : Color.clear)
+            .background(selected ? Color.themeAccent.opacity(0.12) : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -374,7 +374,7 @@ private struct SidebarSection<Content: View>: View {
             // A bit larger than the rows under it, left-aligned.
             Text(title)
                 .font(.headline)
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(Color.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18)
                 .padding(.top, 22)

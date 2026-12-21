@@ -409,7 +409,7 @@ public sealed partial class LibraryWindow
     static Color HeatColor(int level, Palette p)
     {
         byte alpha = level switch { 0 => 0x16, 1 => 0x48, 2 => 0x80, 3 => 0xB8, _ => 0xFF };
-        return Color.FromArgb(alpha, p.Text.R, p.Text.G, p.Text.B);
+        return Color.FromArgb(alpha, p.Accent.R, p.Accent.G, p.Accent.B);
     }
 
     // MARK: Charts and lists
@@ -430,7 +430,7 @@ public sealed partial class LibraryWindow
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Height = max <= 0 ? 2 : Math.Max(values[i] > 0 ? 3 : 2, values[i] / max * height),
                 CornerRadius = new CornerRadius(3),
-                Background = Look.Brush(values[i] > 0 ? p.Text : Color.FromArgb(0x1C, p.Text.R, p.Text.G, p.Text.B)),
+                Background = Look.Brush(values[i] > 0 ? p.Accent : Color.FromArgb(0x1C, p.Text.R, p.Text.G, p.Text.B)),
             };
             track.Child = bar;
             ToolTipService.SetToolTip(track, tips[i]);
@@ -486,7 +486,7 @@ public sealed partial class LibraryWindow
         var track = new Grid { Height = 5 };
         track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Clamp(fraction, 0.02, 1), GridUnitType.Star) });
         track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - Math.Clamp(fraction, 0.02, 1), GridUnitType.Star) });
-        track.Children.Add(new Border { CornerRadius = new CornerRadius(2.5), Background = Look.Brush(p.Text) });
+        track.Children.Add(new Border { CornerRadius = new CornerRadius(2.5), Background = Look.Brush(p.Accent) });
         row.Children.Add(track);
         return row;
     }
@@ -784,7 +784,7 @@ public sealed partial class LibraryWindow
             RenderStats(state);
         });
         save.HorizontalAlignment = HorizontalAlignment.Right;
-        save.Background = Look.Brush(p.Text);
+        save.Background = Look.Brush(p.Accent);
         if (save.Content is TextBlock label) label.Foreground = Look.Brush(p.OnAccent);
         save.Padding = new Thickness(16, 0, 16, 0);
         save.Height = 32;

@@ -18,7 +18,7 @@ struct BackupView: View {
 
     var body: some View {
         let backups = model.backups
-        Form {
+        ThemedForm {
             Section {
                 if let working = backups.working {
                     LabeledContent(working) { ProgressView() }

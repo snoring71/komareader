@@ -595,6 +595,82 @@ final class ScreenshotTests: XCTestCase {
         save(app, "26e-reader-next-book-opened")
     }
 
+    /// Themes: the library, sidebar, reader and Settings › Theme in Dracula, then Match System
+    /// with Paper as the light theme. Puts the default themes back at the end for the tests after it.
+    func testThemes() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-theme", "dracula"]
+        app.launch()
+        let firstBook = app.buttons["book-Starfall 1"]
+        XCTAssertTrue(firstBook.waitForExistence(timeout: 90), "Demo library did not appear")
+        sleep(3)
+        save(app, "40-theme-dracula-library")
+
+        openSidebar(app)
+        save(app, "40b-theme-dracula-sidebar")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        sleep(1)
+
+        // The reader's controls in the theme.
+        if firstBook.isHittable {
+            firstBook.tap()
+            let page = app.otherElements["reader-page"].firstMatch
+            if page.waitForExistence(timeout: 20) {
+                sleep(2)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+                sleep(1)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                sleep(1)
+                save(app, "40c-theme-dracula-reader")
+                let close = app.buttons["reader-close"]
+                if close.waitForExistence(timeout: 3) { close.tap() }
+                XCTAssertTrue(firstBook.waitForExistence(timeout: 10))
+                sleep(1)
+            }
+        }
+
+        app.buttons["library-options"].firstMatch.tap()
+        let settings = app.buttons["library-settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), "No Settings in the options menu")
+        settings.tap()
+        let themeRow = app.descendants(matching: .any)["settings-theme"].firstMatch
+        XCTAssertTrue(themeRow.waitForExistence(timeout: 5), "No Theme row in Settings")
+        sleep(1)
+        save(app, "41-theme-settings-dracula")
+        themeRow.tap()
+        let dracula = app.buttons["theme-dracula"].firstMatch
+        XCTAssertTrue(dracula.waitForExistence(timeout: 5), "No theme picker")
+        sleep(1)
+        save(app, "41b-theme-picker-dracula")
+
+        // Paper as the one theme, then Match System (the simulator is in light mode, so Paper
+        // stays: it becomes the light theme).
+        let paper = app.buttons["theme-paper"].firstMatch
+        XCTAssertTrue(paper.waitForExistence(timeout: 5), "No Paper theme")
+        paper.tap()
+        sleep(2)
+        save(app, "42-theme-picker-paper")
+        let matchSystem = app.descendants(matching: .any)["theme-match-system"].firstMatch
+        if matchSystem.waitForExistence(timeout: 5) { matchSystem.tap() }
+        sleep(2)
+        save(app, "42a-theme-picker-match-system")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        sleep(1)
+        save(app, "42b-theme-settings-paper")
+        app.swipeDown(velocity: .fast)
+        sleep(2)
+        save(app, "42c-theme-paper-library")
+
+        // Back to the defaults (Match System with Light and Black) for the tests after this one:
+        // a theme given at launch is kept.
+        app.terminate()
+        let reset = XCUIApplication()
+        reset.launchArguments = ["-demo", "-theme", "system:light:dark"]
+        reset.launch()
+        XCTAssertTrue(reset.buttons["book-Starfall 1"].waitForExistence(timeout: 60), "Demo library did not appear")
+        sleep(1)
+    }
+
     /// Reading history and stats (#181): reading a book is recorded, and the stats screen
     /// shows it with the demo library's months of reading on other devices.
     func testReadingStats() throws {

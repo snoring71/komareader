@@ -34,6 +34,7 @@ struct BookInfoView: View {
                     }
                     .fullScreenCover(isPresented: $editingCover) {
                         CoverEditorView(book: book, source: source, initialEdit: coverEdit)
+                            .appStyle()
                             .environment(model)
                     }
                     .task(id: model.coverRevision[book.id]) {
@@ -48,7 +49,7 @@ struct BookInfoView: View {
     }
 
     private func form(_ book: Book) -> some View {
-        Form {
+        ThemedForm {
             Section {
                 HStack(alignment: .top, spacing: 16) {
                     CoverImage(url: model.thumbnails[book.id], title: book.title, revision: model.coverRevision[book.id] ?? 0)

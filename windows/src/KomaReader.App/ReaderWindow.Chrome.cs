@@ -122,7 +122,7 @@ public sealed partial class ReaderWindow
         Margin = new Thickness(0, 5, 0, 0),
     };
 
-    Palette chromePalette = new(ThemeMode.Light);
+    Palette chromePalette = Palette.LightPalette;
     bool chromeShown;
     int lastPreviewPage = -1;
 
@@ -131,7 +131,7 @@ public sealed partial class ReaderWindow
 
     void BuildChrome()
     {
-        var p = chromePalette = Palette.For(root, library.Settings.Theme);
+        var p = chromePalette = Palette.For(root, library.Settings);
         chrome.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) };
 
         // Top-left: circular Close (x) pill.
@@ -327,7 +327,7 @@ public sealed partial class ReaderWindow
 
     void PaintChrome()
     {
-        var p = chromePalette = Palette.For(root, library.Settings.Theme);
+        var p = chromePalette = Palette.For(root, library.Settings);
         Look.PaintTitleBar(this, p);
         foreach (var (pill, shadowHost, mask, radius) in readerPills)
         {
