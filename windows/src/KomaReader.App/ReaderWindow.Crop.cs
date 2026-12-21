@@ -45,7 +45,7 @@ public sealed partial class ReaderWindow
 
     void BuildCropEditor()
     {
-        var dark = new Palette(ThemeMode.Dark);
+        var dark = new Palette(Themes.Black);
         cropEditor.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         cropEditor.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         cropEditor.RowDefinitions.Add(new RowDefinition());
