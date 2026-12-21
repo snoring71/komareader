@@ -2,7 +2,7 @@
 param([string]$Exe)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
-Add-Type -ReferencedAssemblies System.Drawing, System.Drawing.Common, System.Drawing.Primitives, System.Windows.Forms, System.Private.Windows.GdiPlus, System.Collections, System.Console, System.Runtime, System.Linq, System.Memory, System.Runtime.InteropServices, System.Private.Windows.Core -TypeDefinition @"
+Add-Type -ReferencedAssemblies System.Drawing, System.Drawing.Common, System.Drawing.Primitives, System.Windows.Forms, System.Private.Windows.GdiPlus, System.Collections, System.Console, System.Threading, System.Threading.Thread, System.Runtime, System.Linq, System.Memory, System.Runtime.InteropServices, System.Private.Windows.Core -TypeDefinition @"
 using System; using System.Drawing; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices;
 public static class Film {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
