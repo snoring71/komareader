@@ -66,24 +66,36 @@ public sealed partial class ReaderWindow : Window
         foreach (var window in Open.Values.ToList()) window.Close();
     }
 
-    /// <summary>Opens the book, or brings its window forward if it is already open.</summary>
-    public static void Show(Library library, LibraryBook book)
+    /// <summary>The library the book was opened from: All Libraries, or the same as <see cref="library"/>.</summary>
+    Library shelf;
+    /// <summary>The grid or reading list it was opened from, for the next book; null to follow its series.</summary>
+    ReadingContext? context;
+
+    /// <summary>
+    /// Opens the book, or brings its window forward if it is already open. <paramref name="shelf"/>
+    /// is the library on screen; the reader works in the book's own library.
+    /// </summary>
+    public static void Show(Library shelf, LibraryBook book, ReadingContext? context = null)
     {
         if (Open.TryGetValue(book.BookId, out var existing))
         {
+            existing.shelf = shelf;
+            existing.context = context;
             existing.Activate();
             existing.AppWindow.MoveInZOrderAtTop();
             return;
         }
-        var window = new ReaderWindow(library, book);
+        var window = new ReaderWindow(shelf, book, context);
         Open[book.BookId] = window;
         window.Activate();
         window.AppWindow.MoveInZOrderAtTop();
     }
 
-    ReaderWindow(Library library, LibraryBook book)
+    ReaderWindow(Library shelf, LibraryBook book, ReadingContext? context)
     {
-        this.library = library;
+        library = shelf.Own(book);
+        this.shelf = shelf;
+        this.context = context;
         this.book = book;
         Title = book.Title;
         AppWindow.Resize(new SizeInt32(1440, 980));

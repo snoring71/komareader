@@ -1066,15 +1066,6 @@ public sealed class Library : IDisposable
         r.PageTable = table;
     });
 
-    /// <summary>The book after this one in its folder, in name order.</summary>
-    public LibraryBook? NextBook(LibraryBook book)
-    {
-        if (Own(book) is var o && o != this) return o.NextBook(book);
-        var siblings = Books.Where(b => b.File.Folder == book.File.Folder).NaturallySorted(b => b.File.RelativePath);
-        var index = siblings.FindIndex(b => b.BookId == book.BookId);
-        return index >= 0 && index + 1 < siblings.Count ? siblings[index + 1] : null;
-    }
-
     /// <summary>The current copy of a book (records are replaced on reload).</summary>
     public LibraryBook? Book(string bookId) => Books.FirstOrDefault(b => b.BookId == bookId);
 
