@@ -495,7 +495,7 @@ public sealed partial class ReaderWindow
             _ = CopyPageAsync(CurrentPage);
             return;
         }
-        var menu = new MenuFlyout();
+        var menu = Fade.Menu();
         foreach (var (title, page) in new[] { ("Copy Left Page", pages[0]), ("Copy Right Page", pages[^1]) })
         {
             var item = new MenuFlyoutItem { Text = title };
@@ -555,6 +555,7 @@ public sealed partial class ReaderWindow
     {
         var flyout = new Flyout
         {
+            AreOpenCloseAnimationsEnabled = false,
             FlyoutPresenterStyle = Look.PopoverPresenterStyle(chromePalette),
             Placement = FlyoutPlacementMode.Bottom,
         };

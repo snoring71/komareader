@@ -151,7 +151,7 @@ public sealed partial class LibraryWindow
             if (library is null) return;
             var recent = library.RecentBooks(8);
             if (recent.Count == 0) return;
-            var menu = new MenuFlyout();
+            var menu = Fade.Menu();
             foreach (var b in recent)
             {
                 var item = new MenuFlyoutItem
@@ -167,6 +167,8 @@ public sealed partial class LibraryWindow
         };
 
         modalBackdrop.Tapped += (_, _) => CloseModal();
+        Fade.Attach(modalBackdrop);
+        Fade.Attach(modalCard);
     }
 
     void PaintOverlays()
@@ -381,7 +383,7 @@ public sealed partial class LibraryWindow
                     ? all.Count(b => b.FolderPath == key[7..] || b.FolderPath.StartsWith(key[7..] + "/", StringComparison.Ordinal))
                     : LibraryCatalog.BooksOf(all, key).Count);
                 var row = AddRow(key, SectionTitle(key), GlyphFor(key), count);
-                var menu = new MenuFlyout();
+                var menu = Fade.Menu();
                 var unpin = new MenuFlyoutItem { Text = "Unpin from Sidebar", Icon = new FontIcon { Glyph = "\uE77A" } };
                 var pinKey = key;
                 unpin.Click += (_, _) => SetPinned(pinKey, false);
@@ -490,7 +492,7 @@ public sealed partial class LibraryWindow
     {
         modalBackdrop.Visibility = Visibility.Collapsed;
         modalCard.Visibility = Visibility.Collapsed;
-        modalCard.Child = null;
+        Fade.ClearWhenHidden(modalCard, modalCard);
         statsState = null;
         UpdatePassThrough();
     }

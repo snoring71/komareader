@@ -158,6 +158,8 @@ public sealed partial class ReaderWindow
         infoOverlay.Children.Add(infoBackdrop);
         infoOverlay.Children.Add(infoCard);
         root.Children.Add(infoOverlay);
+        Fade.Attach(infoOverlay);
+        Fade.Attach(endPanel);
 
         PaintOverlays();
     }
@@ -299,7 +301,7 @@ public sealed partial class ReaderWindow
     void CloseInfoModal()
     {
         infoOverlay.Visibility = Visibility.Collapsed;
-        infoCard.Child = null;
+        Fade.ClearWhenHidden(infoOverlay, infoCard);
         root.Focus(FocusState.Programmatic);
     }
 
@@ -465,7 +467,7 @@ public sealed partial class ReaderWindow
     MenuFlyout PageMenu(int page)
     {
         var table = book.Record?.PageTable;
-        var menu = new MenuFlyout();
+        var menu = Fade.Menu();
         void Add(string text, string glyph, Action<PageTable> edit)
         {
             var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };

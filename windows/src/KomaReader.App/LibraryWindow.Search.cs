@@ -113,6 +113,7 @@ public sealed partial class LibraryWindow
             suggestionList = new StackPanel { Spacing = 0, Padding = new Thickness(6), Width = 300 };
             suggestions = new Flyout
             {
+                AreOpenCloseAnimationsEnabled = false,
                 Content = suggestionList,
                 Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
                 ShowMode = FlyoutShowMode.Transient,

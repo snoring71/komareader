@@ -27,6 +27,7 @@ public sealed partial class LibraryWindow
         var p = palette;
         var flyout = new Flyout
         {
+            AreOpenCloseAnimationsEnabled = false,
             FlyoutPresenterStyle = Look.PopoverPresenterStyle(p),
             Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
         };

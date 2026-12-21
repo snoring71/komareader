@@ -49,6 +49,7 @@ public sealed class App : Application, Microsoft.UI.Xaml.Markup.IXamlMetadataPro
         {
             Log.Info("Launching");
             Resources.MergedDictionaries.Add(new Microsoft.UI.Xaml.Controls.XamlControlsResources());
+            Fade.AddMenuStyle(Resources);
             window = new LibraryWindow();
             window.Activate();
             Log.Info("Library window shown");

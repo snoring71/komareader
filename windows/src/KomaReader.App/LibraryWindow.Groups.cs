@@ -197,7 +197,7 @@ public sealed partial class LibraryWindow
 
     MenuFlyout GroupMenu(BookGroup group)
     {
-        var menu = new MenuFlyout();
+        var menu = Fade.Menu();
         var open = new MenuFlyoutItem { Text = "Open", Icon = new FontIcon { Glyph = "\uE8E5" } };
         open.Click += (_, _) => Navigate(group.Section);
         menu.Items.Add(open);

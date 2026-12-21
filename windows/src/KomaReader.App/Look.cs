@@ -529,6 +529,7 @@ public static class Look
         style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(16)));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
         style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 420.0));
+        style.Setters.Add(new Setter(Fade.IsOnProperty, true));
         return style;
     }
 
