@@ -11,9 +11,8 @@ using Windows.UI;
 namespace KomaReader.App;
 
 /// <summary>
-/// Themed iPadOS-style reader popovers and panels (supporting both Light and Dark mode):
-/// Page Layout, Background Swatches, Image Adjustments / Night Mode, Bookmarks, Book Info,
-/// Page Overview grid, Crop Margins, Hand-Off banner, and End-of-Book card.
+/// The reader's larger panels (Light and Dark mode): Book Info, the Page Overview grid, the
+/// hand-off banner and the end-of-book card. The menu bar's popovers are in ReaderWindow.Popovers.cs.
 /// </summary>
 public sealed partial class ReaderWindow
 {
@@ -68,35 +67,6 @@ public sealed partial class ReaderWindow
         Padding = new Thickness(24, 8, 24, 24),
     };
 
-    // Floating Crop Margins panel.
-    readonly Border cropPanel = new()
-    {
-        HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(24),
-        CornerRadius = new CornerRadius(18),
-        BorderThickness = new Thickness(1),
-        Padding = new Thickness(20, 18, 20, 18),
-        Width = 300,
-        Visibility = Visibility.Collapsed,
-    };
-    readonly TextBlock cropTitle = new() { Text = "Crop Margins", FontSize = 18, FontWeight = FontWeights.Bold, FontFamily = Look.DisplayFont };
-    readonly TextBlock cropHint = new()
-    {
-        Text = "Trims every page in percent. Outer and inner edges mirror on left and right pages.",
-        FontSize = 12.5,
-        FontFamily = Look.Font,
-        TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(0, 2, 0, 8),
-    };
-    readonly Slider cropTop = CropSlider("Top");
-    readonly Slider cropBottom = CropSlider("Bottom");
-    readonly Slider cropOuter = CropSlider("Outer edge");
-    readonly Slider cropInner = CropSlider("Inner edge");
-    Button cropSave = null!, cropCancel = null!, cropReset = null!;
-    PageCrop? editingCrop;
-    bool updatingCrop;
-
     // Book Info overlay.
     readonly Grid infoOverlay = new() { Visibility = Visibility.Collapsed };
     readonly Border infoBackdrop = new() { Background = Look.Brush(Color.FromArgb(0x66, 0, 0, 0)) };
@@ -111,15 +81,6 @@ public sealed partial class ReaderWindow
     };
 
     bool PanelOpen => pageTablePanel.Visibility == Visibility.Visible;
-
-    static Slider CropSlider(string header) => new()
-    {
-        Header = header,
-        Minimum = 0,
-        Maximum = 30,
-        StepFrequency = 0.25,
-        HorizontalAlignment = HorizontalAlignment.Stretch,
-    };
 
     Button MonoActionButton(string text, bool primary, RoutedEventHandler click)
     {
@@ -189,7 +150,8 @@ public sealed partial class ReaderWindow
         root.Children.Add(endPanel);
 
         BuildPageTable();
-        BuildCropPanel();
+        BuildCropEditor();
+        BuildCompare();
 
         // Book Info modal.
         infoBackdrop.Tapped += (_, _) => CloseInfoModal();
@@ -223,269 +185,8 @@ public sealed partial class ReaderWindow
         RepaintActionButton(pageTableDone);
         if (PanelOpen) RefreshPageTable();
 
-        cropPanel.Background = Look.Brush(p.PanelFill);
-        cropPanel.BorderBrush = Look.Brush(p.PanelBorder);
-        cropTitle.Foreground = Look.Brush(p.Text);
-        cropHint.Foreground = Look.Brush(p.Secondary);
-        RepaintActionButton(cropSave);
-        RepaintActionButton(cropCancel);
-        RepaintActionButton(cropReset);
-
-        infoCard.Background = Look.Brush(p.PanelFill);
+        infoCard.Background = Look.PanelGlass(p);
         infoCard.BorderBrush = Look.Brush(p.PanelBorder);
-    }
-
-    // MARK: Popovers (Page Layout, Background, Image Adjustments, Bookmarks)
-
-    FrameworkElement BuildLayoutPopover()
-    {
-        var p = chromePalette;
-        var panel = new StackPanel { Spacing = 14, Padding = new Thickness(20), Width = 320, RequestedTheme = root.ActualTheme };
-        panel.Children.Add(new TextBlock { Text = "Page Layout", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Look.Brush(p.Text) });
-
-        panel.Children.Add(new TextBlock { Text = "Pages", FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Look.Brush(p.Secondary) });
-        var layoutChoice = new MonoChoiceBar<string>(
-            new[] { ("single", "Single Page"), ("double", "Two Pages") },
-            LayoutNow,
-            p,
-            v => SetOption(o => { o.PortraitLayout = v; o.LandscapeLayout = v; }));
-        panel.Children.Add(layoutChoice.Root);
-
-        panel.Children.Add(new MonoToggleRow("Split Double Pages", SplitDoublePages, p,
-            on => SetOption(o => o.SplitDoublePages = on)).Root);
-
-        panel.Children.Add(new TextBlock { Text = "Binding Shadow", FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Look.Brush(p.Secondary) });
-        var shadowNow = BindingShadow switch { <= 0.01 => "0", < 0.5 => "0.33", < 0.85 => "0.66", _ => "1" };
-        var shadowChoice = new MonoChoiceBar<string>(
-            new[] { ("0", "Off"), ("0.33", "Light"), ("0.66", "Medium"), ("1", "Strong") },
-            shadowNow,
-            p,
-            v => SetOption(o => o.BindingShadow = double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)));
-        panel.Children.Add(shadowChoice.Root);
-
-        var shift = book.Record?.PageTable?.Shift == true;
-        panel.Children.Add(new MonoToggleRow("Shift Pairs by One", shift, p,
-            on => EditTable(t => t.Shift = on)).Root);
-
-        return panel;
-    }
-
-    FrameworkElement BuildBackgroundPopover(Action close)
-    {
-        var p = chromePalette;
-        var panel = new StackPanel { Spacing = 14, Padding = new Thickness(20), Width = 300, RequestedTheme = root.ActualTheme };
-        panel.Children.Add(new TextBlock { Text = "Background", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Look.Brush(p.Text) });
-
-        var row = new Grid { ColumnSpacing = 8 };
-        var choices = new[]
-        {
-            ("black", "Black", Colors.Black),
-            ("gray", "Gray", Color.FromArgb(255, 0x6E, 0x6E, 0x73)),
-            ("white", "White", Colors.White),
-            ("dynamic", "Match", Colors.Transparent),
-        };
-        var rings = new List<(string Mode, Ellipse Ring, TextBlock Label)>();
-        var hint = new TextBlock
-        {
-            Text = "Match fills the space around the page with the colour at its edges.",
-            FontSize = 12,
-            Foreground = Look.Brush(p.Secondary),
-            TextWrapping = TextWrapping.Wrap,
-            Visibility = Background == "dynamic" ? Visibility.Visible : Visibility.Collapsed,
-        };
-
-        void SyncSwatches()
-        {
-            foreach (var (m, ring, lbl) in rings)
-            {
-                var on = Background == m;
-                ring.Opacity = on ? 1 : 0;
-                lbl.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-                lbl.Foreground = Look.Brush(on ? p.Text : p.Secondary);
-            }
-            hint.Visibility = Background == "dynamic" ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        for (var i = 0; i < choices.Length; i++)
-        {
-            row.ColumnDefinitions.Add(new ColumnDefinition());
-            var (mode, label, color) = choices[i];
-
-            var swatchHost = new Grid { Width = 44, Height = 44, HorizontalAlignment = HorizontalAlignment.Center };
-            var ring = new Ellipse
-            {
-                Width = 44,
-                Height = 44,
-                Stroke = Look.Brush(p.Text),
-                StrokeThickness = 2.5,
-            };
-            swatchHost.Children.Add(ring);
-            swatchHost.Children.Add(Look.BackgroundSwatchIcon(mode, color, Color.FromArgb(0x40, p.Text.R, p.Text.G, p.Text.B), size: 34));
-
-            var lbl = new TextBlock
-            {
-                Text = label,
-                FontSize = 12,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            rings.Add((mode, ring, lbl));
-
-            var stack = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
-            stack.Children.Add(swatchHost);
-            stack.Children.Add(lbl);
-
-            var btn = new Button { Style = Look.PlainButtonStyle, Content = stack, HorizontalAlignment = HorizontalAlignment.Stretch };
-            btn.Click += (_, _) =>
-            {
-                if (mode == "dynamic") cache.Clear();
-                SetOption(o => o.Background = mode);
-                SyncSwatches();
-                Announce($"Background: {label}");
-            };
-            Grid.SetColumn(btn, i);
-            row.Children.Add(btn);
-        }
-        SyncSwatches();
-        panel.Children.Add(row);
-        panel.Children.Add(hint);
-        return panel;
-    }
-
-    FrameworkElement BuildAdjustmentsPopover(Action close)
-    {
-        var p = chromePalette;
-        var panel = new StackPanel { Spacing = 14, Padding = new Thickness(20), Width = 330, RequestedTheme = root.ActualTheme };
-        panel.Children.Add(new TextBlock { Text = "Image Adjustments", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Look.Brush(p.Text) });
-
-        panel.Children.Add(new TextBlock { Text = "Night Mode", FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Look.Brush(p.Secondary) });
-        MonoChoiceBar<string>? nightChoice = null;
-        Button? resetBtn = null;
-        nightChoice = new MonoChoiceBar<string>(
-            new[] { ("off", "Off"), ("sepia", "Sepia"), ("dim", "Dim"), ("invert", "Invert") },
-            NightMode,
-            p,
-            v =>
-            {
-                // Off is saved too, so a book can turn off a Night Mode set in Book Defaults.
-                SetOption(o => o.NightMode = v);
-                if (resetBtn is not null) resetBtn.Visibility = Visibility.Visible;
-            });
-        panel.Children.Add(nightChoice.Root);
-
-        var onlyInDark = new MonoToggleRow("Only in Dark Mode", NightOnlyInDark, p, v =>
-        {
-            SetOption(o => o.NightOnlyInDark = v);
-            if (resetBtn is not null) resetBtn.Visibility = Visibility.Visible;
-        });
-        panel.Children.Add(onlyInDark.Root);
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = "Sepia warms the page, Dim lowers glare, and Invert gives dark paper with light ink.",
-            FontSize = 12,
-            Foreground = Look.Brush(p.Secondary),
-            TextWrapping = TextWrapping.Wrap,
-        });
-
-        panel.Children.Add(Look.SoftDivider(p));
-        panel.Children.Add(new TextBlock { Text = "Controls Appearance", FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Look.Brush(p.Secondary) });
-        var themeChoice = new MonoChoiceBar<string>(
-            new[] { ("system", "System"), ("light", "Light"), ("charcoal", "Charcoal"), ("dark", "Black") },
-            library.Settings.Theme,
-            p,
-            v =>
-            {
-                library.Settings.Theme = v;
-                library.Settings.Save();
-                Look.NotifyThemeChanged(v);
-                close();
-            });
-        panel.Children.Add(themeChoice.Root);
-
-        resetBtn = MonoActionButton("Reset Adjustments", primary: false, (_, _) =>
-        {
-            SetOption(o => { o.NightMode = null; o.NightOnlyInDark = null; });
-            nightChoice.SetSelection(NightMode);
-            onlyInDark.IsOn = NightOnlyInDark;
-            resetBtn!.Visibility = Visibility.Collapsed;
-        });
-        resetBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-        resetBtn.Visibility = Own?.NightMode is not null || Own?.NightOnlyInDark is not null ? Visibility.Visible : Visibility.Collapsed;
-        panel.Children.Add(resetBtn);
-
-        return panel;
-    }
-
-    FrameworkElement BuildBookmarksPopover(Action close)
-    {
-        var p = chromePalette;
-        var panel = new StackPanel { Spacing = 12, Padding = new Thickness(18), Width = 280, RequestedTheme = root.ActualTheme };
-        panel.Children.Add(new TextBlock { Text = "Bookmarks", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Look.Brush(p.Text) });
-
-        var listHost = new StackPanel { Spacing = 4 };
-        void PopulateBookmarks()
-        {
-            listHost.Children.Clear();
-            var list = Bookmarks;
-            if (list.Count == 0)
-            {
-                listHost.Children.Add(new TextBlock
-                {
-                    Text = "No bookmarked pages yet. Press B or tap the bookmark button to save a page.",
-                    FontSize = 13,
-                    Foreground = Look.Brush(p.Secondary),
-                    TextWrapping = TextWrapping.Wrap,
-                });
-                return;
-            }
-            foreach (var page in list)
-            {
-                var rowGrid = new Grid { Height = 36, Padding = new Thickness(10, 0, 6, 0) };
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition());
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var goStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-                goStack.Children.Add(Look.BookmarkIcon(14, filled: true, p.Text));
-                goStack.Children.Add(new TextBlock { Text = $"Page {page + 1}", FontSize = 14, Foreground = Look.Brush(p.Text), VerticalAlignment = VerticalAlignment.Center });
-
-                var goBtn = new Button
-                {
-                    Style = Look.PlainButtonStyle,
-                    Content = goStack,
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                };
-                goBtn.Click += (_, _) => { close(); GoTo(SpreadLayout.SpreadIndex(page, spreads)); };
-                rowGrid.Children.Add(goBtn);
-
-                var remove = new PillButton(Look.CloseIcon(10, p.Secondary), "Remove", p, 26);
-                remove.Button.Click += (_, _) =>
-                {
-                    var next = Bookmarks.ToList();
-                    next.Remove(page);
-                    Save(() => library.SetPageBookmarks(book, next));
-                    UpdateBar();
-                    PopulateBookmarks();
-                };
-                Grid.SetColumn(remove.Button, 1);
-                rowGrid.Children.Add(remove.Button);
-
-                listHost.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(10),
-                    Background = Look.Brush(p.Hover),
-                    Child = rowGrid,
-                });
-            }
-        }
-        PopulateBookmarks();
-        panel.Children.Add(new ScrollViewer { MaxHeight = 240, Content = listHost });
-
-        panel.Children.Add(Look.SoftDivider(p));
-        panel.Children.Add(new MonoToggleRow("Bookmark Entire Book", book.IsBookmarked, p,
-            on => Save(() => library.SetBookmarked(book, on))).Root);
-
-        return panel;
     }
 
     // MARK: Book Info Modal
@@ -557,11 +258,39 @@ public sealed partial class ReaderWindow
             Child = details,
         });
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        actions.Children.Add(MonoActionButton("Show in Explorer", primary: false, (_, _) =>
+        // What the PC's ••• menu used to hold: the book's marks, as in the iPad's Book Info.
+        // Two to a row, each half the card wide, so long titles like Remove Bookmark always fit.
+        var buttons = new List<Button>();
+        if (!book.IsFinished)
+            buttons.Add(MonoActionButton("Mark as Read", primary: false, (_, _) => { MarkAsRead(); ShowInfoModal(); }));
+        if (book.Latest is not null)
+            buttons.Add(MonoActionButton("Mark as Unread", primary: false, (_, _) => { MarkAsUnread(); ShowInfoModal(); }));
+        var bookmarked = book.IsBookmarked;
+        buttons.Add(MonoActionButton(bookmarked ? "Remove Bookmark" : "Bookmark Book", primary: false, (_, _) =>
+        {
+            Save(() => library.SetBookmarked(book, !bookmarked));
+            ShowInfoModal();
+        }));
+        buttons.Add(MonoActionButton("Show in Explorer", primary: false, (_, _) =>
             System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{book.File.FullPath}\"")));
-        actions.Children.Add(MonoActionButton("Done", primary: true, (_, _) => CloseInfoModal()));
-        panel.Children.Add(actions);
+        var grid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < buttons.Count; i++)
+        {
+            if (i % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var b = buttons[i];
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.HorizontalContentAlignment = HorizontalAlignment.Center;
+            Grid.SetRow(b, i / 2);
+            Grid.SetColumn(b, i % 2);
+            grid.Children.Add(b);
+        }
+        panel.Children.Add(grid);
+
+        var done = MonoActionButton("Done", primary: true, (_, _) => CloseInfoModal());
+        done.HorizontalAlignment = HorizontalAlignment.Right;
+        panel.Children.Add(done);
 
         infoCard.Child = panel;
         infoOverlay.Visibility = Visibility.Visible;
@@ -572,6 +301,28 @@ public sealed partial class ReaderWindow
         infoOverlay.Visibility = Visibility.Collapsed;
         infoCard.Child = null;
         root.Focus(FocusState.Programmatic);
+    }
+
+    void MarkAsRead()
+    {
+        // The open book knows its page count even when no device has saved one yet.
+        if (source is { PageCount: > 0 } s) Save(() => library.SaveProgress(book, s.PageCount - 1, s.PageCount, finished: true));
+        else Save(() => library.MarkRead(book));
+        savedSpread = current;
+        UpdateBar();
+        Announce("Marked as Read");
+    }
+
+    void MarkAsUnread()
+    {
+        Save(() => library.MarkUnread(book));
+        tracker?.ReadingAgain();
+        GoTo(0);
+        // Back on page 1 without saving it: the book stays Unread until a page is turned.
+        saveSoon.Stop();
+        savedSpread = current;
+        UpdateBar();
+        Announce("Marked as Unread");
     }
 
     // MARK: Hand-off & End of Book
@@ -801,84 +552,6 @@ public sealed partial class ReaderWindow
         pageGrid.ItemsSource = null;
         chrome.Visibility = Visibility.Visible;
         ApplyPageBackground(CurrentPage);
-        root.Focus(FocusState.Programmatic);
-    }
-
-    // MARK: Crop Margins
-
-    void BuildCropPanel()
-    {
-        var panel = new StackPanel { Spacing = 6 };
-        panel.Children.Add(cropTitle);
-        panel.Children.Add(cropHint);
-        foreach (var slider in new[] { cropTop, cropBottom, cropOuter, cropInner })
-        {
-            slider.ValueChanged += (_, _) => { if (!updatingCrop) PreviewCrop(); };
-            panel.Children.Add(slider);
-        }
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 10, 0, 0) };
-        cropSave = MonoActionButton("Save", primary: true, (_, _) => SaveCrop());
-        cropCancel = MonoActionButton("Cancel", primary: false, (_, _) => CancelCrop());
-        cropReset = MonoActionButton("Reset", primary: false, (_, _) =>
-        {
-            updatingCrop = true;
-            foreach (var slider in new[] { cropTop, cropBottom, cropOuter, cropInner }) slider.Value = 0;
-            updatingCrop = false;
-            PreviewCrop();
-        });
-        buttons.Children.Add(cropSave);
-        buttons.Children.Add(cropCancel);
-        buttons.Children.Add(cropReset);
-        panel.Children.Add(buttons);
-        cropPanel.Child = panel;
-        root.Children.Add(cropPanel);
-    }
-
-    void ShowCrop()
-    {
-        var left = Own?.Crop is { } crop && !crop.IsNone ? crop.RectFor(PageSide.Left) : PageCrop.None;
-        updatingCrop = true;
-        cropOuter.Value = left[0] * 100;
-        cropTop.Value = left[1] * 100;
-        cropInner.Value = Math.Max(0, 1 - left[0] - left[2]) * 100;
-        cropBottom.Value = Math.Max(0, 1 - left[1] - left[3]) * 100;
-        updatingCrop = false;
-        HideEnd();
-        cropPanel.Visibility = Visibility.Visible;
-        PreviewCrop();
-    }
-
-    PageCrop CropFromSliders()
-    {
-        var outer = cropOuter.Value / 100;
-        var inner = cropInner.Value / 100;
-        var top = cropTop.Value / 100;
-        var bottom = cropBottom.Value / 100;
-        double[] left = [outer, top, Math.Max(0.05, 1 - outer - inner), Math.Max(0.05, 1 - top - bottom)];
-        return new PageCrop { Left = left, Right = PageCrop.Mirror(left), Link = "mirrored" };
-    }
-
-    void PreviewCrop()
-    {
-        editingCrop = CropFromSliders();
-        _ = ShowAsync();
-    }
-
-    void SaveCrop()
-    {
-        var crop = CropFromSliders();
-        editingCrop = null;
-        cropPanel.Visibility = Visibility.Collapsed;
-        SetOption(o => o.Crop = crop.IsNone ? null : crop);
-        Announce(crop.IsNone ? "Crop Removed" : "Crop Saved");
-        root.Focus(FocusState.Programmatic);
-    }
-
-    void CancelCrop()
-    {
-        editingCrop = null;
-        cropPanel.Visibility = Visibility.Collapsed;
-        _ = ShowAsync();
         root.Focus(FocusState.Programmatic);
     }
 }
