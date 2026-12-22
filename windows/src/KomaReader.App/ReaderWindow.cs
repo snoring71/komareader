@@ -938,7 +938,9 @@ public sealed partial class ReaderWindow : Window
     {
         if (e.Key == VirtualKey.Escape)
         {
-            if (compareOverlay.Visibility == Visibility.Visible) EndCompare();
+            // The same press may already be closing the popover; it must not hide the controls too.
+            if (openPopover is not null) Fade.Close(openPopover);
+            else if (compareOverlay.Visibility == Visibility.Visible) EndCompare();
             else if (cropEditor.Visibility == Visibility.Visible) CloseCropEditor();
             else if (PanelOpen) ClosePanels();
             else if (Fade.IsShown(infoOverlay)) CloseInfoModal();

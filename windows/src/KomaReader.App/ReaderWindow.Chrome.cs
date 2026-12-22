@@ -550,6 +550,7 @@ public sealed partial class ReaderWindow
 
     /// <summary>The menu bar button whose panel is open, drawn highlighted while it is.</summary>
     PillButton? openPanelButton;
+    Flyout? openPopover;
 
     void ShowPopover(Func<Action, FrameworkElement> buildContent, PillButton anchor, Action? closed = null)
     {
@@ -561,11 +562,12 @@ public sealed partial class ReaderWindow
         flyout.Content = buildContent(() => flyout.Hide());
         flyout.Closed += (_, _) =>
         {
-            if (openPanelButton == anchor) openPanelButton = null;
+            if (openPopover == flyout) (openPopover, openPanelButton) = (null, null);
             closed?.Invoke();
             UpdateBar();
             if (!OverlayOpen) root.Focus(FocusState.Programmatic);
         };
+        openPopover = flyout;
         openPanelButton = anchor;
         UpdateBar();
         flyout.ShowAt(anchor.Button);

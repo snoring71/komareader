@@ -66,6 +66,12 @@ public static class Fade
         return flyout;
     }
 
+    /// <summary>Closes the popover, unless it is already fading out.</summary>
+    public static void Close(Flyout flyout)
+    {
+        if (!closing.Contains(flyout)) flyout.Hide();
+    }
+
     /// <summary>The popover's panel on screen, if it is open.</summary>
     static FlyoutPresenter? OpenPresenter(Flyout flyout)
     {
