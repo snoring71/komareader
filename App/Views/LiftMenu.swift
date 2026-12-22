@@ -59,6 +59,16 @@ final class LiftMenuRegistry {
     /// The tile whose large cover is shrinking back into it: only its cover hides, so the
     /// icon row is already in place as the cover lands.
     var landing: String?
+    /// The tile whose cover is flying to or from the reader (#127): its cover hides meanwhile.
+    var flying: String?
+    /// The view the tiles' frames are measured in.
+    @ObservationIgnored weak var host: UIView?
+    /// The grid's scroll view.
+    var scrollView: UIScrollView? {
+        var view = host?.superview
+        while let current = view, !(current is UIScrollView) { view = current.superview }
+        return view as? UIScrollView
+    }
 
     func update(_ id: String, _ change: (inout Entry) -> Void) {
         change(&entries[id, default: Entry()])
@@ -183,7 +193,7 @@ private struct LiftMenuPartModifier: ViewModifier {
                     }
                 }
                 // The lifted copy stands in for it while the menu is open, as in Photos.
-                .opacity((part == .lift && registry.lifted == id) || (part == .cover && registry.landing == id) ? 0 : 1)
+                .opacity((part == .lift && registry.lifted == id) || (part == .cover && (registry.landing == id || registry.flying == id)) ? 0 : 1)
         } else {
             content
         }
@@ -198,6 +208,7 @@ private struct LiftMenuHostView: UIViewRepresentable {
     func makeUIView(context: Context) -> HostView {
         let view = HostView()
         view.registry = registry
+        registry.host = view
         view.isUserInteractionEnabled = false
         view.backgroundColor = .clear
         return view
@@ -205,6 +216,7 @@ private struct LiftMenuHostView: UIViewRepresentable {
 
     func updateUIView(_ view: HostView, context: Context) {
         view.registry = registry
+        registry.host = view
     }
 
     static func dismantleUIView(_ view: HostView, coordinator: ()) {

@@ -745,7 +745,9 @@ final class ScreenshotTests: XCTestCase {
         // sidebar's list first.
         let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
         let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        for _ in 0..<25 where !(target.exists && target.isHittable) {
+        // Well clear of the bottom edge: going back lines the top row up below the toolbar, which
+        // can move the grid down by most of a row, and a book at the very bottom off the screen.
+        for _ in 0..<25 where !(target.exists && target.isHittable && target.frame.maxY < app.frame.maxY - 300) {
             low.press(forDuration: 0.05, thenDragTo: high)
         }
         XCTAssertTrue(target.isHittable, "Could not scroll to the test book")
@@ -781,6 +783,63 @@ final class ScreenshotTests: XCTestCase {
         // under it (#109), so a book in the bottom rows can be behind it at the same spot.
         XCTAssertTrue(target.frame.minY > 0 && target.frame.maxY < app.frame.maxY,
                       "Clearing the search did not go back to the same spot")
+    }
+
+    /// A book opens from its cover and goes back to it, and the library around it is exactly
+    /// where it was, scrolled down or not (#127).
+    func testOpenFromShelf() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoCount", "200"]
+        app.launch()
+        XCTAssertTrue(app.buttons["book-Night Market 2"].firstMatch.waitForExistence(timeout: 90), "Demo library did not appear")
+        sleep(2)
+
+        // Scrolled down, so the book joining Continue Reading above must not move the grid.
+        let book = app.buttons["book-Series 12 1"].firstMatch
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        for _ in 0..<40 where !(book.exists && book.isHittable && book.frame.maxY < app.frame.maxY - 150) {
+            low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(book.isHittable, "Could not scroll to the test book")
+        sleep(1)
+        let before = book.frame
+        save(app, "40-shelf-before")
+
+        // First open: it waits on its cover. Closed from the cover, then from a page.
+        let page = app.otherElements["reader-page"].firstMatch
+        let close = app.buttons["reader-close"]
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        for round in 1...3 {
+            book.tap()
+            XCTAssertTrue(page.waitForExistence(timeout: 20), "The reader did not open (round \(round))")
+            sleep(2)
+            if round == 2 {
+                // Off the cover, and on a page: this makes it a book being read.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+                sleep(2)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+                sleep(2)
+            }
+            if round == 3 {
+                // The cover shows for a moment, then gives way to the page.
+                XCTAssertTrue(app.descendants(matching: .any)["reader-cover-intro"].firstMatch.waitForNonExistence(timeout: 15), "The cover stayed")
+                sleep(2)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
+            } else {
+                middle.tap()
+                XCTAssertTrue(close.waitForExistence(timeout: 5), "No close button (round \(round))")
+                sleep(1)
+                close.tap()
+            }
+            XCTAssertTrue(page.waitForNonExistence(timeout: 10), "The reader did not close (round \(round))")
+            sleep(2)
+            save(app, "41-shelf-after-\(round)")
+            XCTAssertTrue(book.isHittable, "The book is not where it was (round \(round))")
+            XCTAssertEqual(book.frame.minY, before.minY, accuracy: 1, "The grid moved (round \(round))")
+            XCTAssertEqual(book.frame.minX, before.minX, accuracy: 1, "The grid moved sideways (round \(round))")
+        }
     }
 
     /// A swipe left over a sidebar row closes the sidebar without opening that row: the

@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKeys.coverShadowDirection) private var shadowDirection: CoverShadowDirection = .around
     @AppStorage(SettingsKeys.roundedCorners) private var roundedCorners = true
     @AppStorage(CoverIntro.settingKey) private var showCoverIntro = true
+    @AppStorage(ShelfFlight.settingKey) private var openFromShelf = true
     @AppStorage(PageTurnFeedback.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnFeedback.hapticKey) private var pageTurnHaptic = false
     @AppStorage(PageLoupe.enabledKey) private var magnifier = true
@@ -81,6 +82,9 @@ struct SettingsView: View {
                     // For every book alike, so here rather than among the Book Defaults (#93).
                     Toggle("Show Cover First", isOn: $showCoverIntro)
                         .accessibilityIdentifier("settings-show-cover-first")
+                    // The cover grows into the reader and goes back to its place (#127).
+                    Toggle("Open from the Shelf", isOn: $openFromShelf)
+                        .accessibilityIdentifier("settings-open-from-shelf")
                     // A soft paper sound and a tap on each turn (#128).
                     Toggle("Page Turn Sound", isOn: $pageTurnSound)
                         .accessibilityIdentifier("settings-page-sound")
@@ -101,7 +105,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Reading")
                 } footer: {
-                    Text("Book Defaults are how books open until you change a setting while reading one. Show Cover First shows the cover when a book opens: for a moment if you've read it before, or until you turn to the first page. Page Turn Sound follows the silent switch and volume. With Magnifier on, touch and hold a page to see it larger under your finger.")
+                    Text("Book Defaults are how books open until you change a setting while reading one. Show Cover First shows the cover when a book opens: for a moment if you've read it before, or until you turn to the first page. Open from the Shelf lifts a book's cover out of the library as it opens, and puts it back as it closes. Page Turn Sound follows the silent switch and volume. With Magnifier on, touch and hold a page to see it larger under your finger.")
                 }
 
                 syncSection

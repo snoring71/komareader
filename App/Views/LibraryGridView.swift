@@ -316,8 +316,9 @@ struct LibraryGridView: View {
                                 }
                             }
                             // A book that leaves (marked unread or read) fades out, and the
-                            // others slide over into its place instead of jumping.
-                            .animation(.snappy(duration: 0.4), value: continueReading.prefix(12).map(\.id))
+                            // others slide over into its place instead of jumping. Not as a book
+                            // closes: the row is in its new order before the library shows (#127).
+                            .animation(ShelfFlight.shared.isFlying ? nil : .snappy(duration: 0.4), value: continueReading.prefix(12).map(\.id))
                             // Room under the covers for their shadows. Without titles the cover is
                             // the last thing in the cell, and the scroll view clipped its bottom.
                             .padding(.bottom, 14)
@@ -395,7 +396,7 @@ struct LibraryGridView: View {
                 }
                 // In Continue Reading, a book that leaves fades out and the others slide into
                 // place. Only there: animating the whole library on every change would be slow.
-                .animation(item == .continueReading ? .snappy(duration: 0.4) : nil,
+                .animation(item == .continueReading && !ShelfFlight.shared.isFlying ? .snappy(duration: 0.4) : nil,
                            value: item == .continueReading ? books.map(\.id) : [])
                 .scrollTargetLayout()
                 .padding(.horizontal)
@@ -1177,7 +1178,8 @@ struct BookCell: View {
             } else {
                 // Where it was opened from, so its last page can offer the next book (#83).
                 model.readingContext = gridOrder.map { AppModel.ReadingContext(listName: $0.listName, ids: $0.books.map(\.id)) }
-                Task { await model.activate(book) }
+                let tile = liftMenu.map { ShelfFlight.Tile(registry: $0, id: liftID) }
+                Task { await model.activate(book, from: tile) }
             }
         } label: {
             VStack(alignment: .leading, spacing: 5) {

@@ -204,6 +204,8 @@ final class ReaderState {
 
     /// Set by a swipe up on the page: the reader closes.
     var closeRequested = false
+    /// The page as the swipe left it, when it can go on to its cover in the library (#127).
+    @ObservationIgnored var swipedPage: ShelfFlight.SwipedPage?
     /// Set when the pager has turned back from the first page to the cover: the reader's
     /// cover takes over.
     var coverRequested = false

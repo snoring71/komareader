@@ -1388,12 +1388,13 @@ final class AppModel {
 
     /// A tap on a book in the library. A book only in iCloud is downloaded and the library
     /// stays as it is; the next tap opens it. A tap while it downloads does nothing.
-    func activate(_ book: Book) async {
+    /// `tile`: the cover that was tapped, for the book to open from (#127).
+    func activate(_ book: Book, from tile: ShelfFlight.Tile? = nil) async {
         if downloading.contains(book.id) || queuedDownloads.contains(book.id) { return }
         if !book.isDownloaded {
             await download(book)
         } else {
-            await open(book)
+            await open(book, from: tile)
         }
     }
 
@@ -1494,7 +1495,8 @@ final class AppModel {
     }
 
     /// `restoring`: reopened after iOS ended the app, so no cover intro and no error messages.
-    func open(_ book: Book, restoring: Bool = false) async {
+    /// `tile`: the cover in the library it opens from, if any (#127).
+    func open(_ book: Book, restoring: Bool = false, from tile: ShelfFlight.Tile? = nil) async {
         ActivityLog.note("opening \(book.relativePath)\(restoring ? " (restoring)" : "")")
         guard let source = await source(for: book, quiet: restoring) else { return }
         // iCloud has a newer copy of the book's record than this device (another device read
@@ -1541,10 +1543,29 @@ final class AppModel {
         // Right-to-left manga by its ComicInfo.xml, when the book has no direction of its own (#75).
         if options.direction == nil, current.info.rightToLeft == true { options.direction = .rightToLeft }
         let intro = restoring ? nil : await coverIntro(for: current)
+        // The cover flies in at full size (#127). Reading it takes a moment, unless it is still
+        // in iCloud: then the thumbnail goes, and the full size fades in when it comes.
+        if tile != nil, let intro, let url = intro.fullSizeURL, intro.fullSize == nil {
+            let reading = Task { await CoverIntro.loadFullSize(url: url, key: intro.fullSizeKey) }
+            var done = false
+            Task { _ = await reading.value; done = true }
+            for _ in 0..<15 where !done { try? await Task.sleep(for: .milliseconds(10)) }
+        }
         // Something else may have opened in the meantime.
         if restoring, openBook != nil { return }
-        openBook = OpenBook(book: current, source: source, handOff: handOff, options: options, intro: intro,
-                            bookmarks: record?.pageBookmarks?.pages, pageTable: record?.pageTable)
+        let opening = OpenBook(book: current, source: source, handOff: handOff, options: options, intro: intro,
+                               bookmarks: record?.pageBookmarks?.pages, pageTable: record?.pageTable)
+        let flight = ShelfFlight.shared
+        // A second tap while the first one's cover was already in the air.
+        if flight.isFlying { return }
+        // The next book, opened from a last page, still closes to the library's tiles.
+        if openBook == nil { flight.forgetTile() }
+        if let tile, openBook == nil, await flight.lift(from: tile, intro: intro, rightToLeft: (options.direction ?? readerDefaults.direction) == .rightToLeft) {
+            // The cover hides the library now: the reader takes its place beneath it.
+            await flight.land { openBook = opening }
+        } else {
+            openBook = opening
+        }
         keepVolumesReady(around: current)
     }
 
@@ -1566,7 +1587,7 @@ final class AppModel {
         guard let loaded else { return nil }
         coverColors.setObject(loaded.color, forKey: key)
         let firstOpen = book.lastReadAt == nil && (book.currentPage ?? 0) == 0 && !book.finished
-        return CoverIntro(image: loaded.image, color: loaded.color, fullSizeURL: loaded.fullSize, waits: firstOpen)
+        return CoverIntro(image: loaded.image, color: loaded.color, fullSizeURL: loaded.fullSize, fullSizeKey: key as String, waits: firstOpen)
     }
 
     /// The book's synced record, read fresh from the data folder.
