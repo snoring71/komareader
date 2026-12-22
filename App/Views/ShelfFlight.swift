@@ -128,7 +128,6 @@ final class ShelfFlight {
         Self.withoutSliding(present)
         defer { UIView.setAnimationsEnabled(true) }
         for _ in 0..<120 where readersShown.isEmpty { await Self.pause(0.016) }
-        NSLog("SHELF reader up")
         UIView.setAnimationsEnabled(true)
         // Drawn, and with its first page if it doesn't start on the cover.
         await Self.pause(CoverIntro.isEnabled ? 0.08 : 0.25)
@@ -196,7 +195,6 @@ final class ShelfFlight {
         Self.withoutSliding(dismiss)
         await settle(takeOff, window: window)
         UIView.setAnimationsEnabled(true)
-        NSLog("SHELF ready after %d ms", Int(Date().timeIntervalSince(start) * 1000))
         ActivityLog.note("reader closed to the shelf: library ready after \(Int(Date().timeIntervalSince(start) * 1000)) ms")
 
         guard let (registry, id) = landingTile(for: bookId, takeOff: takeOff, window: window) else {
@@ -247,7 +245,6 @@ final class ShelfFlight {
             let rect = registry.flatMap { Self.rect(of: takeOff.tile.id, in: $0, window: window) }
             let look = Look(rect: rect, top: window.safeAreaInsets.top, offset: registry?.scrollView?.contentOffset)
             same = look == last ? same + 1 : 0
-            NSLog("SHELF look readers %d same %d", readersShown.count, same)
             last = look
             guard readersShown.isEmpty, same >= 3 else { continue }
             if corrections < 2, !takeOff.atTop, window.bounds.size == takeOff.windowSize, let rect, let scroll = registry?.scrollView {
