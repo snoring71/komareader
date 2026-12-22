@@ -319,7 +319,7 @@ final class ShelfFlight {
     /// slowing down: the library is ready before it stops. Core Animation runs it, so it goes
     /// on however busy the app is.
     private static func drift(_ carrier: UIView, from rect: CGRect, towards tile: CGRect, speed: CGFloat) {
-        let part: CGFloat = 0.35
+        let part: CGFloat = 0.5
         let scale = 1 + (tile.width / max(rect.width, 1) - 1) * part
         let end = CGPoint(x: rect.midX + (tile.midX - rect.midX) * part, y: rect.midY + (tile.midY - rect.midY) * part)
         // The carrier fills the screen and scales about its middle.
@@ -328,7 +328,9 @@ final class ShelfFlight {
         // A quick swipe towards the tile carries on; the spring wants its speed as a share of the way.
         let up = rect.midY - end.y
         let push = up > 40 ? min(max(speed / up, 0), 6) : 0
-        UIView.animate(withDuration: 0.8, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: push) {
+        // Long, so it is still well under way after the third of a second the library takes on
+        // an iPad.
+        UIView.animate(withDuration: 1.5, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: push) {
             carrier.transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: move.x, ty: move.y)
         }
     }
