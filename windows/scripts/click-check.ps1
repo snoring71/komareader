@@ -50,15 +50,13 @@ $win = $AE::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Childre
 if (-not $win) { $r = [pscustomobject]@{ X = 136; Y = 130 } } else { $r = $win.Current.BoundingRectangle }
 Write-Host "CLICK reader window at $($r.X), $($r.Y)"
 $X = [int]$r.X; $Y = [int]$r.Y
-Snap
-Press ($X + 480) ($Y + 120); Snap                       # Page Layout
-Press ($X + 480) ($Y + 220); Snap
-Press ($X + 480) ($Y + 260); Snap; Esc; Snap
-Press ($X + 712) ($Y + 120); Snap                       # Image Adjustments
-Press ($X + 712) ($Y + 260); Snap; Esc; Snap
-Press ($X + 766) ($Y + 120); Snap                       # Book Settings
-Press ($X + 730) ($Y + 220); Snap
-Esc; Snap
-[System.Windows.Forms.SendKeys]::SendWait("i"); Start-Sleep 1; Snap
+Press ($X + 480) ($Y + 120)
+Press ($X + 562) ($Y + 246); Snap                       # Portrait: Two Pages
+Press ($X + 614) ($Y + 370); Snap; Esc; Snap            # Split Double Pages
+Press ($X + 712) ($Y + 120)
+Press ($X + 650) ($Y + 428); Snap                       # Black and White
+Press ($X + 450) ($Y + 106); Snap; Esc; Snap            # Scan
+Press ($X + 766) ($Y + 120); Snap; Esc                  # Book Settings
+[System.Windows.Forms.SendKeys]::SendWait("i"); Start-Sleep 1; Snap; Esc; Snap
 Sheet "reader"
 if ($app.HasExited) { throw "exited" }; Stop-Process -Id $app.Id -Force
