@@ -403,7 +403,7 @@ public sealed partial class ReaderWindow : Window
     int renderGeneration;
 
     /// <summary>Any panel over the pages that takes clicks and keys: Page Overview, Book Info, Crop Pages or Compare.</summary>
-    bool OverlayOpen => PanelOpen || infoOverlay.Visibility == Visibility.Visible
+    bool OverlayOpen => PanelOpen || Fade.IsShown(infoOverlay)
         || cropEditor.Visibility == Visibility.Visible || compareOverlay.Visibility == Visibility.Visible;
 
     /// <summary>The direction of the page turn to animate (a click, key or the wheel), or 0.</summary>
@@ -938,11 +938,13 @@ public sealed partial class ReaderWindow : Window
     {
         if (e.Key == VirtualKey.Escape)
         {
-            if (compareOverlay.Visibility == Visibility.Visible) EndCompare();
+            // The same press may already be closing the popover; it must not hide the controls too.
+            if (openPopover is not null) Fade.Close(openPopover);
+            else if (compareOverlay.Visibility == Visibility.Visible) EndCompare();
             else if (cropEditor.Visibility == Visibility.Visible) CloseCropEditor();
             else if (PanelOpen) ClosePanels();
-            else if (infoOverlay.Visibility == Visibility.Visible) CloseInfoModal();
-            else if (endPanel.Visibility == Visibility.Visible) HideEnd();
+            else if (Fade.IsShown(infoOverlay)) CloseInfoModal();
+            else if (Fade.IsShown(endPanel)) HideEnd();
             else if (chromeShown) SetChrome(false);
             else if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen) ToggleFullScreen();
             else Close();

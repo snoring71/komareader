@@ -481,16 +481,15 @@ public sealed partial class LibraryWindow
         modalCard.Child = content;
         modalCard.Background = Look.PanelGlass(palette);
         modalCard.BorderBrush = Look.Brush(palette.PanelBorder);
-        modalBackdrop.Visibility = Visibility.Visible;
-        modalCard.Visibility = Visibility.Visible;
+        Fade.Show(modalBackdrop);
+        Fade.Show(modalCard);
         UpdatePassThrough();
     }
 
     void CloseModal()
     {
-        modalBackdrop.Visibility = Visibility.Collapsed;
-        modalCard.Visibility = Visibility.Collapsed;
-        modalCard.Child = null;
+        Fade.Hide(modalBackdrop);
+        Fade.Hide(modalCard, () => modalCard.Child = null);
         statsState = null;
         UpdatePassThrough();
     }

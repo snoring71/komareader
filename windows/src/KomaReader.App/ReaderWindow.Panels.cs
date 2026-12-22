@@ -294,13 +294,12 @@ public sealed partial class ReaderWindow
         panel.Children.Add(done);
 
         infoCard.Child = panel;
-        infoOverlay.Visibility = Visibility.Visible;
+        Fade.Show(infoOverlay);
     }
 
     void CloseInfoModal()
     {
-        infoOverlay.Visibility = Visibility.Collapsed;
-        infoCard.Child = null;
+        Fade.Hide(infoOverlay, () => infoCard.Child = null);
         root.Focus(FocusState.Programmatic);
     }
 
@@ -350,10 +349,10 @@ public sealed partial class ReaderWindow
         nextBook = NextBook.After(book, context, shelf.Books);
         endText.Text = nextBook is null ? "You've reached the last page of this book." : $"{nextBook.Heading}: {nextBook.Book.Title}";
         endNext.Visibility = nextBook is null ? Visibility.Collapsed : Visibility.Visible;
-        endPanel.Visibility = Visibility.Visible;
+        Fade.Show(endPanel);
     }
 
-    void HideEnd() => endPanel.Visibility = Visibility.Collapsed;
+    void HideEnd() => Fade.Hide(endPanel);
 
     // MARK: Page Overview (Page Table)
 

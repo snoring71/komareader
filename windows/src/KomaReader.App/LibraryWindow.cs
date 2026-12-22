@@ -152,7 +152,7 @@ public sealed partial class LibraryWindow : Window
         root.KeyboardAccelerators.Add(Accelerator(VirtualKey.S, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, ToggleSidebar));
         root.KeyboardAccelerators.Add(Accelerator(VirtualKey.Escape, VirtualKeyModifiers.None, () =>
         {
-            if (modalCard.Visibility == Visibility.Visible) CloseModal();
+            if (Fade.IsShown(modalCard)) CloseModal();
             else if (sidebarOpen) CloseSidebar();
         }));
 
@@ -444,7 +444,7 @@ public sealed partial class LibraryWindow : Window
     {
         // When the sidebar or a modal is open, pass the whole header drag area through (keeping
         // Windows caption buttons intact) so clicking anywhere in the header space dismisses it.
-        if (modalCard.Visibility == Visibility.Visible || sidebarOpen)
+        if (Fade.IsShown(modalCard) || sidebarOpen)
         {
             Look.PassThroughDragArea(this, dragArea);
             return;
