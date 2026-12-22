@@ -114,21 +114,7 @@ The same app runs on iPhone (#143) and, as a "Designed for iPad" app, on Macs wi
 4. In GitHub › Settings › Secrets and variables › Actions, add four repository secrets:
    `APPLE_TEAM_ID` (team id), `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_KEY_P8_BASE64`, the key
    file base64-encoded: `base64 -i AuthKey_XXXXXXXXXX.p8 | pbcopy` on the Mac, then paste.
-5. Give CI one signing certificate to reuse (otherwise every run makes a new one and the account
-   soon hits Apple's certificate limit):
-   1. At developer.apple.com › Certificates, revoke the **Development** certificates (CI made one
-      per build). Revoking the one your Mac uses is fine: Xcode makes a new one in the next step.
-      Leave Distribution certificates alone.
-   2. On the Mac, open Xcode › Settings › Accounts › the paid team › Manage Certificates, and if
-      there is no Apple Development certificate for this Mac, click + › Apple Development
-      (or just build to the iPad once with automatic signing).
-   3. Open Keychain Access › login › My Certificates, right-click
-      "Apple Development: <your name> (…)" for the paid team › Export, save as `signing.p12` and
-      choose a password.
-   4. Add two more repository secrets: `SIGNING_CERT_P12_BASE64`, from
-      `base64 -i signing.p12 | pbcopy`, and `SIGNING_CERT_PASSWORD`, the password from step 3.
-      Then delete `signing.p12`.
-6. Run the TestFlight workflow (Actions › TestFlight › Run workflow), or push to `main`. The build
+5. Run the TestFlight workflow (Actions › TestFlight › Run workflow), or push to `main`. The build
    appears in App Store Connect › TestFlight after Apple processes it (about 10 to 30 minutes);
    install it on the iPad with the TestFlight app. TestFlight builds last 90 days and update
    themselves; the build number is the workflow's run number.
