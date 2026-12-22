@@ -44,22 +44,21 @@ $comics = Join-Path $env:USERPROFILE "iCloudDrive\iCloud~com~example~Comics"
 @{ DataRoot = (Join-Path $env:USERPROFILE "iCloudDrive\iCloud~com~zach~comicreader"); LibraryFolder = $comics; GridScale = 1; Theme = "light"; ShowTitles = $true } |
   ConvertTo-Json | Set-Content (Join-Path $env:LOCALAPPDATA "KomaReader\settings.json")
 
-$app = Start-Process -FilePath $Exe -PassThru; Start-Sleep 10
-Tap "Options"; Snap; Tap "Settings…"; Snap; Esc
-Tap "Options"; Tap "Sort By"; Tap "Descending"; Snap
-Press 340 400 $true; Snap; Tap "Book Info"; Snap; Esc
-Tap "Filter"; Tap "Reading"; Snap; Tap "Downloaded"; Snap; Press 20 700; Snap
-Tap "Filter"; Tap "Reading"; Esc; Snap
-Sheet "library"
-if ($app.HasExited) { throw "exited" }; Stop-Process -Id $app.Id -Force; Start-Sleep 1
-
 $env:KOMAREADER_SHOW_CONTROLS = "1"
 $app = Start-Process -FilePath $Exe -ArgumentList "`"$comics\Saga\Saga 002.cbz`"" -PassThru; Start-Sleep 12
+$win = $AE::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition ($AE::NameProperty), "Saga 002"))
+if (-not $win) { $r = [pscustomobject]@{ X = 136; Y = 130 } } else { $r = $win.Current.BoundingRectangle }
+Write-Host "CLICK reader window at $($r.X), $($r.Y)"
+$X = [int]$r.X; $Y = [int]$r.Y
 Snap
-if (-not (Named "Page Layout")) { Press 500 300 $true; Snap }
-Tap "Page Layout"; Snap; Tap "Two Pages"; Snap; Esc
-Tap "Image Adjustments"; Snap; Esc; Snap
-Tap "Book Settings"; Snap; Esc
-Tap "Book Info (I)"; Snap; Tap "Done"; Snap
+Press ($X + 480) ($Y + 120); Snap                       # Page Layout
+Press ($X + 480) ($Y + 220); Snap
+Press ($X + 480) ($Y + 260); Snap; Esc; Snap
+Press ($X + 712) ($Y + 120); Snap                       # Image Adjustments
+Press ($X + 712) ($Y + 260); Snap; Esc; Snap
+Press ($X + 766) ($Y + 120); Snap                       # Book Settings
+Press ($X + 730) ($Y + 220); Snap
+Esc; Snap
+[System.Windows.Forms.SendKeys]::SendWait("i"); Start-Sleep 1; Snap
 Sheet "reader"
 if ($app.HasExited) { throw "exited" }; Stop-Process -Id $app.Id -Force
