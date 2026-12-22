@@ -36,6 +36,8 @@ public sealed class Library : IDisposable
     Timer? debounce;
     DateTime? firstPending;
     bool rescanFolder;
+    /// <summary>A reload after a change to the files is under way (UI thread only).</summary>
+    bool reloading;
 
     Library(AppSettings settings, RecordStore store, string folder, string dataRoot, DispatcherQueue dispatcher)
     {
@@ -45,6 +47,38 @@ public sealed class Library : IDisposable
         DataRoot = dataRoot;
         this.dispatcher = dispatcher;
         DeviceId = DeviceIdentity.Current(Path.Combine(AppSettings.Directory, "device-id"));
+        writer = Writers.GetOrAdd(store.Root, _ => new Lazy<RecordWriter>(() =>
+            new RecordWriter(store.Write, Path.Combine(AppSettings.Directory, "Unsaved", store.Info.LibraryId), Log.Error))).Value;
+    }
+
+    // MARK: Saving
+
+    /// <summary>
+    /// One writer for each library's records, kept while the app runs: changes still on their way
+    /// when a library closes are written all the same, and stay in order if it opens again.
+    /// </summary>
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<RecordWriter>> Writers = new(StringComparer.OrdinalIgnoreCase);
+
+    readonly RecordWriter writer;
+
+    /// <summary>Writes a book's changes now (its window was left or closed), still in the background.</summary>
+    public void FlushSaves(LibraryBook book) => Own(book).writer.Flush(book.BookId);
+
+    /// <summary>
+    /// Writes everything waiting, in every library, and waits for it (before a backup, and as the
+    /// app closes). What iCloud won't take in time is written the next time the app runs.
+    /// </summary>
+    public static Task FinishSavesAsync(TimeSpan timeout)
+    {
+        Task history;
+        lock (historyLock) history = historyWrites;
+        return Task.WhenAll(Writers.Values.Select(w => (Task)w.Value.FinishAsync(timeout)).Append(Task.WhenAny(history, Task.Delay(timeout))));
+    }
+
+    /// <summary>After a backup was restored over the records.</summary>
+    public static void ForgetSaved()
+    {
+        foreach (var w in Writers.Values) w.Value.Forget();
     }
 
     /// <summary>Opens the library in the settings (or All Libraries), matching it to the shared data on first use.</summary>
@@ -373,7 +407,9 @@ public sealed class Library : IDisposable
     /// iCloud has not downloaded yet are fetched in the background, and the library fills in as
     /// they arrive.
     /// </summary>
-    public async Task ReloadAsync(bool scanFolder = true)
+    /// <param name="scanFolder">Look for books that came or went, too.</param>
+    /// <param name="onlyIfChanged">Say nothing when the files hold what is already shown (this PC's own saves, mostly).</param>
+    public async Task ReloadAsync(bool scanFolder = true, bool onlyIfChanged = false)
     {
         if (Parts is { } parts)
         {
@@ -404,9 +440,12 @@ public sealed class Library : IDisposable
              RecordStore.ReadSettings(DataRoot),
              Store.ReadTagList(),
              Store.ReadLists()));
-        Shared = shared;
-        Tags = tags;
-        Lists = lists;
+        var othersChanged = PendingDownloads != cloudOnly.Count
+            || !SyncJson.DeepEquals(Shared?.Json, shared?.Json)
+            || !SyncJson.DeepEquals(Tags?.Json, tags.Json)
+            || !SyncJson.DeepEquals(Lists?.Json, lists.Json);
+        // Kept as they are when equal, so nothing worked out from them is worked out again.
+        if (othersChanged) (Shared, Tags, Lists) = (shared, tags, lists);
         ApplyNameRules();
         PendingDownloads = cloudOnly.Count;
         // Keep each book's object, so windows showing it stay in step; note whose record changed.
@@ -415,11 +454,15 @@ public sealed class Library : IDisposable
         var merged = new List<LibraryBook>(books.Count);
         foreach (var book in books)
         {
+            // This PC's changes that weren't written yet when the files were read.
+            var record = writer.WithChanges(book.BookId, book.Record);
+            if (!ReferenceEquals(record, book.Record)) book.Record = record;
             if (old.TryGetValue(book.BookId, out var existing) && existing.File.RelativePath == book.File.RelativePath)
             {
-                if (!ReferenceEquals(existing.Record, book.Record))
+                if (!ReferenceEquals(existing.Record, record)
+                    && (existing.Record is null || record is null || !existing.Record.SameAs(record)))
                 {
-                    existing.Record = book.Record;
+                    existing.Record = record;
                     changed.Add(existing);
                 }
                 merged.Add(existing);
@@ -432,8 +475,11 @@ public sealed class Library : IDisposable
         var structural = merged.Count != Books.Count || merged.Where((b, i) => !ReferenceEquals(b, Books[i])).Any();
         foreach (var book in merged) book.Owner = this;
         Books = merged;
-        catalog = null;
-        RaiseChanged(structural, changed);
+        if (structural || othersChanged || changed.Count > 0 || !onlyIfChanged)
+        {
+            catalog = null;
+            RaiseChanged(structural, changed);
+        }
         if (cloudOnly.Count > 0 && downloading is null) downloading = DownloadAsync(cloudOnly);
     }
 
@@ -507,12 +553,19 @@ public sealed class Library : IDisposable
             debounce?.Dispose();
             var now = DateTime.UtcNow;
             firstPending ??= now;
-            var wait = TimeSpan.FromSeconds(Math.Min(1.5, Math.Max(0, 5 - (now - firstPending.Value).TotalSeconds)));
+            var wait = TimeSpan.FromSeconds(Math.Min(1.5, Math.Max(0.25, 5 - (now - firstPending.Value).TotalSeconds)));
             debounce = new Timer(_ =>
             {
-                bool rescan;
-                lock (this) { rescan = rescanFolder; rescanFolder = false; firstPending = null; }
-                dispatcher.TryEnqueue(async () => await ReloadAsync(rescan));
+                dispatcher.TryEnqueue(async () =>
+                {
+                    // One at a time, or they pile up while iCloud is slow to hand files over.
+                    if (reloading) { Schedule(false); return; }
+                    bool rescan;
+                    lock (this) { rescan = rescanFolder; rescanFolder = false; firstPending = null; }
+                    reloading = true;
+                    try { await ReloadAsync(rescan, onlyIfChanged: true); }
+                    finally { reloading = false; }
+                });
             }, null, wait, Timeout.InfiniteTimeSpan);
         }
     }
@@ -842,8 +895,16 @@ public sealed class Library : IDisposable
         {
             historyWrites = historyWrites.ContinueWith(_ =>
             {
-                try { store.Save(session, device, DeviceName); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("Saving reading history", e); }
+                // iCloud can hold the file for a while: try a few times, waiting in between.
+                for (var wait = 1; ; wait *= 4)
+                {
+                    try { store.Save(session, device, DeviceName); return; }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        if (wait > 16) { Log.Error("Saving reading history", e); return; }
+                        Thread.Sleep(TimeSpan.FromSeconds(wait));
+                    }
+                }
             }, TaskScheduler.Default);
         }
     }
@@ -874,18 +935,22 @@ public sealed class Library : IDisposable
         return await Task.Run(store.Load);
     }
 
-    readonly object historyLock = new();
-    Task historyWrites = Task.CompletedTask;
+    static readonly object historyLock = new();
+    static Task historyWrites = Task.CompletedTask;
 
     // MARK: Changes from this PC
 
-    /// <summary>Applies a change to a book's record, writes it (merged with the copy on disk) and updates the book.</summary>
+    /// <summary>
+    /// Applies a change to a book's record and shows it at once. It is written (merged with the
+    /// copy on disk) in the background a moment later, together with any change that follows.
+    /// </summary>
     public void Update(LibraryBook book, Action<BookRecord> change)
     {
         if (Own(book) is var o && o != this) { o.Update(book, change); return; }
         var record = LibraryBooks.RecordFor(book);
         change(record);
-        book.Record = Store.Write(record);
+        book.Record = record;
+        writer.Queue(record);
         RaiseChanged(false, new[] { book });
     }
 
@@ -903,7 +968,8 @@ public sealed class Library : IDisposable
         {
             var record = LibraryBooks.RecordFor(book);
             change(book, record);
-            book.Record = Store.Write(record);
+            book.Record = record;
+            writer.Queue(record);
             changed.Add(book);
         }
         if (changed.Count == 0) return;
@@ -952,11 +1018,12 @@ public sealed class Library : IDisposable
         if (still.Count > 0) ApplyOnlineMatches(still);
     }
 
-    public void SaveProgress(LibraryBook book, int page, int pageCount, bool finished)
+    /// <summary>Saves the reading position, reached <paramref name="at"/> (now if left out).</summary>
+    public void SaveProgress(LibraryBook book, int page, int pageCount, bool finished, DateTimeOffset? at = null)
     {
-        if (Own(book) is var o && o != this) { o.SaveProgress(book, page, pageCount, finished); return; }
+        if (Own(book) is var o && o != this) { o.SaveProgress(book, page, pageCount, finished, at); return; }
         var finishedElsewhere = false;
-        Update(book, r => finishedElsewhere = r.SetProgress(DeviceId, page, pageCount, finished, DateTimeOffset.UtcNow));
+        Update(book, r => finishedElsewhere = r.SetProgress(DeviceId, page, pageCount, finished, at ?? DateTimeOffset.UtcNow));
         // Komga and Kavita hear about it too, as from the iPad.
         if (Remote is IComicServerClient server)
         {

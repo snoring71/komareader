@@ -308,6 +308,7 @@ public sealed partial class ReaderWindow
         // The open book knows its page count even when no device has saved one yet.
         if (source is { PageCount: > 0 } s) Save(() => library.SaveProgress(book, s.PageCount - 1, s.PageCount, finished: true));
         else Save(() => library.MarkRead(book));
+        saveSoon.Stop();
         savedSpread = current;
         UpdateBar();
         Announce("Marked as Read");
@@ -331,6 +332,8 @@ public sealed partial class ReaderWindow
     {
         if (book.Record?.LatestProgress is not { } latest || latest.Device == library.DeviceId) return;
         if (latest.Progress.UpdatedAt <= handledProgress) return;
+        // Older than a page turned here that isn't saved yet.
+        if (saveSoon.IsEnabled && latest.Progress.UpdatedAt <= turnedAt) return;
         handledProgress = latest.Progress.UpdatedAt;
         if (latest.Progress.Finished || source is null) return;
         var page = Math.Clamp(latest.Progress.Page, 0, source.PageCount - 1);
