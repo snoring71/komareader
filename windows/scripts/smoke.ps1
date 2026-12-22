@@ -74,7 +74,6 @@ function Shot($name) {
   $small.Dispose(); $g.Dispose(); $bmp.Dispose()
 }
 
-exit 0 # temporary
 # 1. Light mode library.
 Write-AppSettings "light"
 $app = Start-Process -FilePath $Exe -PassThru
