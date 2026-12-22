@@ -333,6 +333,11 @@ public static class Look
     public static void ApplyRoundedShadow(Border host, Rectangle maskRect, double width, double height, double radius, double strength, string direction, Palette p, bool elevated = false)
     {
         var s = Math.Clamp(strength, 0, 1);
+        // Covers get the same shadow every time they are reused while scrolling, and making its
+        // mask is slow, so it is only made when something about it changed.
+        var wanted = new ShadowLook(width, height, radius, s, direction, p.Dark, elevated);
+        if (wanted.Equals(host.Tag)) return;
+        host.Tag = null;
         if (s <= 0.001)
         {
             host.Width = 0;
@@ -340,6 +345,7 @@ public static class Look
             maskRect.Width = 0;
             maskRect.Height = 0;
             ElementCompositionPreview.SetElementChildVisual(host, null);
+            host.Tag = wanted;
             return;
         }
         var activeStrength = s;
@@ -398,7 +404,15 @@ public static class Look
         shadow.BlurRadius = (float)blur;
         shadow.Opacity = (float)Math.Min(0.88, opacity * (p.Dark ? 1.25 : 1.0));
         shadow.Offset = new Vector3((float)offsetX, (float)offsetY, 0);
+        // A mask taken before the rectangle has its size may not fit, so that one is made again next time.
+        if (Math.Abs(maskRect.ActualWidth - mw) < 1 && Math.Abs(maskRect.ActualHeight - mh) < 1) host.Tag = wanted;
     }
+
+    /// <summary>What a cover's shadow was last made for, kept on its host.</summary>
+    sealed record ShadowLook(double Width, double Height, double Radius, double Strength, string Direction, bool Dark, bool Elevated);
+
+    /// <summary>Whether <see cref="ApplyRoundedShadow"/> has finished with this host: nothing is left to redo once it is laid out.</summary>
+    public static bool HasRoundedShadow(Border host) => host.Tag is ShadowLook;
 
     /// <summary>Applies a soft floating shadow behind a rounded reader pill using a hidden pill-shaped mask.</summary>
     public static void ApplyPillShadow(Border host, Rectangle maskRect, double width, double height, double radius, Palette p)

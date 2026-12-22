@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 
@@ -139,7 +140,22 @@ public sealed class NaturalSortKey : IComparable<NaturalSortKey>
     }
 
     public static IComparer<string> Comparer { get; } = Comparer<string>.Create(
-        (a, b) => new NaturalSortKey(a).CompareTo(new NaturalSortKey(b)));
+        (a, b) => For(a).CompareTo(For(b)));
+
+    static readonly ConcurrentDictionary<string, NaturalSortKey> kept = new();
+    /// <summary>Far more names than a library has; past it the kept keys are dropped and made again.</summary>
+    const int KeptLimit = 50_000;
+
+    /// <summary>
+    /// The name's key, made once and kept. A sort compares each name many times, and making two
+    /// keys per comparison was nearly all of the time a big library took to sort.
+    /// </summary>
+    public static NaturalSortKey For(string text)
+    {
+        if (kept.TryGetValue(text, out var key)) return key;
+        if (kept.Count >= KeptLimit) kept.Clear();
+        return kept[text] = new NaturalSortKey(text);
+    }
 }
 
 public static class NaturalSort

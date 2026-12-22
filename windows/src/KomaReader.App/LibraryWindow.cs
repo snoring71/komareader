@@ -174,6 +174,7 @@ public sealed partial class LibraryWindow : Window
         Closed += (_, _) =>
         {
             Look.ThemeChanged -= OnThemePreferenceChanged;
+            searchSoon.Stop();
             library?.Dispose();
         };
         _ = StartAsync();
@@ -432,7 +433,8 @@ public sealed partial class LibraryWindow : Window
 
         // Search pill: [🔍 Search books]
         searchPill = new CleanSearchPill(palette, width: 256, height: 44);
-        searchPill.TextChanged += _ => ShowGrid();
+        searchPill.TextChanged += _ => SearchChanged();
+        searchSoon.Tick += (_, _) => ShowGrid();
         WireSearchSuggestions();
         Grid.SetColumn(searchPill.Pill, 3);
         row.Children.Add(searchPill.Pill);
@@ -797,6 +799,22 @@ public sealed partial class LibraryWindow : Window
     string? laidOutShape;
     bool HasActiveFilter => filter.Rules.Count > 0;
 
+    /// <summary>Waits for a pause in the typing before searching: every search builds the whole grid again.</summary>
+    readonly DispatcherTimer searchSoon = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    /// <summary>The search the grid shows.</summary>
+    string? shownQuery;
+
+    void SearchChanged()
+    {
+        searchSoon.Stop();
+        var query = searchPill.Text.Trim();
+        // Already showing: cleared by going to another section, or only a space was typed.
+        if (query == shownQuery) return;
+        // Clearing the search is one step, not typing: the library comes back at once.
+        if (query.Length == 0) ShowGrid();
+        else searchSoon.Start();
+    }
+
     void ShowGrid() => ShowGrid(userAction: true, Array.Empty<LibraryBook>());
 
     void ShowGrid(bool userAction, IReadOnlyCollection<LibraryBook> changed)
@@ -808,9 +826,12 @@ public sealed partial class LibraryWindow : Window
             body.Children.Add(emptyState);
             InsetVerticalScrollBar();
         }
+        // A search still waiting is done now, and starts at the top like any other.
+        if (searchSoon.IsEnabled) { searchSoon.Stop(); userAction = true; }
         if (library is null) return;
 
         var query = searchPill.Text.Trim();
+        shownQuery = query;
         var smart = section.StartsWith("smart:", StringComparison.Ordinal) ? library.SmartLists.FirstOrDefault(l => l.Id == section[6..]) : null;
         IEnumerable<LibraryBook> books = section switch
         {

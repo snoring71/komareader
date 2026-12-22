@@ -101,12 +101,15 @@ public sealed partial class LibraryWindow
         cell.DataContext = book;
         if (args.Phase == 0)
         {
-            Fill(cell, book, withCover: bitmaps.ContainsKey(book.BookId), allowCoverInfo: true);
-            args.RegisterUpdateCallback(1, FillCell);
+            var ready = bitmaps.ContainsKey(book.BookId);
+            Fill(cell, book, withCover: ready, allowCoverInfo: true);
+            // Only what is still missing: the cover, or the shadow of a tile not laid out yet.
+            if (!ready || !HasShadow(cell)) args.RegisterUpdateCallback(1, FillCell);
         }
         else
         {
-            Fill(cell, book, withCover: true, allowCoverInfo: true);
+            FillShadow(cell);
+            FillCover(cell, Bitmap(book));
         }
         args.Handled = true;
     }
@@ -220,6 +223,26 @@ public sealed partial class LibraryWindow
         };
     }
 
+    static bool HasShadow(StackPanel cell) => Look.HasRoundedShadow((Border)((Grid)cell.Children[1]).Children[0]);
+
+    void FillShadow(StackPanel cell)
+    {
+        var art = (Grid)cell.Children[1];
+        try { Look.ApplyRoundedShadow((Border)art.Children[0], (Rectangle)art.Children[1], art.Width, art.Height, CornerRadius, ShadowStrength, ShadowDirection, palette, elevated: false); }
+        catch (Exception) { }
+    }
+
+    /// <summary>The cover, or the title in its place until there is one.</summary>
+    void FillCover(StackPanel cell, BitmapImage? bitmap)
+    {
+        var frame = (Border)((Grid)cell.Children[1]).Children[2];
+        var inner = (Grid)frame.Child;
+        ((Image)inner.Children[1]).Source = bitmap;
+        ((TextBlock)inner.Children[0]).Visibility = bitmap is null ? Visibility.Visible : Visibility.Collapsed;
+        // Transparent once bitmap is ready so no placeholder fringe ever appears around rounded corners.
+        frame.Background = Look.Brush(bitmap is null ? palette.Placeholder : Colors.Transparent);
+    }
+
     void Fill(StackPanel cell, LibraryBook book, bool withCover, bool allowCoverInfo)
     {
         var p = palette;
@@ -260,7 +283,7 @@ public sealed partial class LibraryWindow
             readTab.Height = tabHeight;
             readTab.Margin = new Thickness(0, 0, edgeInset, 0);
             readTab.Background = Look.Brush(p.ReadTabFill);
-            ((ContentControl)readTab.Child).Content = Look.Check(iconSize * 0.88, p.ReadTabCheck, thickness: 2.7);
+            SetMark((ContentControl)readTab.Child, true, iconSize, p.ThemeId, () => Look.Check(iconSize * 0.88, p.ReadTabCheck, thickness: 2.7));
         }
 
         // Row 1: Borderless rounded cover frame + inset shadow mask + hover lift/sheen.
@@ -273,8 +296,7 @@ public sealed partial class LibraryWindow
 
         var shadowHost = (Border)art.Children[0];
         var maskRect = (Rectangle)art.Children[1];
-        try { Look.ApplyRoundedShadow(shadowHost, maskRect, width, height, radius, ShadowStrength, ShadowDirection, p, elevated: false); }
-        catch (Exception) { }
+        FillShadow(cell);
 
         var frame = (Border)art.Children[2];
         frame.CornerRadius = new CornerRadius(radius);
@@ -293,13 +315,9 @@ public sealed partial class LibraryWindow
 
         placeholder.Text = book.Title;
         placeholder.Foreground = Look.Brush(p.Secondary);
-        var bitmap = withCover ? Bitmap(book) : null;
-        image.Source = bitmap;
         image.Width = width;
         image.Height = height;
-        placeholder.Visibility = bitmap is null ? Visibility.Visible : Visibility.Collapsed;
-        // Transparent once bitmap is ready so no placeholder fringe ever appears around rounded corners.
-        frame.Background = Look.Brush(bitmap is null ? p.Placeholder : Colors.Transparent);
+        FillCover(cell, withCover ? Bitmap(book) : null);
 
         var showInfo = allowCoverInfo && ShowCoverInfo;
         infoOverlay.Visibility = showInfo ? Visibility.Visible : Visibility.Collapsed;
@@ -326,7 +344,7 @@ public sealed partial class LibraryWindow
             cloudBadge.Background = Look.Brush(p.Dark ? Color.FromArgb(0xB8, 0x2C, 0x2C, 0x2E) : Color.FromArgb(0xCC, 0xF5, 0xF5, 0xF7));
             cloudBadge.BorderBrush = Look.Brush(p.PillBorder);
             cloudBadge.BorderThickness = new Thickness(0.75);
-            ((ContentControl)cloudBadge.Child).Content = Look.CloudIcon(14, p.Text);
+            SetMark((ContentControl)cloudBadge.Child, true, 14, p.ThemeId, () => Look.CloudIcon(14, p.Text));
         }
 
         // Row 2: Two-line title below cover.
