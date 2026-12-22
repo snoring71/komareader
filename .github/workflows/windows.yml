@@ -42,7 +42,9 @@ jobs:
 
       - name: Click check (temporary)
         shell: pwsh
-        run: ./scripts/click-check.ps1 -Exe "$PWD/publish/KomaReader/KomaReader.exe"
+        run: |
+          ./scripts/fade-check.ps1 -Exe "$PWD/publish/KomaReader/KomaReader.exe"
+          ./scripts/click-check.ps1 -Exe "$PWD/publish/KomaReader/KomaReader.exe"
 
       - name: Upload screenshots
         if: success() || failure()
