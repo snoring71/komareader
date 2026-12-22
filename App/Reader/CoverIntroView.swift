@@ -26,8 +26,8 @@ struct CoverIntroView: View {
     /// The reader moved past the cover (swipe or tap towards the next page).
     let onForward: () -> Void
     let onToggleChrome: () -> Void
-    /// Swiped up: close the book.
-    let onClose: () -> Void
+    /// Swiped up: close the book. Given how far up the cover has been moved.
+    let onClose: (CGFloat) -> Void
     /// For UI tests: the reader's cover, or the one in the pager before the first page.
     var identifier = "reader-cover-intro"
 
@@ -45,7 +45,7 @@ struct CoverIntroView: View {
                 CoverIntroBackground(color: intro.color)
                 cover(in: geo.size)
                     .offset(offset)
-                    .scaleEffect(offset.height < 0 ? 1 + offset.height / 2000 : 1)
+                    .scaleEffect(Self.scale(lifted: offset.height))
             }
             .contentShape(Rectangle())
             .gesture(drag(width: geo.size.width))
@@ -61,6 +61,18 @@ struct CoverIntroView: View {
         .accessibilityAction(named: "Start Reading") { onForward() }
         .accessibilityIdentifier(identifier)
         .task { await loadFullSize() }
+    }
+
+    private static func scale(lifted: CGFloat) -> CGFloat { lifted < 0 ? 1 + lifted / 2000 : 1 }
+
+    /// Where the cover is after a swipe has moved it up by `lift` (negative). It shrinks around
+    /// the middle of the screen, which moves it too.
+    static func lifted(_ rect: CGRect, by lift: CGFloat, in size: CGSize) -> CGRect {
+        let scale = scale(lifted: lift)
+        let moved = rect.offsetBy(dx: 0, dy: lift)
+        return CGRect(x: size.width / 2 + (moved.minX - size.width / 2) * scale,
+                      y: size.height / 2 + (moved.minY - size.height / 2) * scale,
+                      width: rect.width * scale, height: rect.height * scale)
     }
 
     /// Where a cover of this shape sits on a screen of this size.
@@ -113,8 +125,12 @@ struct CoverIntroView: View {
                 let predicted = value.predictedEndTranslation
                 if offset.height < -140 || (predicted.height < -320 && offset.height < -30) {
                     leaving = true
-                    withAnimation(.easeIn(duration: 0.22)) { offset = CGSize(width: 0, height: -600) }
-                    onClose()
+                    let lift = offset.height
+                    // Back to its place in the library from here (#127), or off the top.
+                    if !ShelfFlight.shared.canGoHome {
+                        withAnimation(.easeIn(duration: 0.22)) { offset = CGSize(width: 0, height: -600) }
+                    }
+                    onClose(lift)
                     return
                 }
                 let forward = rightToLeft ? predicted.width > width * 0.3 : predicted.width < -width * 0.3

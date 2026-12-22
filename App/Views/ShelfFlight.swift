@@ -1,3 +1,4 @@
+import ComicCore
 import SwiftUI
 import UIKit
 
@@ -33,10 +34,19 @@ final class ShelfFlight {
     enum Departure {
         /// On a page.
         case page
-        /// On the book's cover.
-        case cover(CoverIntro)
-        /// The page was swiped up, and is on its way off the top of the screen.
-        case swipedUp
+        /// On the book's cover, moved up by `lift` (negative) if it was swiped.
+        case cover(CoverIntro, lift: CGFloat)
+        /// The page was swiped up: it goes on from where the finger left it.
+        case swipedPage(SwipedPage)
+    }
+
+    /// A page let go of at the end of a swipe up.
+    struct SwipedPage {
+        let picture: UIView
+        /// Where it is in the window.
+        let rect: CGRect
+        /// The reader's background behind it.
+        let background: UIColor
     }
 
     /// Where the open book came from. Nil when it was opened another way (Resume, or reopened
@@ -62,6 +72,11 @@ final class ShelfFlight {
     func readerAppeared(_ state: ReaderState) { readersShown.insert(ObjectIdentifier(state)) }
     func readerDisappeared(_ state: ReaderState) { readersShown.remove(ObjectIdentifier(state)) }
 
+    /// Whether the open book can go back to a tile, so the reader need not fade out itself.
+    var canGoHome: Bool {
+        takeOff?.window != nil && takeOff?.tile.registry != nil && Self.isEnabled && !UIAccessibility.isReduceMotionEnabled && stage == nil
+    }
+
     /// The next book opened goes in the usual way, and closes that way.
     func forgetTile() { takeOff = nil }
 
@@ -70,8 +85,8 @@ final class ShelfFlight {
     private static let flight: TimeInterval = 0.42
 
     /// Lifts the cover off its tile and flies it to where the reader will show it. Returns once
-    /// it hides the library; the reader should then be presented without animation, followed by
-    /// `land()`. False when there is nothing to fly: open the usual way.
+    /// it hides the library; `land` then presents the reader. False when there is nothing to
+    /// fly: open the usual way.
     func lift(from tile: Tile, intro: CoverIntro?) async -> Bool {
         takeOff = nil
         guard Self.isEnabled, !UIAccessibility.isReduceMotionEnabled, stage == nil, let intro,
@@ -108,9 +123,12 @@ final class ShelfFlight {
         return true
     }
 
-    /// The reader has been presented beneath the stage: takes the stage away once it shows.
-    func land() async {
+    /// Puts the reader up beneath the stage, and takes the stage away once it shows.
+    func land(present: () -> Void) async {
+        Self.withoutSliding(present)
+        defer { UIView.setAnimationsEnabled(true) }
         for _ in 0..<120 where readersShown.isEmpty { await Self.pause(0.016) }
+        UIView.setAnimationsEnabled(true)
         // Drawn, and with its first page if it doesn't start on the cover.
         await Self.pause(CoverIntro.isEnabled ? 0.08 : 0.25)
         await clearStage(fade: 0.15)
@@ -121,17 +139,26 @@ final class ShelfFlight {
     /// Closes the reader back onto the book's tile. `dismiss` takes the reader away without
     /// animation. False when the book wasn't opened from a tile: close the usual way.
     func close(bookId: String, cover: UIImage?, from departure: Departure, dismiss: @escaping () -> Void) -> Bool {
-        guard let takeOff, Self.isEnabled, !UIAccessibility.isReduceMotionEnabled, stage == nil, let cover,
-              takeOff.tile.registry != nil, let window = takeOff.window else { return false }
-        Task { await goHome(takeOff, window: window, bookId: bookId, cover: cover, from: departure, dismiss: dismiss) }
+        guard canGoHome, let takeOff, let cover, let window = takeOff.window,
+              let picture = window.snapshotView(afterScreenUpdates: false) else { return false }
+        Task { await goHome(takeOff, window: window, bookId: bookId, cover: cover, picture: picture, from: departure, dismiss: dismiss) }
         return true
     }
 
-    private func goHome(_ takeOff: TakeOff, window: UIWindow, bookId: String, cover: UIImage,
+    /// Changes what is presented without the slide up or down. A transaction alone did not stop
+    /// it: the reader was still sliding in as the stage went, with the library showing above
+    /// it, and closing waited for it to slide away. UIKit's animations are off until the reader
+    /// has come or gone; the caller turns them on again.
+    private static func withoutSliding(_ change: () -> Void) {
+        UIView.setAnimationsEnabled(false)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
+    }
+
+    private func goHome(_ takeOff: TakeOff, window: UIWindow, bookId: String, cover: UIImage, picture: UIView,
                         from departure: Departure, dismiss: () -> Void) async {
-        // The page finishes flying up first.
-        if case .swipedUp = departure { await Self.pause(0.23) }
-        guard let picture = window.snapshotView(afterScreenUpdates: false) else { dismiss(); return }
+        let start = Date()
         let screen = window.bounds
         picture.frame = screen
 
@@ -141,26 +168,34 @@ final class ShelfFlight {
         switch departure {
         case .page:
             stage.addSubview(picture)
-        case .cover(let intro):
+        case .cover(let intro, let lift):
             let background = Self.introBackground(intro.color, size: screen.size)
             stage.addSubview(background)
-            card.place(in: CoverIntroView.coverRect(for: cover.size, in: screen.size), cornerRadius: 8)
+            let rect = CoverIntroView.coverRect(for: cover.size, in: screen.size)
+            card.place(in: CoverIntroView.lifted(rect, by: lift, in: screen.size), cornerRadius: 8)
             card.layer.shadowOpacity = 0.45
             stage.addSubview(card)
             stage.addSubview(picture)
             backdrop = background
-        case .swipedUp:
-            stage.addSubview(picture)
-            backdrop = picture
+        case .swipedPage(let page):
+            let background = UIView(frame: screen)
+            background.backgroundColor = page.background
+            stage.addSubview(background)
+            card.setOverlay(page.picture)
+            card.place(in: page.rect, cornerRadius: 0)
+            stage.addSubview(card)
+            backdrop = background
         }
         window.addSubview(stage)
         self.stage = stage
 
-        dismiss()
         // On the cover, the controls fade away in the picture while the library settles; the
         // cover beneath it is in the same place.
         if case .cover = departure { UIView.animate(withDuration: 0.12) { picture.alpha = 0 } }
+        Self.withoutSliding(dismiss)
         await settle(takeOff, window: window)
+        UIView.setAnimationsEnabled(true)
+        ActivityLog.note("reader closed to the shelf: library ready after \(Int(Date().timeIntervalSince(start) * 1000)) ms")
 
         guard let (registry, id) = landingTile(for: bookId, takeOff: takeOff, window: window) else {
             // Its tile isn't on screen any more: fade to the library.
@@ -169,7 +204,7 @@ final class ShelfFlight {
         }
         // The tile's cover goes from the shelf, still unseen, until the flying one lands.
         registry.flying = id
-        await Self.pause(0.05)
+        await Self.pause(0.03)
         guard let home = Self.rect(of: id, in: registry, window: window) else {
             await clearStage(fade: 0.25)
             return
@@ -183,12 +218,8 @@ final class ShelfFlight {
             UIView.animate(withDuration: 0.26, delay: 0.04, options: .curveEaseInOut) { picture.alpha = 0 }
         case .cover:
             break
-        case .swipedUp:
-            // Down from where the page went.
-            let size = Self.fitted(cover.size, in: screen.size).size
-            card.place(in: CGRect(x: (screen.width - size.width * 0.85) / 2, y: -size.height, width: size.width * 0.85, height: size.height * 0.85),
-                       cornerRadius: 8)
-            stage.addSubview(card)
+        case .swipedPage(let page):
+            UIView.animate(withDuration: 0.26, delay: 0.04, options: .curveEaseInOut) { page.picture.alpha = 0 }
         }
         UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseOut) { backdrop?.alpha = 0 }
         await fly(card, to: home, cornerRadius: registry.entries[id]?.cornerRadius ?? 0, shadow: 0.3)
@@ -215,7 +246,7 @@ final class ShelfFlight {
             let look = Look(rect: rect, top: window.safeAreaInsets.top, offset: registry?.scrollView?.contentOffset)
             same = look == last ? same + 1 : 0
             last = look
-            guard readersShown.isEmpty, same >= 5 else { continue }
+            guard readersShown.isEmpty, same >= 3 else { continue }
             if corrections < 2, !takeOff.atTop, window.bounds.size == takeOff.windowSize, let rect, let scroll = registry?.scrollView {
                 let moved = rect.minY - takeOff.rect.minY
                 let lowest = -scroll.adjustedContentInset.top

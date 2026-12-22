@@ -289,7 +289,10 @@ struct PageViewer: UIViewControllerRepresentable {
             }
             controller.selectingText = state.selectingText
             controller.look = look
-            controller.onSwipeUp = { [weak self] in self?.state.closeRequested = true }
+            controller.onSwipeUp = { [weak self] page in
+                self?.state.swipedPage = page
+                self?.state.closeRequested = true
+            }
             live.add(controller)
             controller.onBackgroundChange = { [weak self, weak controller] in
                 guard let self, let controller else { return }
@@ -467,8 +470,9 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
             }
         }
     }
-    /// Called when the page has been swiped up past the point of closing the book.
-    var onSwipeUp: (() -> Void)?
+    /// Called when the page has been swiped up past the point of closing the book, with the
+    /// page as it is then if it goes back to the library's shelf from there (#127).
+    var onSwipeUp: ((ShelfFlight.SwipedPage?) -> Void)?
     /// Called when a Match Page background has been worked out.
     var onBackgroundChange: (() -> Void)?
     private(set) var currentBackground: UIColor?
@@ -822,12 +826,16 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
         case .ended:
             let velocity = gesture.velocity(in: view).y
             if lift < -140 || (velocity < -900 && lift < -30) {
+                if let page = swipedPage() {
+                    onSwipeUp?(page)
+                    return
+                }
                 let distance = view.bounds.height * 0.6
                 UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
                     self.view.transform = CGAffineTransform(translationX: 0, y: -distance).scaledBy(x: 0.85, y: 0.85)
                     self.view.alpha = 0
                 }
-                onSwipeUp?()
+                onSwipeUp?(nil)
             } else {
                 springBack()
             }
@@ -865,6 +873,17 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
     private func moveLoupe(_ gesture: UILongPressGestureRecognizer) {
         loupe?.move(to: gesture.location(in: view), contentPoint: gesture.location(in: contentView),
                     scale: scrollView.zoomScale, pages: imageViews)
+    }
+
+    /// A picture of the pages where the finger left them; nil if the book has no cover in the
+    /// library to go back to.
+    private func swipedPage() -> ShelfFlight.SwipedPage? {
+        guard ShelfFlight.shared.canGoHome else { return nil }
+        let pages = imageViews.reduce(CGRect.null) { $0.union($1.convert($1.bounds, to: view)) }.intersection(view.bounds)
+        guard !pages.isNull, !pages.isEmpty,
+              let picture = view.resizableSnapshotView(from: pages, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+        return .init(picture: picture, rect: view.convert(pages, to: nil),
+                     background: parent?.view.backgroundColor ?? view.backgroundColor ?? .black)
     }
 
     private func springBack() {

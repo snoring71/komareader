@@ -94,6 +94,8 @@ struct RootView: View {
                 .environment(model)
                 .id(open.id)
         }
+        // Beneath a flying cover (#127) nothing animates, the reader's own slide included.
+        .transaction { if ShelfFlight.shared.isFlying { $0.disablesAnimations = true } }
         // Reading history and stats (#181).
         .fullScreenCover(isPresented: $model.statsShown) {
             ReadingStatsView()

@@ -1554,10 +1554,7 @@ final class AppModel {
         if openBook == nil { flight.forgetTile() }
         if let tile, openBook == nil, await flight.lift(from: tile, intro: intro) {
             // The cover hides the library now: the reader takes its place beneath it.
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { openBook = opening }
-            await flight.land()
+            await flight.land { openBook = opening }
         } else {
             openBook = opening
         }

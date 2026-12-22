@@ -27,6 +27,8 @@ struct ReaderScreen: View {
     @State private var closing = false
     /// The book is on its way back to its cover in the library (see `ShelfFlight`).
     @State private var goingHome = false
+    /// How far up a swipe had moved the cover as it closed the book.
+    @State private var coverLift: CGFloat = 0
     /// A newer position from another device, until the reader jumps there or says no.
     @State private var handOff: AppModel.HandOff?
     /// A Read book was turned off its last page: asks whether to start reading it again.
@@ -74,7 +76,10 @@ struct ReaderScreen: View {
                         intro: cover, waits: coverWaits, rightToLeft: state.rightToLeft,
                         onForward: { endIntro() },
                         onToggleChrome: { state.showChrome.toggle() },
-                        onClose: { state.closeRequested = true }
+                        onClose: { lift in
+                            coverLift = lift
+                            state.closeRequested = true
+                        }
                     )
                     // A book read before: the cover grows gently into the page as it fades.
                     .transition(coverWaits ? .opacity : .opacity.combined(with: .scale(scale: 1.06)))
@@ -196,7 +201,7 @@ struct ReaderScreen: View {
                 state.makeCoverPage = { [weak readerState] in
                     let page = UIHostingController(rootView: AnyView(
                         CoverIntroView(intro: cover, waits: false, rightToLeft: readerState?.rightToLeft ?? false,
-                                       onForward: {}, onToggleChrome: {}, onClose: {}, identifier: "reader-cover-page")
+                                       onForward: {}, onToggleChrome: {}, onClose: { _ in }, identifier: "reader-cover-page")
                             .environment(\.coverStyle, style)
                     ))
                     page.safeAreaRegions = []
@@ -281,7 +286,7 @@ struct ReaderScreen: View {
             fadeChrome(shown)
         }
         .onChange(of: state.closeRequested) { _, requested in
-            if requested, !closeToShelf(swipedUp: true) { fadeOut() }
+            if requested, !closeToShelf() { fadeOut() }
         }
         // Back from the first page, by a tap or a swipe: the pager has turned to its copy of
         // the cover, and the reader's cover replaces it at once. Fading it in over an
@@ -387,13 +392,13 @@ struct ReaderScreen: View {
     }
 
     /// Back onto the cover the book was opened from (#127); false if it wasn't opened from one.
-    private func closeToShelf(swipedUp: Bool = false) -> Bool {
+    private func closeToShelf() -> Bool {
         guard !goingHome else { return true }
         let departure: ShelfFlight.Departure
-        if swipedUp {
-            departure = .swipedUp
+        if let page = state.swipedPage {
+            departure = .swipedPage(page)
         } else if showingCover, let cover {
-            departure = .cover(cover)
+            departure = .cover(cover, lift: coverLift)
         } else {
             departure = .page
         }
