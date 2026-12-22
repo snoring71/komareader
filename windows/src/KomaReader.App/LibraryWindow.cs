@@ -411,7 +411,7 @@ public sealed partial class LibraryWindow : Window
         // Right-click: what Cover Info shows, as in the iPad's Cover Info menu.
         coverInfoBtn.Button.RightTapped += (_, e) =>
         {
-            var menu = Fade.Menu();
+            var menu = new MenuFlyout();
             foreach (var item in CoverInfoMenuItems()) menu.Items.Add(item);
             menu.ShowAt(coverInfoBtn.Button, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
             e.Handled = true;
@@ -1238,7 +1238,7 @@ public sealed partial class LibraryWindow : Window
 
     MenuFlyout ContextMenu(LibraryBook book, bool inUpNext = false, bool inGrid = false)
     {
-        var menu = Fade.Menu();
+        var menu = new MenuFlyout();
         var books = grid.SelectedItems.OfType<LibraryBook>().ToList();
         if (books.Count == 0 || !books.Contains(book)) books = [book];
 
@@ -1309,7 +1309,7 @@ public sealed partial class LibraryWindow : Window
 
     MenuFlyout OptionsMenu()
     {
-        var menu = Fade.Menu();
+        var menu = new MenuFlyout();
 
         var sortSub = new MenuFlyoutSubItem { Text = "Sort By", Icon = new FontIcon { Glyph = "\uE8CB" } };
         foreach (var (key, label) in new[]

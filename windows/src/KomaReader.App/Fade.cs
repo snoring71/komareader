@@ -1,16 +1,15 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
-using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 
 namespace KomaReader.App;
 
 /// <summary>
-/// The short fade of everything that opens over a window: menus and their submenus, popovers,
-/// and centered cards. WinUI skips its own menu animations (and its implicit show and hide
-/// animations) while "Animation effects" is off in Windows, so these are played by hand.
+/// The short fade of popovers and centered cards. WinUI skips its own popover animations (and its
+/// implicit show and hide animations) while "Animation effects" is off in Windows, so these are
+/// played by hand. Not for menus (MenuFlyout): holding one open to fade it out loses the click on
+/// its item, so they stay as WinUI makes them.
 /// </summary>
 public static class Fade
 {
@@ -18,10 +17,10 @@ public static class Fade
     static readonly TimeSpan InTime = TimeSpan.FromMilliseconds(150 * Slowdown);
     static readonly TimeSpan OutTime = TimeSpan.FromMilliseconds(120 * Slowdown);
 
-    /// <summary>Flyouts kept open while they fade out.</summary>
-    static readonly HashSet<FlyoutBase> closing = [];
+    /// <summary>Popovers kept open while they fade out.</summary>
+    static readonly HashSet<Flyout> closing = [];
 
-    /// <summary>Set by the menu and popover styles, so submenus, which WinUI makes itself, fade in too.</summary>
+    /// <summary>Set by the popover style, to fade the popover in.</summary>
     public static readonly DependencyProperty IsOnProperty = DependencyProperty.RegisterAttached(
         "IsOn", typeof(bool), typeof(Fade), new PropertyMetadata(false, (d, e) =>
         {
@@ -47,74 +46,35 @@ public static class Fade
         timer.Start();
     }
 
-    // MARK: Menus and popovers
+    // MARK: Popovers
 
-    /// <summary>
-    /// The app-wide menu style: WinUI's, with the fade. WinUI's frosted backdrop sits behind the menu
-    /// and can't fade with it, so the menu paints its own solid background in the same shade.
-    /// </summary>
-    public static void AddMenuStyle(ResourceDictionary resources)
-    {
-        var style = (Style)XamlReader.Load("""
-            <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="MenuFlyoutPresenter">
-              <Setter Property="SystemBackdrop" Value="{x:Null}" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"/>
-              <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"/>
-            </Style>
-            """);
-        style.BasedOn = (Style)resources["DefaultMenuFlyoutPresenterStyle"];
-        style.Setters.Add(new Setter(IsOnProperty, true));
-        resources[typeof(MenuFlyoutPresenter)] = style;
-    }
-
-    public static MenuFlyout Menu() => Fading(new MenuFlyout());
-
-    /// <summary>Makes the flyout fade out when it closes. (Its presenter's style fades it in.)</summary>
-    public static T Fading<T>(T flyout) where T : FlyoutBase
+    /// <summary>Makes the popover fade out when it closes. (Its presenter's style fades it in.)</summary>
+    public static Flyout Fading(Flyout flyout)
     {
         flyout.AreOpenCloseAnimationsEnabled = false;
         flyout.Closing += (_, e) =>
         {
-            // Closed again while fading out, such as by another menu opening: let it go at once.
-            if (closing.Contains(flyout)) return;
-            var presenters = OpenPresenters(flyout);
-            if (presenters.Count == 0) return;
+            // Closed again while fading out, such as by another popover opening: let it go at once.
+            if (closing.Contains(flyout) || OpenPresenter(flyout) is not { } presenter) return;
             e.Cancel = true;
             closing.Add(flyout);
-            foreach (var presenter in presenters)
-            {
-                presenter.IsHitTestVisible = false;
-                Play(presenter, 1, 0, OutTime);
-            }
-            After(presenters[0], () => { if (closing.Contains(flyout)) flyout.Hide(); });
+            presenter.IsHitTestVisible = false;
+            Play(presenter, 1, 0, OutTime);
+            After(presenter, () => { if (closing.Contains(flyout)) flyout.Hide(); });
         };
         flyout.Closed += (_, _) => closing.Remove(flyout);
-        flyout.Opening += (_, _) => closing.Remove(flyout);
-        flyout.Opened += (_, _) => { foreach (var presenter in OpenPresenters(flyout)) presenter.IsHitTestVisible = true; };
         return flyout;
     }
 
-    /// <summary>Brings a flyout that is fading out back.</summary>
-    public static void KeepOpen(FlyoutBase flyout)
+    /// <summary>The popover's panel on screen, if it is open.</summary>
+    static FlyoutPresenter? OpenPresenter(Flyout flyout)
     {
-        if (!closing.Remove(flyout)) return;
-        foreach (var presenter in OpenPresenters(flyout))
-        {
-            presenter.IsHitTestVisible = true;
-            Play(presenter, 0, 1, InTime);
-        }
-    }
-
-    /// <summary>What the flyout shows on screen: a popover's panel, or a menu with its open submenus.</summary>
-    static List<Control> OpenPresenters(FlyoutBase flyout)
-    {
-        var found = new List<Control>();
-        if (flyout.XamlRoot is not { } xamlRoot) return found;
+        if (flyout.XamlRoot is not { } xamlRoot) return null;
         foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
         {
-            if (flyout is MenuFlyout && popup.Child is MenuFlyoutPresenter menu) found.Add(menu);
-            else if (flyout is Flyout { Content: { } content } && popup.Child is FlyoutPresenter panel && ReferenceEquals(panel.Content, content)) found.Add(panel);
+            if (popup.Child is FlyoutPresenter panel && ReferenceEquals(panel.Content, flyout.Content)) return panel;
         }
-        return found;
+        return null;
     }
 
     // MARK: Cards

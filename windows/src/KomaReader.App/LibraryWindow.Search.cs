@@ -111,13 +111,13 @@ public sealed partial class LibraryWindow
         if (suggestions is null)
         {
             suggestionList = new StackPanel { Spacing = 0, Padding = new Thickness(6), Width = 300 };
-            suggestions = Fade.Fading(new Flyout
+            suggestions = new Flyout
             {
                 Content = suggestionList,
                 Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
                 ShowMode = FlyoutShowMode.Transient,
                 AllowFocusOnInteraction = false,
-            });
+            };
         }
         suggestions.FlyoutPresenterStyle = Look.PopoverPresenterStyle(p);
         suggestionList!.RequestedTheme = root.ActualTheme;
@@ -167,7 +167,6 @@ public sealed partial class LibraryWindow
             };
             suggestionList.Children.Add(button);
         }
-        Fade.KeepOpen(suggestions);
         if (!suggestions.IsOpen) suggestions.ShowAt(searchPill.Pill, new FlyoutShowOptions { ShowMode = FlyoutShowMode.Transient });
     }
 }

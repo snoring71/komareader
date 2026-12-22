@@ -495,7 +495,7 @@ public sealed partial class ReaderWindow
             _ = CopyPageAsync(CurrentPage);
             return;
         }
-        var menu = Fade.Menu();
+        var menu = new MenuFlyout();
         foreach (var (title, page) in new[] { ("Copy Left Page", pages[0]), ("Copy Right Page", pages[^1]) })
         {
             var item = new MenuFlyoutItem { Text = title };

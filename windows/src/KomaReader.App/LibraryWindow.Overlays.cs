@@ -151,7 +151,7 @@ public sealed partial class LibraryWindow
             if (library is null) return;
             var recent = library.RecentBooks(8);
             if (recent.Count == 0) return;
-            var menu = Fade.Menu();
+            var menu = new MenuFlyout();
             foreach (var b in recent)
             {
                 var item = new MenuFlyoutItem
@@ -381,7 +381,7 @@ public sealed partial class LibraryWindow
                     ? all.Count(b => b.FolderPath == key[7..] || b.FolderPath.StartsWith(key[7..] + "/", StringComparison.Ordinal))
                     : LibraryCatalog.BooksOf(all, key).Count);
                 var row = AddRow(key, SectionTitle(key), GlyphFor(key), count);
-                var menu = Fade.Menu();
+                var menu = new MenuFlyout();
                 var unpin = new MenuFlyoutItem { Text = "Unpin from Sidebar", Icon = new FontIcon { Glyph = "\uE77A" } };
                 var pinKey = key;
                 unpin.Click += (_, _) => SetPinned(pinKey, false);

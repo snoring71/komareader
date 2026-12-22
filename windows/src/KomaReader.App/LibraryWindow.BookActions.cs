@@ -178,7 +178,7 @@ public sealed partial class LibraryWindow
     /// <summary>Rename and Delete for a reading or smart list's sidebar row; for a smart list, its rules and sort too.</summary>
     MenuFlyout ListMenu(LibraryLists.Entry list)
     {
-        var menu = Fade.Menu();
+        var menu = new MenuFlyout();
         if (list.Kind == "smart")
         {
             menu.Items.Add(Item("Edit Rules", "\uE71C", () => EditSmartListRules(list)));

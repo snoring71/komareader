@@ -368,7 +368,7 @@ public sealed partial class LibraryWindow
         {
             var isCurrent = string.Equals(place.Folder, settings.LibraryFolder, StringComparison.OrdinalIgnoreCase);
             var row = SettingsNavRow(place.Name, isCurrent ? "Open" : null, () => _ = SwitchLibraryAsync(place), place.Detail, chevron: false);
-            var menu = Fade.Menu();
+            var menu = new MenuFlyout();
             menu.Items.Add(Item("Rename…", "\uE8AC", () => _ = RenameLibraryAsync(place)));
             var remove = Item("Remove from This PC", "\uE738", () => _ = RemoveLibraryAsync(place));
             remove.IsEnabled = !isCurrent;
@@ -390,8 +390,7 @@ public sealed partial class LibraryWindow
             await SwitchLibraryAsync(place);
         };
         var network = ActionPillButton("Add Network Library…", primary: false);
-        var networkMenu = Fade.Menu();
-        networkMenu.Placement = FlyoutPlacementMode.Bottom;
+        var networkMenu = new MenuFlyout { Placement = FlyoutPlacementMode.Bottom };
         networkMenu.Items.Add(Item("WebDAV Folder…", "\uE774", () => ShowNetworkLibraryForm("webdav")));
         networkMenu.Items.Add(Item("SMB Shared Folder…", "\uE8CE", () => ShowNetworkLibraryForm("smb")));
         networkMenu.Items.Add(Item("Komga Server…", "\uE968", () => ShowNetworkLibraryForm("komga")));
@@ -523,7 +522,7 @@ public sealed partial class LibraryWindow
 
     MenuFlyout LibrariesMenu()
     {
-        var menu = Fade.Menu();
+        var menu = new MenuFlyout();
         var all = new ToggleMenuFlyoutItem { Text = "All Libraries", IsChecked = settings.IsAllLibraries };
         all.Click += (_, _) => _ = SwitchToAllAsync();
         menu.Items.Add(all);
@@ -772,7 +771,7 @@ public sealed partial class LibraryWindow
 
     MenuFlyout BackupMenu(string folder, DataBackup.Manifest manifest)
     {
-        var menu = Fade.Menu();
+        var menu = new MenuFlyout();
         menu.Items.Add(Item("Restore…", "\uE777", () => _ = RestoreAsync(folder, manifest)));
         menu.Items.Add(Item("Show in File Explorer", "\uE838", () =>
         {

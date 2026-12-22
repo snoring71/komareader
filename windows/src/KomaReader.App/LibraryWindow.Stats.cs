@@ -688,7 +688,7 @@ public sealed partial class LibraryWindow
         Grid.SetColumn(right, 2);
         row.Children.Add(right);
 
-        var menu = Fade.Menu();
+        var menu = new MenuFlyout();
         var delete = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "\uE74D" } };
         delete.Click += async (_, _) =>
         {

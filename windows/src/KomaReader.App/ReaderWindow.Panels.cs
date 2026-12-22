@@ -468,7 +468,7 @@ public sealed partial class ReaderWindow
     MenuFlyout PageMenu(int page)
     {
         var table = book.Record?.PageTable;
-        var menu = Fade.Menu();
+        var menu = new MenuFlyout();
         void Add(string text, string glyph, Action<PageTable> edit)
         {
             var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
