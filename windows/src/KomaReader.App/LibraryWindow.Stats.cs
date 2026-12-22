@@ -91,13 +91,20 @@ public sealed partial class LibraryWindow
         Grid.SetRow(state.Scroll, 2);
         panel.Children.Add(state.Scroll);
         state.Scroll.Content = StatsText("Loading…", 14, secondary: true);
-        ShowModal(panel, 840);
+
+        // Usually loaded within a moment: the card then opens with its stats in it, rather than
+        // swapping them in while it fades in.
+        var loading = lib.LoadHistoryAsync();
+        await Task.WhenAny(loading, Task.Delay(250));
+        if (statsState != state) return;
+        var shown = !loading.IsCompleted;
+        if (shown) ShowModal(panel, 840);
 
         List<ReadingSession> sessions;
         Dictionary<string, string> names;
         try
         {
-            (sessions, names) = await lib.LoadHistoryAsync();
+            (sessions, names) = await loading;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -114,6 +121,7 @@ public sealed partial class LibraryWindow
         state.Stats = new ReadingStats(sessions, state.Authors);
         state.Loaded = true;
         RenderStats(state);
+        if (!shown) ShowModal(panel, 840);
         if (scrollTo > 0) state.Scroll.ChangeView(null, scrollTo, null, true);
     }
 

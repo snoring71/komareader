@@ -14,8 +14,11 @@ namespace KomaReader.App;
 public static class Fade
 {
     static readonly double Slowdown = double.TryParse(Environment.GetEnvironmentVariable("KOMAREADER_FADE_SLOWDOWN"), out var s) ? s : 1;
-    static readonly TimeSpan InTime = TimeSpan.FromMilliseconds(150 * Slowdown);
-    static readonly TimeSpan OutTime = TimeSpan.FromMilliseconds(120 * Slowdown);
+    static readonly TimeSpan InTime = TimeSpan.FromMilliseconds(250 * Slowdown);
+    static readonly TimeSpan OutTime = TimeSpan.FromMilliseconds(200 * Slowdown);
+
+    /// <summary>Elements waiting to start fading in.</summary>
+    static readonly HashSet<UIElement> entering = [];
 
     /// <summary>Popovers kept open while they fade out.</summary>
     static readonly HashSet<Flyout> closing = [];
@@ -24,23 +27,50 @@ public static class Fade
     public static readonly DependencyProperty IsOnProperty = DependencyProperty.RegisterAttached(
         "IsOn", typeof(bool), typeof(Fade), new PropertyMetadata(false, (d, e) =>
         {
-            if (d is FrameworkElement presenter && e.NewValue is true) presenter.Loaded += (_, _) => Play(presenter, 0, 1, InTime);
+            if (d is FrameworkElement presenter && e.NewValue is true) presenter.Loaded += (_, _) => PlayIn(presenter);
         }));
 
-    static void Play(UIElement element, float from, float to, TimeSpan duration)
+    /// <summary>
+    /// Fades the element in once its first frames are drawn, nearly invisible. Started right away, the
+    /// fade would be over before a full panel (or its frosted glass) first reaches the screen.
+    /// </summary>
+    static void PlayIn(UIElement element)
     {
         var visual = ElementCompositionPreview.GetElementVisual(element);
-        var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
+        visual.StopAnimation("Opacity");
+        visual.Opacity = 0.01f;
+        entering.Add(element);
+        var frames = 0;
+        void Tick(object? sender, object e)
+        {
+            if (++frames < 3) return;
+            CompositionTarget.Rendering -= Tick;
+            if (entering.Remove(element)) Play(element, 1, InTime);
+        }
+        CompositionTarget.Rendering += Tick;
+    }
+
+    static void PlayOut(UIElement element)
+    {
+        entering.Remove(element);
+        Play(element, 0, OutTime);
+    }
+
+    /// <summary>Fades evenly from the element's opacity now. (The default easing does most of the fade in its first frames.)</summary>
+    static void Play(UIElement element, float to, TimeSpan duration)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var compositor = visual.Compositor;
+        var animation = compositor.CreateScalarKeyFrameAnimation();
         animation.Duration = duration;
-        animation.InsertKeyFrame(0, from);
-        animation.InsertKeyFrame(1, to);
+        animation.InsertKeyFrame(1, to, compositor.CreateCubicBezierEasingFunction(new(0.37f, 0), new(0.63f, 1)));
         visual.StartAnimation("Opacity", animation);
     }
 
     static void After(UIElement element, Action action)
     {
         var timer = element.DispatcherQueue.CreateTimer();
-        timer.Interval = OutTime;
+        timer.Interval = OutTime + TimeSpan.FromMilliseconds(20);
         timer.IsRepeating = false;
         timer.Tick += (_, _) => action();
         timer.Start();
@@ -59,7 +89,7 @@ public static class Fade
             e.Cancel = true;
             closing.Add(flyout);
             presenter.IsHitTestVisible = false;
-            Play(presenter, 1, 0, OutTime);
+            PlayOut(presenter);
             After(presenter, () => { if (closing.Contains(flyout)) flyout.Hide(); });
         };
         flyout.Closed += (_, _) => closing.Remove(flyout);
@@ -92,7 +122,7 @@ public static class Fade
         if (IsShown(card)) return;
         card.IsHitTestVisible = true;
         card.Visibility = Visibility.Visible;
-        Play(card, 0, 1, InTime);
+        PlayIn(card);
     }
 
     /// <summary>Fades the card out, then hides it, unless it was shown again meanwhile.</summary>
@@ -100,7 +130,7 @@ public static class Fade
     {
         if (!IsShown(card)) return;
         card.IsHitTestVisible = false;
-        Play(card, 1, 0, OutTime);
+        PlayOut(card);
         After(card, () =>
         {
             if (card.IsHitTestVisible) return;
