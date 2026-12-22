@@ -56,7 +56,7 @@ Press ($X + 614) ($Y + 370); Snap; Esc; Snap            # Split Double Pages
 Press ($X + 712) ($Y + 120)
 Press ($X + 650) ($Y + 428); Snap                       # Black and White
 Press ($X + 450) ($Y + 106); Snap; Esc; Snap            # Scan
-Press ($X + 766) ($Y + 120); Snap; Esc                  # Book Settings
-[System.Windows.Forms.SendKeys]::SendWait("i"); Start-Sleep 1; Snap; Esc; Snap
+Press ($X + 766) ($Y + 120); Snap; Esc; Snap            # Book Settings
+[System.Windows.Forms.SendKeys]::SendWait("i"); Start-Sleep 1; Snap; Esc; Snap; Esc; Snap
 Sheet "reader"
 if ($app.HasExited) { throw "exited" }; Stop-Process -Id $app.Id -Force
