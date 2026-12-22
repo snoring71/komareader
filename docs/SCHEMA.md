@@ -280,6 +280,8 @@ Two devices may change the same record at the same time. When two copies differ
 1. For `metadata`, `online`, `tags`, `cover`, `flags`, `readerSettings`, `readerOptions`, `removed`, `progressReset`, `pageBookmarks`, `rating` and `pageTable`, keep whichever copy has the later `updatedAt`.
 2. For `progress`, keep every device key; for a key in both copies, keep the later `updatedAt`. Then drop entries no newer than `progressReset`.
 3. Write files atomically (write a temporary file, then rename over the original).
+   On Windows, write into the existing file instead, opened for this program only: iCloud for
+   Windows blocks a rename or replace while it is downloading the file.
 
 When opening a book, resume from the `progress` entry with the latest `updatedAt` (leaving out
 entries no newer than `progressReset`), unless that entry is unfinished and another device's

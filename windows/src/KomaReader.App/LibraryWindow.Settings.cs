@@ -806,6 +806,7 @@ public sealed partial class LibraryWindow
         var now = DateTimeOffset.Now;
         try
         {
+            await Library.FinishSavesAsync(TimeSpan.FromSeconds(10));
             await Task.Run(() =>
             {
                 Directory.CreateDirectory(folder);
@@ -903,6 +904,7 @@ public sealed partial class LibraryWindow
                 }
             });
             backupWorking = null;
+            Library.ForgetSaved();
             if (library is not null) await library.ReloadAsync(scanFolder: false);
             await ShowNotice("Restored", "The library now has the backup's data.");
         }

@@ -9,7 +9,7 @@ namespace KomaReader.Core;
 /// <c>library.json</c>, <c>tags.json</c>, <c>lists.json</c>, <c>books\&lt;bookId&gt;.json</c> and
 /// <c>covers\&lt;bookId&gt;[.custom].jpg</c>.
 ///
-/// Every write is merged with what is on disk and replaces the file in one step. iCloud for
+/// Every write is merged with what is on disk, in place (<see cref="SyncedFile"/>). iCloud for
 /// Windows does not keep conflict versions the way iPadOS does; when two copies of a file
 /// clash it may leave the other one beside it under another name ("tags 2.json"). Those
 /// copies are merged in and deleted whenever the folder is read.
@@ -68,7 +68,7 @@ public sealed partial class RecordStore
             var dir = Path.Combine(libraries, info.LibraryId);
             var store = new RecordStore(dir, info);
             var infoPath = Path.Combine(dir, "library.json");
-            if (!File.Exists(infoPath)) AtomicFile.Write(infoPath, info.Serialize());
+            if (!File.Exists(infoPath)) SyncedFile.Write(infoPath, info.Serialize());
             return store;
         }
 
@@ -138,11 +138,11 @@ public sealed partial class RecordStore
             {
                 merged = record.Merged(existing);
                 merged.Json["file"] = record.Json["file"]!.DeepClone();
-                if (!merged.SameAs(existing)) AtomicFile.Write(RecordPath(record.BookId), merged.Serialize());
+                if (!merged.SameAs(existing)) SyncedFile.Write(RecordPath(record.BookId), merged.Serialize());
             }
             else
             {
-                AtomicFile.Write(RecordPath(record.BookId), data);
+                SyncedFile.Write(RecordPath(record.BookId), data);
             }
             var theirs = record.Json["cover"];
             if (theirs is not null && SyncJson.DeepEquals(merged.Json["cover"], theirs)
@@ -165,7 +165,7 @@ public sealed partial class RecordStore
             var wins = name.EndsWith(".custom.jpg", StringComparison.Ordinal)
                 && theirCoverWon.Contains(name[..^".custom.jpg".Length]);
             if (File.Exists(target) && !wins) continue;
-            if (ReadBytes(path) is { } data) AtomicFile.Write(target, data);
+            if (ReadBytes(path) is { } data) SyncedFile.Write(target, data);
         }
     }
 
@@ -180,14 +180,21 @@ public sealed partial class RecordStore
     public BookRecord Write(BookRecord record)
     {
         var merged = record;
-        if (Read(record.BookId) is { } existing)
+        SyncedFile.Update(RecordPath(record.BookId), data =>
         {
-            merged = record.Merged(existing);
-            merged.Json["file"] = record.Json["file"]!.DeepClone();
-            // Nothing new: skip the write so iCloud has nothing to upload.
-            if (merged.SameAs(existing)) return existing;
-        }
-        AtomicFile.Write(RecordPath(record.BookId), merged.Serialize());
+            if (data is not null && BookRecord.Parse(data) is { } existing)
+            {
+                merged = record.Merged(existing);
+                merged.Json["file"] = record.Json["file"]!.DeepClone();
+                // Nothing new: skip the write so iCloud has nothing to upload.
+                if (merged.SameAs(existing))
+                {
+                    merged = existing;
+                    return null;
+                }
+            }
+            return merged.Serialize();
+        });
         lock (cacheLock) cache.Remove($"{record.BookId}.json");
         return merged;
     }
@@ -230,7 +237,12 @@ public sealed partial class RecordStore
                 if (cached.Record is not null) seen[name] = cached;
                 return;
             }
-            if (ReadBytes(path) is not { } data || BookRecord.Parse(data) is not { } record) return;
+            if (ReadBytes(path) is not { } data || BookRecord.Parse(data) is not { } record)
+            {
+                // iCloud has it locked: the copy read last time, until the next look.
+                if (cached.Record is not null) seen[name] = cached;
+                return;
+            }
             seen[name] = new CachedRecord(file.LastWriteTimeUtc, file.Length, record);
         });
         cloudOnly?.AddRange(skipped);
@@ -273,7 +285,7 @@ public sealed partial class RecordStore
             if (folded.Count == 0) { result.Add(keeper); continue; }
             BookRecord written;
             try { written = Write(merged); }
-            catch (IOException) { result.Add(keeper); result.AddRange(folded); continue; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { result.Add(keeper); result.AddRange(folded); continue; }
             foreach (var other in folded) RemoveFolded(other.BookId, keeper.BookId);
             result.Add(written);
         }
@@ -285,7 +297,7 @@ public sealed partial class RecordStore
         var custom = CoverPath(bookId, custom: true);
         var keeperCustom = CoverPath(keeperId, custom: true);
         if (File.Exists(custom) && !File.Exists(keeperCustom) && ReadBytes(custom) is { } data)
-            AtomicFile.Write(keeperCustom, data);
+            SyncedFile.Write(keeperCustom, data);
         foreach (var path in new[] { RecordPath(bookId), CoverPath(bookId), custom })
             TryDelete(path);
     }
@@ -299,7 +311,7 @@ public sealed partial class RecordStore
         DeleteCover(bookId, custom: true);
         DeleteCover(bookId, custom: false);
         var record = new BookRecord(bookId, file) { Removed = new Dated { UpdatedAt = date } };
-        AtomicFile.Write(RecordPath(bookId), record.Serialize());
+        SyncedFile.Write(RecordPath(bookId), record.Serialize());
     }
 
     // MARK: Covers
@@ -318,7 +330,7 @@ public sealed partial class RecordStore
         return null;
     }
 
-    public void WriteCover(byte[] jpeg, string bookId, bool custom = false) => AtomicFile.Write(CoverPath(bookId, custom), jpeg);
+    public void WriteCover(byte[] jpeg, string bookId, bool custom = false) => SyncedFile.Write(CoverPath(bookId, custom), jpeg);
 
     public void DeleteCover(string bookId, bool custom) => TryDelete(CoverPath(bookId, custom));
 
@@ -333,20 +345,32 @@ public sealed partial class RecordStore
     /// <summary>Reads the tag list, applies <paramref name="change"/> and writes it back.</summary>
     public TagList UpdateTagList(Action<TagList> change)
     {
-        var list = ReadTagList();
-        change(list);
-        AtomicFile.Write(TagListPath, list.Serialize());
-        return list;
+        ReadTagList();
+        return UpdateKeyed(TagListPath, d => TagList.Parse(d), () => new TagList(), change);
     }
 
     public LibraryLists ReadLists() => ReadKeyed(ListsPath, d => LibraryLists.Parse(d), () => new LibraryLists());
 
     public LibraryLists UpdateLists(Action<LibraryLists> change)
     {
-        var lists = ReadLists();
-        change(lists);
-        AtomicFile.Write(ListsPath, lists.Serialize());
-        return lists;
+        ReadLists();
+        return UpdateKeyed(ListsPath, d => LibraryLists.Parse(d), () => new LibraryLists(), change);
+    }
+
+    /// <summary>
+    /// Changes a file as it is on disk at that moment. (Read before and written after, a file
+    /// iCloud had locked for the read would be taken for empty, and everything in it lost.)
+    /// </summary>
+    static T UpdateKeyed<T>(string path, Func<byte[], T?> parse, Func<T> empty, Action<T> change) where T : KeyedFile<T>
+    {
+        T? result = null;
+        SyncedFile.Update(path, data =>
+        {
+            result = (data is null ? null : parse(data)) ?? empty();
+            change(result);
+            return result.Serialize();
+        });
+        return result!;
     }
 
     /// <summary>Reads <c>settings.json</c> under the data root, with conflict copies folded in.</summary>
@@ -361,10 +385,15 @@ public sealed partial class RecordStore
     public static SyncedSettings WriteSettings(string dataRoot, SyncedSettings changes)
     {
         var path = Path.Combine(dataRoot, SyncedSettings.FileName);
-        var existing = ReadSettings(dataRoot);
-        var merged = (existing ?? new SyncedSettings()).Merged(changes);
-        if (existing is null || !merged.SameAs(existing)) AtomicFile.Write(path, merged.Serialize());
-        return merged;
+        ReadSettings(dataRoot);
+        SyncedSettings? merged = null;
+        SyncedFile.Update(path, data =>
+        {
+            var existing = data is null ? null : SyncedSettings.Parse(data);
+            merged = (existing ?? new SyncedSettings()).Merged(changes);
+            return existing is null || !merged.SameAs(existing) ? merged.Serialize() : null;
+        });
+        return merged!;
     }
 
     static T ReadKeyed<T>(string path, Func<byte[], T?> parse, Func<T> empty) where T : KeyedFile<T>
@@ -378,7 +407,11 @@ public sealed partial class RecordStore
             if (ReadBytes(copy) is { } d && parse(d) is { } other) merged = merged is null ? other : merged.Merged(other);
         }
         if (merged is null) return empty();
-        AtomicFile.Write(path, merged.Serialize());
+        SyncedFile.Update(path, data =>
+        {
+            if (data is not null && parse(data) is { } now) merged = now.Merged(merged);
+            return merged.Serialize();
+        });
         foreach (var copy in copies) TryDelete(copy);
         return merged;
     }
@@ -401,12 +434,15 @@ public sealed partial class RecordStore
             if (ReadBytes(path) is not { } data || BookRecord.Parse(data) is not { } copy) continue;
             try
             {
-                var existing = Read(copy.BookId);
-                var merged = existing is null ? copy : existing.Merged(copy);
-                if (existing is null || !merged.SameAs(existing)) AtomicFile.Write(RecordPath(copy.BookId), merged.Serialize());
+                SyncedFile.Update(RecordPath(copy.BookId), current =>
+                {
+                    var existing = current is null ? null : BookRecord.Parse(current);
+                    var merged = existing is null ? copy : existing.Merged(copy);
+                    return existing is null || !merged.SameAs(existing) ? merged.Serialize() : null;
+                });
                 TryDelete(path);
             }
-            catch (IOException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -427,14 +463,7 @@ public sealed partial class RecordStore
     static IEnumerable<string> JsonFiles(string dir) =>
         Directory.Exists(dir) ? Directory.EnumerateFiles(dir, "*.json") : [];
 
-    internal static byte[]? ReadBytes(string path)
-    {
-        try { return File.ReadAllBytes(path); }
-        catch (FileNotFoundException) { return null; }
-        catch (DirectoryNotFoundException) { return null; }
-        catch (IOException) { return null; }
-        catch (UnauthorizedAccessException) { return null; }
-    }
+    internal static byte[]? ReadBytes(string path) => SyncedFile.Read(path);
 
     static void TryDelete(string path)
     {
@@ -444,7 +473,8 @@ public sealed partial class RecordStore
     }
 }
 
-/// <summary>Writes a file in one step, so a sync engine or another app never sees half of it.</summary>
+/// <summary>Writes a file in one step, so a sync engine or another app never sees half of it.
+/// Files in the synced data folder are written with <see cref="SyncedFile"/> instead: iCloud can refuse the swap.</summary>
 public static class AtomicFile
 {
     public static void Write(string path, byte[] data)
@@ -460,8 +490,7 @@ public static class AtomicFile
         File.WriteAllBytes(temp, data);
         try
         {
-            // iCloud for Windows holds a file for a moment while it uploads it, and the swap is then
-            // refused ("Access to the path is denied"), as when reader settings change quickly.
+            // Another program (a virus scanner, say) may hold the file for a moment.
             // Try again for a little under a second before giving up.
             for (var attempt = 0; ; attempt++)
             {
@@ -470,7 +499,7 @@ public static class AtomicFile
                     Swap(temp, path);
                     return;
                 }
-                catch (Exception e) when (attempt < RetryDelays.Length && e is IOException or UnauthorizedAccessException)
+                catch (Exception e) when (attempt < RetryDelays.Length && (e is IOException or UnauthorizedAccessException))
                 {
                     Thread.Sleep(RetryDelays[attempt]);
                 }

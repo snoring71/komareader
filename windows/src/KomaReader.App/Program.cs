@@ -15,6 +15,8 @@ public static class Program
             SynchronizationContext.SetSynchronizationContext(context);
             _ = new App();
         });
+        // The last window closed: give iCloud's folder a moment to take the last changes.
+        Task.Run(() => Library.FinishSavesAsync(TimeSpan.FromSeconds(3))).Wait();
     }
 }
 

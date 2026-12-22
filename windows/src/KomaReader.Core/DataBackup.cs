@@ -200,7 +200,7 @@ public static class DataBackup
             foreach (var name in new[] { "tags.json", "lists.json" })
             {
                 var path = Path.Combine(dir, name);
-                if (File.Exists(path)) AtomicFile.Write(Path.Combine(store.Root, name), File.ReadAllBytes(path));
+                if (File.Exists(path)) SyncedFile.Write(Path.Combine(store.Root, name), File.ReadAllBytes(path));
             }
             var booksDir = Path.Combine(dir, "books");
             if (!Directory.Exists(booksDir)) continue;
@@ -212,7 +212,7 @@ public static class DataBackup
                 var restored = current is null ? backup : Restoring(current, backup, date);
                 if (current is null || !SyncJson.DeepEquals(restored.Json, current.Json))
                 {
-                    AtomicFile.Write(store.RecordPath(backup.BookId), restored.Serialize());
+                    SyncedFile.Write(store.RecordPath(backup.BookId), restored.Serialize());
                     changed++;
                 }
                 // The edited cover goes with the cover edit.
@@ -305,7 +305,7 @@ public static class DataBackup
                 var merged = current is null ? backup : MergedHistory(current, backup);
                 if (current is not null && SyncJson.DeepEquals(merged, current)) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                AtomicFile.Write(target, SyncJson.Serialize(merged));
+                SyncedFile.Write(target, SyncJson.Serialize(merged));
             }
         }
     }
