@@ -822,7 +822,11 @@ final class ScreenshotTests: XCTestCase {
                 sleep(2)
             }
             if round == 3 {
-                page.swipeUp(velocity: .fast)
+                // The cover shows for a moment, then gives way to the page.
+                XCTAssertTrue(app.descendants(matching: .any)["reader-cover-intro"].firstMatch.waitForNonExistence(timeout: 15), "The cover stayed")
+                sleep(2)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
             } else {
                 middle.tap()
                 XCTAssertTrue(close.waitForExistence(timeout: 5), "No close button (round \(round))")

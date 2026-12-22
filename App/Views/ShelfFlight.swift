@@ -111,6 +111,10 @@ final class ShelfFlight {
         let card = CoverCard(image: intro.fullSize ?? intro.image)
         // The tile's cover as it looks on the shelf, badge and all, fading to the plain cover.
         if let picture = window.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero) {
+            // Without the library's background in its corners, which grow with it.
+            picture.clipsToBounds = true
+            picture.layer.cornerRadius = tileRadius
+            picture.layer.cornerCurve = .continuous
             card.setOverlay(picture)
         }
         if CoverIntro.isEnabled {
@@ -129,7 +133,7 @@ final class ShelfFlight {
         UIView.animate(withDuration: 0.2) { card.overlay?.alpha = 0 }
         // It turns into the reader's book on the way, spine, shadows and all, so nothing is
         // left to change when it lands.
-        UIView.animate(withDuration: 0.3, delay: 0.1, options: .curveEaseInOut) { card.book?.alpha = 1 }
+        UIView.animate(withDuration: 0.36, delay: 0, options: .curveEaseInOut) { card.book?.alpha = 1 }
         await fly(card, to: target, cornerRadius: CoverIntro.isEnabled && tileRadius > 0 ? 8 : 0, shadow: CoverIntro.isEnabled ? 0 : 0.45)
         return true
     }
@@ -379,7 +383,12 @@ final class ShelfFlight {
         let view = host.view!
         view.backgroundColor = .clear
         view.frame = CGRect(origin: .zero, size: size)
-        return view
+        // The hosting view fades each layer by itself, shadows through cover; a plain view
+        // fades them as one.
+        let group = UIView(frame: view.frame)
+        group.layer.allowsGroupOpacity = true
+        group.addSubview(view)
+        return group
     }
 
     private static func fitted(_ shape: CGSize, in screen: CGSize) -> CGRect {

@@ -77,6 +77,8 @@ struct CoverBook: View {
             // A tight contact shadow and a wide, soft one below, so the book sits on the surface.
             .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 2)
             .shadow(color: .black.opacity(0.45), radius: 34, x: 0, y: 22)
+            // Fades as one picture: its shadows would show through a half-faded cover, darkening it.
+            .compositingGroup()
             .task {
                 guard intro.fullSize == nil, let url = intro.fullSizeURL,
                       let image = await CoverIntro.loadFullSize(url: url, key: intro.fullSizeKey), !Task.isCancelled else { return }
