@@ -398,7 +398,7 @@ struct ReaderScreen: View {
         if let page = state.swipedPage {
             departure = .swipedPage(page)
         } else if showingCover, let cover {
-            departure = .cover(cover, lift: coverLift)
+            departure = .cover(cover, rightToLeft: state.rightToLeft, lift: coverLift)
         } else {
             departure = .page
         }

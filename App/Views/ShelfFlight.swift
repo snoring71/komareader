@@ -15,7 +15,8 @@ import UIKit
 ///   does the reader appear, beneath the stage, and then the stage goes.
 /// - Closing: a still picture of the reader covers the screen and the reader goes at once,
 ///   beneath it. The library takes in the new progress and lays itself out unseen. When it has
-///   come to rest, the picture shrinks onto the book's tile, wherever that is now.
+///   come to rest, the picture shrinks onto the book's tile, wherever that is now. A page
+///   that was swiped up sets off towards the tile at once, so it never stops in between.
 @MainActor
 final class ShelfFlight {
     static let shared = ShelfFlight()
@@ -35,7 +36,7 @@ final class ShelfFlight {
         /// On a page.
         case page
         /// On the book's cover, moved up by `lift` (negative) if it was swiped.
-        case cover(CoverIntro, lift: CGFloat)
+        case cover(CoverIntro, rightToLeft: Bool, lift: CGFloat)
         /// The page was swiped up: it goes on from where the finger left it.
         case swipedPage(SwipedPage)
     }
@@ -45,6 +46,8 @@ final class ShelfFlight {
         let picture: UIView
         /// Where it is in the window.
         let rect: CGRect
+        /// How fast it was moving up, in points a second.
+        let speed: CGFloat
         /// The reader's background behind it.
         let background: UIColor
     }
@@ -87,7 +90,7 @@ final class ShelfFlight {
     /// Lifts the cover off its tile and flies it to where the reader will show it. Returns once
     /// it hides the library; `land` then presents the reader. False when there is nothing to
     /// fly: open the usual way.
-    func lift(from tile: Tile, intro: CoverIntro?) async -> Bool {
+    func lift(from tile: Tile, intro: CoverIntro?, rightToLeft: Bool) async -> Bool {
         takeOff = nil
         guard Self.isEnabled, !UIAccessibility.isReduceMotionEnabled, stage == nil, let intro,
               let registry = tile.registry, let window = registry.host?.window,
@@ -101,12 +104,20 @@ final class ShelfFlight {
         backdrop.alpha = 0
         stage.addSubview(backdrop)
 
-        let card = CoverCard(image: intro.image)
+        let target = CoverIntro.isEnabled
+            ? CoverIntroView.coverRect(for: intro.image.size, in: screen.size)
+            : Self.fitted(intro.image.size, in: screen.size)
+        let tileRadius = registry.entries[tile.id]?.cornerRadius ?? 0
+        let card = CoverCard(image: intro.fullSize ?? intro.image)
         // The tile's cover as it looks on the shelf, badge and all, fading to the plain cover.
         if let picture = window.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero) {
             card.setOverlay(picture)
         }
-        card.place(in: rect, cornerRadius: registry.entries[tile.id]?.cornerRadius ?? 0)
+        if CoverIntro.isEnabled {
+            card.setBook(Self.book(intro, rightToLeft: rightToLeft, roundedCorners: tileRadius > 0, size: target.size))
+            card.book?.alpha = 0
+        }
+        card.place(in: rect, cornerRadius: tileRadius)
         stage.addSubview(card)
         window.addSubview(stage)
         self.stage = stage
@@ -114,12 +125,12 @@ final class ShelfFlight {
         // Away with the search field's keyboard, as when any full-screen view opens.
         window.endEditing(true)
 
-        let target = CoverIntro.isEnabled
-            ? CoverIntroView.coverRect(for: intro.image.size, in: screen.size)
-            : Self.fitted(intro.image.size, in: screen.size)
         UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseOut) { backdrop.alpha = 1 }
         UIView.animate(withDuration: 0.2) { card.overlay?.alpha = 0 }
-        await fly(card, to: target, cornerRadius: CoverIntro.isEnabled ? 8 : 0, shadow: 0.45)
+        // It turns into the reader's book on the way, spine, shadows and all, so nothing is
+        // left to change when it lands.
+        UIView.animate(withDuration: 0.3, delay: 0.1, options: .curveEaseInOut) { card.book?.alpha = 1 }
+        await fly(card, to: target, cornerRadius: CoverIntro.isEnabled && tileRadius > 0 ? 8 : 0, shadow: CoverIntro.isEnabled ? 0 : 0.45)
         return true
     }
 
@@ -163,19 +174,27 @@ final class ShelfFlight {
         picture.frame = screen
 
         let stage = FlightStage(frame: screen)
-        let card = CoverCard(image: cover)
+        // Holds the card, so one that was swiped can drift while the library settles.
+        let carrier = UIView(frame: screen)
+        var card = CoverCard(image: cover)
         var backdrop: UIView?
+        // Where a swiped page or cover is, and its speed.
+        var swiped: (rect: CGRect, speed: CGFloat)?
         switch departure {
         case .page:
             stage.addSubview(picture)
-        case .cover(let intro, let lift):
+        case .cover(let intro, let rightToLeft, let lift):
             let background = Self.introBackground(intro.color, size: screen.size)
             stage.addSubview(background)
-            let rect = CoverIntroView.coverRect(for: cover.size, in: screen.size)
-            card.place(in: CoverIntroView.lifted(rect, by: lift, in: screen.size), cornerRadius: 8)
-            card.layer.shadowOpacity = 0.45
-            stage.addSubview(card)
-            stage.addSubview(picture)
+            let rounded = (takeOff.tile.registry?.entries[takeOff.tile.id]?.cornerRadius ?? 0) > 0
+            let rect = CoverIntroView.coverRect(for: intro.image.size, in: screen.size)
+            let lifted = CoverIntroView.lifted(rect, by: lift, in: screen.size)
+            card = CoverCard(image: intro.fullSize ?? intro.image)
+            card.setBook(Self.book(intro, rightToLeft: rightToLeft, roundedCorners: rounded, size: rect.size))
+            card.place(in: lifted, cornerRadius: rounded ? 8 : 0)
+            carrier.addSubview(card)
+            stage.addSubview(carrier)
+            if lift < 0 { swiped = (lifted, 0) } else { stage.addSubview(picture) }
             backdrop = background
         case .swipedPage(let page):
             let background = UIView(frame: screen)
@@ -183,7 +202,9 @@ final class ShelfFlight {
             stage.addSubview(background)
             card.setOverlay(page.picture)
             card.place(in: page.rect, cornerRadius: 0)
-            stage.addSubview(card)
+            carrier.addSubview(card)
+            stage.addSubview(carrier)
+            swiped = (page.rect, page.speed)
             backdrop = background
         }
         window.addSubview(stage)
@@ -192,6 +213,11 @@ final class ShelfFlight {
         // On the cover, the controls fade away in the picture while the library settles; the
         // cover beneath it is in the same place.
         if case .cover = departure { UIView.animate(withDuration: 0.12) { picture.alpha = 0 } }
+        if let swiped {
+            Self.drift(carrier, from: swiped.rect, towards: takeOff.rect, speed: swiped.speed)
+            // On its way before the reader goes, which keeps the app too busy to start it.
+            await Self.pause(0.02)
+        }
         Self.withoutSliding(dismiss)
         await settle(takeOff, window: window)
         UIView.setAnimationsEnabled(true)
@@ -214,14 +240,19 @@ final class ShelfFlight {
         case .page:
             card.setOverlay(picture)
             card.place(in: screen, cornerRadius: 0)
-            stage.addSubview(card)
+            carrier.addSubview(card)
+            stage.addSubview(carrier)
             UIView.animate(withDuration: 0.26, delay: 0.04, options: .curveEaseInOut) { picture.alpha = 0 }
         case .cover:
-            break
+            UIView.animate(withDuration: 0.26, delay: 0.04, options: .curveEaseInOut) { card.book?.alpha = 0 }
         case .swipedPage(let page):
             UIView.animate(withDuration: 0.26, delay: 0.04, options: .curveEaseInOut) { page.picture.alpha = 0 }
         }
         UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseOut) { backdrop?.alpha = 0 }
+        // The drift runs out as the flight takes over.
+        UIView.animate(withDuration: Self.flight, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0, options: .beginFromCurrentState) {
+            carrier.transform = .identity
+        }
         await fly(card, to: home, cornerRadius: registry.entries[id]?.cornerRadius ?? 0, shadow: 0.3)
         await clearStage(fade: 0.15)
     }
@@ -280,6 +311,24 @@ final class ShelfFlight {
 
     // MARK: Pieces
 
+    /// Keeps a swiped page moving, from where the finger left it part of the way to its tile,
+    /// slowing down: the library is ready before it stops. Core Animation runs it, so it goes
+    /// on however busy the app is.
+    private static func drift(_ carrier: UIView, from rect: CGRect, towards tile: CGRect, speed: CGFloat) {
+        let part: CGFloat = 0.35
+        let scale = 1 + (tile.width / max(rect.width, 1) - 1) * part
+        let end = CGPoint(x: rect.midX + (tile.midX - rect.midX) * part, y: rect.midY + (tile.midY - rect.midY) * part)
+        // The carrier fills the screen and scales about its middle.
+        let move = CGPoint(x: end.x - carrier.bounds.midX - scale * (rect.midX - carrier.bounds.midX),
+                           y: end.y - carrier.bounds.midY - scale * (rect.midY - carrier.bounds.midY))
+        // A quick swipe towards the tile carries on; the spring wants its speed as a share of the way.
+        let up = rect.midY - end.y
+        let push = up > 40 ? min(max(speed / up, 0), 6) : 0
+        UIView.animate(withDuration: 0.8, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: push) {
+            carrier.transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: move.x, ty: move.y)
+        }
+    }
+
     private func fly(_ card: CoverCard, to rect: CGRect, cornerRadius: CGFloat, shadow: Float) async {
         let animator = UIViewPropertyAnimator(duration: Self.flight, dampingRatio: 1) {
             card.place(in: rect, cornerRadius: cornerRadius)
@@ -323,6 +372,16 @@ final class ShelfFlight {
         return view
     }
 
+    /// The cover as the reader shows it, at the size it has there.
+    private static func book(_ intro: CoverIntro, rightToLeft: Bool, roundedCorners: Bool, size: CGSize) -> UIView {
+        let host = UIHostingController(rootView: CoverBook(intro: intro, rightToLeft: rightToLeft, roundedCorners: roundedCorners))
+        host.safeAreaRegions = []
+        let view = host.view!
+        view.backgroundColor = .clear
+        view.frame = CGRect(origin: .zero, size: size)
+        return view
+    }
+
     private static func fitted(_ shape: CGSize, in screen: CGSize) -> CGRect {
         guard shape.width > 0, shape.height > 0 else { return CGRect(origin: .zero, size: screen) }
         let scale = min(screen.width / shape.width, screen.height / shape.height)
@@ -351,16 +410,20 @@ private final class FlightStage: UIView {
 }
 
 /// The flying cover: the image filling a rounded card with a shadow, cropped as on the shelf,
-/// with a picture over it that fades (the tile as it was, or the page being closed).
+/// with a picture over it that fades (the tile as it was, or the page being closed). It can
+/// also hold the reader's book, which fades in or out as it flies.
 private final class CoverCard: UIView {
     private let clip = UIView()
     private let imageView: UIImageView
     private(set) var overlay: UIView?
+    private(set) var book: UIView?
 
     init(image: UIImage) {
         imageView = UIImageView(image: image)
         super.init(frame: .zero)
         imageView.contentMode = .scaleAspectFill
+        // A full-size cover on a small tile, without shimmering.
+        imageView.layer.minificationFilter = .trilinear
         imageView.accessibilityIgnoresInvertColors = true
         clip.clipsToBounds = true
         clip.layer.cornerCurve = .continuous
@@ -380,17 +443,24 @@ private final class CoverCard: UIView {
         clip.addSubview(view)
     }
 
+    /// Outside the clip, which would cut off its shadows.
+    func setBook(_ view: UIView) {
+        book = view
+        addSubview(view)
+    }
+
     /// Moves the card and all in it; inside an animation, they move together.
     func place(in rect: CGRect, cornerRadius: CGFloat) {
         frame = rect
         clip.frame = bounds
         clip.layer.cornerRadius = cornerRadius
         imageView.frame = clip.bounds
-        if let overlay, overlay.bounds.width > 0, overlay.bounds.height > 0 {
-            // Filled and cropped like the image: scaled, never squeezed.
-            let scale = max(rect.width / overlay.bounds.width, rect.height / overlay.bounds.height)
-            overlay.center = CGPoint(x: rect.width / 2, y: rect.height / 2)
-            overlay.transform = CGAffineTransform(scaleX: scale, y: scale)
+        // Filled and cropped like the image: scaled, never squeezed.
+        for view in [overlay, book] {
+            guard let view, view.bounds.width > 0, view.bounds.height > 0 else { continue }
+            let scale = max(rect.width / view.bounds.width, rect.height / view.bounds.height)
+            view.center = CGPoint(x: rect.width / 2, y: rect.height / 2)
+            view.transform = CGAffineTransform(scaleX: scale, y: scale)
         }
     }
 }

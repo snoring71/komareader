@@ -826,7 +826,7 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
         case .ended:
             let velocity = gesture.velocity(in: view).y
             if lift < -140 || (velocity < -900 && lift < -30) {
-                if let page = swipedPage() {
+                if let page = swipedPage(speed: -velocity) {
                     onSwipeUp?(page)
                     return
                 }
@@ -877,12 +877,12 @@ final class SpreadViewController: UIViewController, UIScrollViewDelegate, UIGest
 
     /// A picture of the pages where the finger left them; nil if the book has no cover in the
     /// library to go back to.
-    private func swipedPage() -> ShelfFlight.SwipedPage? {
+    private func swipedPage(speed: CGFloat) -> ShelfFlight.SwipedPage? {
         guard ShelfFlight.shared.canGoHome else { return nil }
         let pages = imageViews.reduce(CGRect.null) { $0.union($1.convert($1.bounds, to: view)) }.intersection(view.bounds)
         guard !pages.isNull, !pages.isEmpty,
               let picture = view.resizableSnapshotView(from: pages, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
-        return .init(picture: picture, rect: view.convert(pages, to: nil),
+        return .init(picture: picture, rect: view.convert(pages, to: nil), speed: speed,
                      background: parent?.view.backgroundColor ?? view.backgroundColor ?? .black)
     }
 

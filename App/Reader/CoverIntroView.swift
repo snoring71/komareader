@@ -7,8 +7,10 @@ struct CoverIntro {
     let image: UIImage
     /// The cover's average colour, for the background.
     let color: UIColor
-    /// The full-size cover, swapped in once it has been read.
+    /// The full-size cover, which takes over from the thumbnail once it has been read.
     let fullSizeURL: URL?
+    /// Names this version of the cover, so an edited one is read again.
+    let fullSizeKey: String
     /// A book opened for the first time: the cover stays until the reader moves on to page 1.
     /// Otherwise it shows for a moment while the pages load, then gives way to them.
     let waits: Bool
@@ -16,6 +18,72 @@ struct CoverIntro {
     /// Settings › Reading › Show Cover First.
     static let settingKey = "showCoverIntro"
     static var isEnabled: Bool { UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true }
+
+    /// Full-size covers already read, so a cover shown again (or the same cover shown in two
+    /// places) starts sharp.
+    @MainActor private static let fullSizes = NSCache<NSString, UIImage>()
+
+    @MainActor var fullSize: UIImage? { Self.fullSizes.object(forKey: fullSizeKey as NSString) }
+
+    /// Reads the full-size cover, if it hasn't been read yet.
+    @MainActor static func loadFullSize(url: URL, key: String) async -> UIImage? {
+        if let known = fullSizes.object(forKey: key as NSString) { return known }
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return nil }
+            return image.preparingForDisplay() ?? image
+        }.value
+        if let image { fullSizes.setObject(image, forKey: key as NSString) }
+        return image
+    }
+}
+
+/// The cover as a book: its spine, corners and shadows. The reader shows it, and so does the
+/// cover flying to and from the shelf (#127), so one takes over from the other unseen.
+struct CoverBook: View {
+    let intro: CoverIntro
+    let rightToLeft: Bool
+    let roundedCorners: Bool
+    @State private var fullSize: UIImage?
+    @State private var sharp = false
+
+    var body: some View {
+        let radius = roundedCorners ? 8.0 : 0
+        // Read already: sharp from the first frame. Otherwise it fades in over the thumbnail.
+        let known = fullSize == nil ? intro.fullSize : nil
+        Image(uiImage: known ?? intro.image)
+            .resizable()
+            .interpolation(.high)
+            .overlay {
+                if let fullSize {
+                    Image(uiImage: fullSize)
+                        .resizable()
+                        .interpolation(.high)
+                        .opacity(sharp ? 1 : 0)
+                }
+            }
+            .overlay {
+                // The spine: a fold of light and shade along the bound edge.
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.28), location: 0),
+                    .init(color: .white.opacity(0.18), location: 0.018),
+                    .init(color: .black.opacity(0.12), location: 0.045),
+                    .init(color: .clear, location: 0.09),
+                ], startPoint: rightToLeft ? .trailing : .leading, endPoint: rightToLeft ? .leading : .trailing)
+            }
+            .clipShape(UnevenRoundedRectangle(
+                topLeadingRadius: rightToLeft ? radius : 2, bottomLeadingRadius: rightToLeft ? radius : 2,
+                bottomTrailingRadius: rightToLeft ? 2 : radius, topTrailingRadius: rightToLeft ? 2 : radius,
+                style: .continuous))
+            // A tight contact shadow and a wide, soft one below, so the book sits on the surface.
+            .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 2)
+            .shadow(color: .black.opacity(0.45), radius: 34, x: 0, y: 22)
+            .task {
+                guard intro.fullSize == nil, let url = intro.fullSizeURL,
+                      let image = await CoverIntro.loadFullSize(url: url, key: intro.fullSizeKey), !Task.isCancelled else { return }
+                fullSize = image
+                withAnimation(.easeInOut(duration: 0.3)) { sharp = true }
+            }
+    }
 }
 
 struct CoverIntroView: View {
@@ -32,10 +100,6 @@ struct CoverIntroView: View {
     var identifier = "reader-cover-intro"
 
     @Environment(\.coverStyle) private var coverStyle
-    @State private var fullSize: UIImage?
-    /// Full-size covers already read, so a cover shown again (or the same cover shown in two
-    /// places) starts sharp instead of switching from the thumbnail a moment later.
-    private static let fullSizes = NSCache<NSURL, UIImage>()
     @State private var offset: CGSize = .zero
     @State private var leaving = false
 
@@ -60,7 +124,6 @@ struct CoverIntroView: View {
         .accessibilityHint(waits ? "Swipe to start reading" : "")
         .accessibilityAction(named: "Start Reading") { onForward() }
         .accessibilityIdentifier(identifier)
-        .task { await loadFullSize() }
     }
 
     private static func scale(lifted: CGFloat) -> CGFloat { lifted < 0 ? 1 + lifted / 2000 : 1 }
@@ -80,33 +143,16 @@ struct CoverIntroView: View {
         let aspect = image.height > 0 ? image.width / image.height : 2.0 / 3.0
         let height = min(size.height * 0.84, size.width * 0.84 / aspect)
         let width = height * aspect
-        return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+        // Whole margins: between pixels, the flying cover and this one would not quite match.
+        let x = ((size.width - width) / 2).rounded(), y = ((size.height - height) / 2).rounded()
+        return CGRect(x: x, y: y, width: size.width - 2 * x, height: size.height - 2 * y)
     }
 
     private func cover(in size: CGSize) -> some View {
-        let image = fullSize ?? intro.fullSizeURL.flatMap { Self.fullSizes.object(forKey: $0 as NSURL) } ?? intro.image
-        let rect = Self.coverRect(for: image.size, in: size)
-        let radius = coverStyle.roundedCorners ? 8.0 : 0
-        return Image(uiImage: image)
-            .resizable()
-            .interpolation(.high)
+        // The thumbnail's shape throughout, so the cover stays put when the full-size one comes.
+        let rect = Self.coverRect(for: intro.image.size, in: size)
+        return CoverBook(intro: intro, rightToLeft: rightToLeft, roundedCorners: coverStyle.roundedCorners)
             .frame(width: rect.width, height: rect.height)
-            .overlay {
-                // The spine: a fold of light and shade along the bound edge.
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.28), location: 0),
-                    .init(color: .white.opacity(0.18), location: 0.018),
-                    .init(color: .black.opacity(0.12), location: 0.045),
-                    .init(color: .clear, location: 0.09),
-                ], startPoint: rightToLeft ? .trailing : .leading, endPoint: rightToLeft ? .leading : .trailing)
-            }
-            .clipShape(UnevenRoundedRectangle(
-                topLeadingRadius: rightToLeft ? radius : 2, bottomLeadingRadius: rightToLeft ? radius : 2,
-                bottomTrailingRadius: rightToLeft ? 2 : radius, topTrailingRadius: rightToLeft ? 2 : radius,
-                style: .continuous))
-            // A tight contact shadow and a wide, soft one below, so the book sits on the surface.
-            .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 2)
-            .shadow(color: .black.opacity(0.45), radius: 34, x: 0, y: 22)
     }
 
     private func drag(width: CGFloat) -> some Gesture {
@@ -166,17 +212,6 @@ struct CoverIntroView: View {
             try? await Task.sleep(for: .milliseconds(230))
             onForward()
         }
-    }
-
-    private func loadFullSize() async {
-        guard let url = intro.fullSizeURL, Self.fullSizes.object(forKey: url as NSURL) == nil else { return }
-        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-            guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return nil }
-            return image.preparingForDisplay() ?? image
-        }.value
-        guard let image else { return }
-        Self.fullSizes.setObject(image, forKey: url as NSURL)
-        if !Task.isCancelled { fullSize = image }
     }
 }
 
