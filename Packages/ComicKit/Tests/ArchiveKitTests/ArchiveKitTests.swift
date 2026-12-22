@@ -194,6 +194,53 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: page.path))
     }
 
+    /// The books opened longest ago go first, and only as many as needed.
+    @Test func trimsOldestUnpackedBooks() throws {
+        let cache = try tempDir()
+        let fm = FileManager.default
+        for (index, name) in ["old", "middle", "new"].enumerated() {
+            let folder = cache.appendingPathComponent(name, isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(repeating: 1, count: 1000).write(to: folder.appendingPathComponent("00000.jpg"))
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(index + 1) * 1000)], ofItemAtPath: folder.path)
+        }
+        PageCache.trim(cache, limit: 3000)
+        #expect(try fm.contentsOfDirectory(atPath: cache.path).count == 3)
+        PageCache.trim(cache, limit: 2000)
+        #expect(try Set(fm.contentsOfDirectory(atPath: cache.path)) == ["middle", "new"])
+    }
+
+    /// An open book keeps its pages however full the cache is; once closed, they can go.
+    @Test func trimKeepsOpenBooks() async throws {
+        let cache = try tempDir()
+        // A copy with its own name: other tests may have the same fixture open meanwhile.
+        let url = try tempDir().appendingPathComponent("\(UUID().uuidString).cbz")
+        try FileManager.default.copyItem(at: try fixture("sample.cbz"), to: url)
+        let use: PageCache.Use
+        do {
+            let source = try ArchiveBookSource(url: url, cacheRoot: cache)
+            var page = try await source.pageURL(at: 0)
+            for index in 1..<source.pageCount { page = try await source.pageURL(at: index) }
+            PageCache.trim(cache, limit: 0)
+            #expect(FileManager.default.fileExists(atPath: page.path))
+            use = PageCache.Use(page.deletingLastPathComponent().lastPathComponent)
+        }
+        PageCache.trim(cache, limit: 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: cache.path).count == 1)
+        withExtendedLifetime(use) {}
+    }
+
+    @Test func trimRemovesClosedBooks() throws {
+        let cache = try tempDir()
+        let folder = cache.appendingPathComponent("closed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 1000).write(to: folder.appendingPathComponent("00000.jpg"))
+        do { withExtendedLifetime(PageCache.Use(folder.lastPathComponent)) { PageCache.trim(cache, limit: 0) } }
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        PageCache.trim(cache, limit: 0)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
     /// RAR and 7z books are unpacked while they are listed: every page is there as soon as the
     /// book opens, in reading order, with no second pass.
     @Test func unpacksWhileListing() async throws {
