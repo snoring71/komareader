@@ -267,7 +267,15 @@ struct LibraryGridView: View {
     }
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: size, maximum: size * 1.35), spacing: 16, alignment: .top)]
+        Self.columns(coverSize: size, spacing: 16)
+    }
+
+    /// The columns of a library grid. On an iPad covers grow only so far, and a grid with few
+    /// columns sits in the middle. On an iPhone the columns always fill the width, so the first
+    /// cover lines up with the section headings and both sides have the same margin.
+    static func columns(coverSize: Double, spacing: CGFloat) -> [GridItem] {
+        let widest: CGFloat = DeviceKind.isPhone ? .infinity : coverSize * 1.35
+        return [GridItem(.adaptive(minimum: coverSize, maximum: widest), spacing: spacing, alignment: .top)]
     }
 
     /// Subfolders, shown above a folder's own books.
@@ -996,7 +1004,7 @@ struct SeriesGridView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ScrollTopMarker()
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: coverSize, maximum: coverSize * 1.35), spacing: 20, alignment: .top)], spacing: 24) {
+                    LazyVGrid(columns: LibraryGridView.columns(coverSize: coverSize, spacing: 20), spacing: 24) {
                         ForEach(groups) { group in
                             let item = kind.item(for: group.name)
                             let liftID = "\(kind.prefix):\(group.name)"
@@ -1427,17 +1435,19 @@ struct BookCoverStack: View {
     private var iconRow: some View {
         // Each icon keeps its own slot, shown or not, so a heart, bookmark or tag sits in the
         // same place on every book; the percentage keeps to the right edge.
-        HStack(spacing: iconSize * 0.4) {
+        let compact = LibraryIconSize.isCompact(iconSize)
+        let inset = max(style.cornerRadius, 3) + iconSize * 0.15
+        return HStack(spacing: iconSize * (compact ? 0.2 : 0.4)) {
             slot("heart.fill", .pink, book.favorite)
             slot("bookmark.fill", .orange, book.hasBookmarks)
             slot("tag.fill", .teal, !book.tags.isEmpty)
-            Spacer(minLength: 2)
+            Spacer(minLength: compact ? 0 : 2)
             if book.status == .read {
                 // Finished: a solid tab standing on the cover's top edge, where the percentage
                 // would be. An overlay, so the row keeps the same height as every other book's.
                 Text(verbatim: "72%")
                     .monospacedDigit()
-                    .fixedSize()
+                    .fixedSize(horizontal: !compact, vertical: !compact)
                     .hidden()
                     .overlay(alignment: .bottomTrailing) { readTab }
                     .accessibilityElement()
@@ -1445,7 +1455,9 @@ struct BookCoverStack: View {
             } else if book.status == .reading, let fraction = book.progressFraction {
                 Text("\(Int(fraction * 100))%")
                     .monospacedDigit()
-                    .fixedSize() // never cut short to "…"
+                    // Never cut short to "…": a narrow iPhone cover shrinks "100%" a little instead.
+                    .minimumScaleFactor(compact ? 0.6 : 1)
+                    .fixedSize(horizontal: !compact, vertical: !compact)
                     .foregroundStyle(.secondary)
             }
         }
@@ -1454,8 +1466,11 @@ struct BookCoverStack: View {
         .imageScale(.medium)
         .lineLimit(1)
         // Kept in from the ends so nothing sits over the cover's rounded corners.
-        .padding(.horizontal, max(style.cornerRadius, 3) + iconSize * 0.15)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, compact ? 3 : inset)
+        .padding(.trailing, compact ? max(style.cornerRadius, 3) : inset)
+        // Exactly the cover's width, even if the row does not fit: with no minimum given, a wider
+        // row made the whole cell wider than its column, and the cover moved out of line.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
     /// The Read mark: a check on a tab with rounded top corners (black and white in light mode,

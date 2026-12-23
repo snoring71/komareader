@@ -17,10 +17,23 @@ enum TitleGrid {
 /// The size of the icons and percentage above the covers. It follows the cover size, in about
 /// the proportion other comic apps use (about a ninth of the cover's width), so the row looks the
 /// same zoomed in or out and always fits: three icon slots and "100%" take about 6.5 times it.
+///
+/// An iPhone's covers go smaller than an iPad's, too narrow for the row at its smallest regular
+/// size (about 91 pt wide). Those get slightly smaller icons, set closer together.
+@MainActor
 enum LibraryIconSize {
+    private static let smallest: CGFloat = 10
+    private static let smallestCompact: CGFloat = 9
+    private static let compactBelow: Double = 92
+
     static func forCover(width: Double) -> CGFloat {
-        CGFloat(min(max(width * 0.105, 10), 22))
+        let size = CGFloat(width * 0.105)
+        if DeviceKind.isPhone, width < compactBelow { return max(size, smallestCompact) }
+        return min(max(size, smallest), 22)
     }
+
+    /// Whether a row of this size is set tighter to fit a narrow iPhone cover.
+    static func isCompact(_ iconSize: CGFloat) -> Bool { iconSize < smallest }
 }
 
 extension EnvironmentValues {

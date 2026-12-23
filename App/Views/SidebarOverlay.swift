@@ -24,7 +24,12 @@ struct SidebarOverlay<Library: View, Sidebar: View>: View {
     /// Tells the sidebar's rows that a swipe, not a tap, just happened under the finger.
     @State private var swipe = SidebarSwipe()
 
-    private var travel: CGFloat { Self.width }
+    /// The safe area at the left edge: 0 on an iPad, the camera's side on an iPhone in landscape.
+    @State private var leadingInset: CGFloat = 0
+
+    /// The panel's width on screen. It rests inside the safe area with its background reaching
+    /// the edge, so it has to move that much further to be out of sight.
+    private var travel: CGFloat { Self.width + leadingInset }
 
     /// 0 when hidden, 1 when fully out.
     private var progress: CGFloat {
@@ -62,6 +67,7 @@ struct SidebarOverlay<Library: View, Sidebar: View>: View {
                     .accessibilityHidden(true)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.leading } action: { leadingInset = $0 }
     }
 
     private var panel: some View {
