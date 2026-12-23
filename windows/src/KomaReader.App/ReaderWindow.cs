@@ -176,6 +176,11 @@ public sealed partial class ReaderWindow : Window
             EndReading();
             Open.Remove(book.BookId);
             source?.Dispose();
+            // Decoded pages are big, and Windows can be slow to let go of a closed window.
+            closed = true;
+            cache.Clear();
+            thumbs.Clear();
+            thumbOrder.Clear();
         };
         Activated += (_, e) =>
         {
@@ -751,8 +756,12 @@ public sealed partial class ReaderWindow : Window
     string PageLookKey => CurrentLook.Adjustments.Key + "|" + AutoTrim;
     string? cachedLook;
 
-    /// <summary>Decoded pixels of pages near the one on screen, kept for Sharper Scaling.</summary>
-    readonly Dictionary<int, (byte[] Pixels, int Width, int Height)> pixelCache = [];
+    /// <summary>
+    /// Pages being decoded now, and what for. Turning to a page that is still being decoded ahead
+    /// waits for that, instead of decoding it a second time.
+    /// </summary>
+    readonly Dictionary<int, (string Look, Task<ImageSource?> Image)> decoding = [];
+    bool closed;
 
     /// <summary>The longest a page is decoded at when its pixels are worked on (adjustments, Auto Trim), as the iPad decodes at screen size.</summary>
     int WorkingSize => (int)Math.Clamp(Math.Max(root.ActualWidth, root.ActualHeight) * (root.XamlRoot?.RasterizationScale ?? 1) * 1.25, 2400, 4096);
@@ -763,11 +772,31 @@ public sealed partial class ReaderWindow : Window
     /// </summary>
     readonly SemaphoreSlim pixelGate = new(1, 1);
 
-    async Task<ImageSource?> ImageAsync(int page)
+    Task<ImageSource?> ImageAsync(int page)
     {
         var look = PageLookKey;
-        if (cachedLook != look) { cache.Clear(); pixelCache.Clear(); cachedLook = look; }
-        if (cache.TryGetValue(page, out var cached)) return cached;
+        if (cachedLook != look) { cache.Clear(); cachedLook = look; }
+        var needsEdge = Background == "dynamic" && !edgeColors.ContainsKey(page);
+        if (!needsEdge && cache.TryGetValue(page, out var cached)) return Task.FromResult<ImageSource?>(cached);
+        // The page's edge colour is worked out as it is decoded, so a decode without it won't do.
+        var wanted = needsEdge ? look + "|edge" : look;
+        if (decoding.TryGetValue(page, out var running) && (running.Look == wanted || running.Look == look + "|edge")) return running.Image;
+        var image = DecodeOnceAsync(page, look, wanted);
+        if (!image.IsCompleted) decoding[page] = (wanted, image);
+        return image;
+    }
+
+    async Task<ImageSource?> DecodeOnceAsync(int page, string look, string wanted)
+    {
+        try { return await DecodeAsync(page, look); }
+        finally
+        {
+            if (decoding.TryGetValue(page, out var running) && running.Look == wanted) decoding.Remove(page);
+        }
+    }
+
+    async Task<ImageSource?> DecodeAsync(int page, string look)
+    {
         var bytes = source is null ? null : await source.PageAsync(page);
         if (bytes is null) return null;
 
@@ -794,8 +823,8 @@ public sealed partial class ReaderWindow : Window
                 try
                 {
                     // The look changed while this page waited: a newer drawing wants it another way.
-                    if (cachedLook != look) return null;
-                    (result, w, h) = await PixelImageAsync(page, stream, adjustments, trim, lookNow.SharperScaling);
+                    if (cachedLook != look || closed) return null;
+                    (result, w, h) = await PixelImageAsync(page, stream, adjustments, trim);
                 }
                 finally { pixelGate.Release(); }
             }
@@ -813,21 +842,28 @@ public sealed partial class ReaderWindow : Window
             Log.Error($"Decoding page {page + 1}", e);
             return null;
         }
-        if (result is null) return null;
+        if (result is null || closed) return null;
 
         sizes[page] = (w, h);
         if (cachedLook != look) return result;
         cache[page] = result;
-        if (cache.Count > 12)
-        {
-            var near = CurrentPage;
-            foreach (var far in cache.Keys.OrderByDescending(k => Math.Abs(k - near)).Take(cache.Count - 12).ToList())
-                cache.Remove(far);
-        }
+        LimitCache();
         return result;
     }
 
-    async Task<(ImageSource? Image, int Width, int Height)> PixelImageAsync(int page, IRandomAccessStream stream, PageAdjustments adjustments, bool trim, bool sharper)
+    /// <summary>The spreads decoded ahead of a turn, by distance from the one on screen: the next two, then the one before.</summary>
+    static readonly int[] Ahead = [1, 2, -1];
+
+    void LimitCache()
+    {
+        var needed = new HashSet<int>();
+        foreach (var index in Ahead.Prepend(0).Select(step => current + step))
+            if (index >= 0 && index < spreads.Count) needed.UnionWith(spreads[index].Select(p => p.Page));
+        var bytes = cache.ToDictionary(c => c.Key, c => c.Value is BitmapSource b ? (long)b.PixelWidth * b.PixelHeight * 4 : 0);
+        foreach (var page in PageMemory.ToDrop(bytes, CurrentPage, needed)) cache.Remove(page);
+    }
+
+    async Task<(ImageSource? Image, int Width, int Height)> PixelImageAsync(int page, IRandomAccessStream stream, PageAdjustments adjustments, bool trim)
     {
         var decoder = await BitmapDecoder.CreateAsync(stream);
         var w = (int)decoder.OrientedPixelWidth;
@@ -855,7 +891,6 @@ public sealed partial class ReaderWindow : Window
         if (adjustments.Upscale && await Task.Run(() => PageFilter.Upscale(pixels, pw, ph)) is { } larger)
             (pixels, pw, ph) = larger;
         if (!adjustments.IsNone) await Task.Run(() => PageFilter.Apply(pixels, pw, ph, adjustments, seed: page));
-        if (sharper) KeepPixels(page, pixels, pw, ph);
         return (await BitmapFrom(pixels, pw, ph), w, h);
     }
 
@@ -868,15 +903,6 @@ public sealed partial class ReaderWindow : Window
         return bitmap;
     }
 
-    void KeepPixels(int page, byte[] pixels, int width, int height)
-    {
-        pixelCache[page] = (pixels, width, height);
-        if (pixelCache.Count <= 6) return;
-        var near = CurrentPage;
-        foreach (var far in pixelCache.Keys.OrderByDescending(k => Math.Abs(k - near)).Take(pixelCache.Count - 6).ToList())
-            pixelCache.Remove(far);
-    }
-
     /// <summary>
     /// Sharper Scaling (#120): resizes each page on screen to exactly its size in pixels with
     /// Lanczos resampling, so Windows doesn't scale it again. Done once per size.
@@ -886,13 +912,15 @@ public sealed partial class ReaderWindow : Window
         var scale = root.XamlRoot?.RasterizationScale ?? 1;
         foreach (var (page, image, width, height) in shownImages.ToList())
         {
-            if (shownIndex != current || !pixelCache.TryGetValue(page, out var px)) continue;
+            // The decoded page holds its own pixels, so no second copy is kept for this.
+            if (shownIndex != current || !cache.TryGetValue(page, out var decoded) || decoded is not WriteableBitmap px) continue;
             var tw = (int)Math.Round(width * scale);
             var th = (int)Math.Round(height * scale);
             if (tw < 8 || th < 8 || tw > 8192 || th > 8192) continue;
             // Close enough already: nothing to gain.
-            if (Math.Abs(px.Height - th) / (double)th < 0.03) continue;
-            var scaled = await Task.Run(() => PageFilter.Lanczos(px.Pixels, px.Width, px.Height, tw, th));
+            if (Math.Abs(px.PixelHeight - th) / (double)th < 0.03) continue;
+            var (pixels, pw, ph) = (px.PixelBuffer.ToArray(), px.PixelWidth, px.PixelHeight);
+            var scaled = await Task.Run(() => PageFilter.Lanczos(pixels, pw, ph, tw, th));
             if (shownIndex != current || !CurrentLook.SharperScaling) return;
             image.Source = await BitmapFrom(scaled, tw, th);
         }
@@ -924,7 +952,7 @@ public sealed partial class ReaderWindow : Window
         var shownIndex = current;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
         {
-            foreach (var index in new[] { shownIndex + 1, shownIndex + 2, shownIndex - 1 })
+            foreach (var index in Ahead.Select(step => shownIndex + step))
             {
                 if (index < 0 || index >= spreads.Count || shownIndex != current) continue;
                 foreach (var p in spreads[index]) await ImageAsync(p.Page);
