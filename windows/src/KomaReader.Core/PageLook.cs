@@ -188,6 +188,9 @@ public readonly record struct PageAdjustments(
         && Math.Abs(Brightness) < 0.005 && Math.Abs(Gamma) < 0.005 && Math.Abs(Saturation) < 0.005
         && !Mono && !AutoFix && Night == "off" && Descreen < 0.005 && Cleanup < 0.005 && !Upscale;
 
+    /// <summary>Whether any filter changes the pixels. <see cref="Upscale"/> is not one: it runs on its own, before them.</summary>
+    public bool HasFilters => !(this with { Upscale = false }).IsNone;
+
     /// <summary>A fix that drains colour, which colour pages are spared when <see cref="KeepColor"/> is on.</summary>
     public bool DrainsColor => Mono || AutoFix || Night == "sepia";
 

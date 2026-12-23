@@ -68,7 +68,7 @@ public static class PageFilter
     /// </summary>
     public static void Apply(byte[] bgra, int width, int height, PageAdjustments a, int seed = 0)
     {
-        if (a.IsNone || width <= 0 || height <= 0 || bgra.Length < width * height * 4) return;
+        if (!a.HasFilters || width <= 0 || height <= 0 || bgra.Length < width * height * 4) return;
         var n = width * height;
         // How big the art is, for filters that work on detail: from the page's height, so an
         // image holding two pages is not blurred and sharpened twice as hard.

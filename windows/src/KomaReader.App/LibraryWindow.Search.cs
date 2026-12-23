@@ -26,7 +26,7 @@ public sealed partial class LibraryWindow
         box.LostFocus += (_, _) => RememberSearch();
         box.KeyDown += (_, e) =>
         {
-            if (e.Key == Windows.System.VirtualKey.Enter) { RememberSearch(); suggestions?.Hide(); e.Handled = true; }
+            if (e.Key == Windows.System.VirtualKey.Enter) { if (searchSoon.IsEnabled) ShowGrid(); RememberSearch(); suggestions?.Hide(); e.Handled = true; }
             else if (e.Key == Windows.System.VirtualKey.Escape) suggestions?.Hide();
         };
     }

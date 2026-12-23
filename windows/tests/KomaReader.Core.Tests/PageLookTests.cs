@@ -208,3 +208,30 @@ public class PageLookTests
         Assert.Equal(added[1].Id, json[1]!["id"]!.GetValue<string>());
     }
 }
+
+public class UpscaleOnlyTests
+{
+    [Fact]
+    public void UpscaleAloneIsNotAFilter()
+    {
+        var upscale = default(PageAdjustments) with { Night = "off", Stock = "matte", Upscale = true };
+        Assert.False(upscale.IsNone);
+        Assert.False(upscale.HasFilters);
+        Assert.True((upscale with { Contrast = 0.5 }).HasFilters);
+        Assert.True((upscale with { Night = "dim" }).HasFilters);
+
+        var pixels = Enumerable.Range(0, 20 * 20 * 4).Select(i => (byte)(i * 7)).ToArray();
+        var before = (byte[])pixels.Clone();
+        PageFilter.Apply(pixels, 20, 20, upscale);
+        Assert.Equal(before, pixels);
+    }
+
+    [Fact]
+    public void KeptSortKeysOrderLikeFreshOnes()
+    {
+        string[] names = ["Vol 10", "Vol 2", "カ", "か", "a b", "a", "Ａ", "", "é", "e"];
+        var fresh = names.OrderBy(n => new NaturalSortKey(n)).ToList();
+        Assert.Equal(fresh, names.Order(NaturalSortKey.Comparer).ToList());
+        Assert.Same(NaturalSortKey.For("Vol 2"), NaturalSortKey.For("Vol 2"));
+    }
+}
