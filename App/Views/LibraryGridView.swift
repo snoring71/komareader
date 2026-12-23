@@ -274,7 +274,7 @@ struct LibraryGridView: View {
     /// columns sits in the middle. On an iPhone the columns always fill the width, so the first
     /// cover lines up with the section headings and both sides have the same margin.
     static func columns(coverSize: Double, spacing: CGFloat) -> [GridItem] {
-        let widest: CGFloat = DeviceKind.isPhone ? .infinity : coverSize * 1.35
+        let widest: CGFloat = DeviceKind.isPhone ? .infinity : CGFloat(coverSize) * 1.35
         return [GridItem(.adaptive(minimum: coverSize, maximum: widest), spacing: spacing, alignment: .top)]
     }
 
