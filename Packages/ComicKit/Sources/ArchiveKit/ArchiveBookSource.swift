@@ -13,6 +13,8 @@ public final class ArchiveBookSource: BookSource, @unchecked Sendable {
     public var pageCount: Int { pagePaths.count }
 
     private let cacheDirectory: URL
+    /// Keeps `PageCache.trim` away from this book's folder while it is open.
+    private let cacheUse: PageCache.Use
     private let lock = NSLock()
     private var extracted: [Int: URL] = [:]
     private var waiters: [Int: [CheckedContinuation<URL, Error>]] = [:]
@@ -29,7 +31,9 @@ public final class ArchiveBookSource: BookSource, @unchecked Sendable {
         self.url = url
         let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         let key = "\(url.lastPathComponent)|\(values?.fileSize ?? 0)|\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
-        let cacheDirectory = cacheRoot.appendingPathComponent(Self.stableHash(key), isDirectory: true)
+        let folderName = Self.stableHash(key)
+        self.cacheUse = PageCache.Use(folderName)
+        let cacheDirectory = cacheRoot.appendingPathComponent(folderName, isDirectory: true)
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         self.cacheDirectory = cacheDirectory
 
@@ -50,6 +54,7 @@ public final class ArchiveBookSource: BookSource, @unchecked Sendable {
             }
             if let data = try? JSONEncoder().encode(pagePaths) { try? data.write(to: manifest, options: .atomic) }
         }
+        let unpackedNow = !staged.isEmpty
         // Pages kept while listing go to their place in reading order.
         if !staged.isEmpty {
             let fm = FileManager.default
@@ -71,6 +76,7 @@ public final class ArchiveBookSource: BookSource, @unchecked Sendable {
             extractionTask = Task.detached(priority: .userInitiated) { [weak self] in self?.extractAll() }
         } else {
             touch()
+            if unpackedNow { Task.detached(priority: .utility) { PageCache.trim(cacheRoot) } }
         }
     }
 
@@ -154,6 +160,8 @@ public final class ArchiveBookSource: BookSource, @unchecked Sendable {
             finish(with: lastError ?? ArchiveError(message: "Some pages could not be read"))
         }
         touch()
+        // The cache has just grown by this book: make room.
+        PageCache.trim(cacheDirectory.deletingLastPathComponent())
     }
 
     private func isSettled(_ index: Int) -> Bool {
@@ -229,7 +237,7 @@ public final class ArchiveBookSource: BookSource, @unchecked Sendable {
         return (PageOrder.sorted(paths), staged)
     }
 
-    /// Marks the cache folder as recently used (for future LRU cleanup).
+    /// Marks the cache folder as recently used (see `PageCache.trim`).
     private func touch() {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: cacheDirectory.path)
     }

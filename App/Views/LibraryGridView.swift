@@ -1752,11 +1752,17 @@ struct CoverImage: View {
                     loaded = cached
                     return
                 }
-                loaded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                    guard let data = try? Data(contentsOf: url), let image = UIImage(data: data)?.preparingForDisplay() else { return nil }
+                // A detached task isn't cancelled with this one, so it is passed on: after a fast
+                // scroll, covers already gone by don't hold up the ones on screen.
+                let load = Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    guard !Task.isCancelled, let data = try? Data(contentsOf: url),
+                          !Task.isCancelled, let image = UIImage(data: data)?.preparingForDisplay() else { return nil }
                     CoverMemoryCache.shared.insert(image, for: url, revision: revision)
                     return image
-                }.value
+                }
+                let image = await withTaskCancellationHandler { await load.value } onCancel: { load.cancel() }
+                if Task.isCancelled { return }
+                loaded = image
             }
     }
 }

@@ -1028,10 +1028,12 @@ final class AppModel {
             restorePosition()
             self.phase = .ready
             let caches = cacheRoot, oldNames = Self.oldPageCacheNames
+            let pages = caches.appendingPathComponent(Self.pageCacheName, isDirectory: true)
             Task.detached(priority: .utility) {
                 for name in oldNames {
                     try? FileManager.default.removeItem(at: caches.appendingPathComponent(name, isDirectory: true))
                 }
+                PageCache.trim(pages)
             }
             watcher = FolderWatcher(url: url) { [weak self] changed in
                 Task { @MainActor in self?.folderChanged(at: changed) }
