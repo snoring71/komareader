@@ -334,7 +334,7 @@ struct LibraryGridView: View {
                         // Full width, with the usual 16 pt inset as a content margin, so the fade
                         // below can reach the screen edge where the letter index sits (#65).
                         .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.leftRoom : 16, for: .scrollContent)
-                        .contentMargins(.trailing, letters == nil ? 16 : (indexOnLeft ? EdgeFade.fadeWidth + 16 : EdgeFade.trailingRoom), for: .scrollContent)
+                        .contentMargins(.trailing, EdgeFade.trailingMargin(hasIndex: letters != nil, onLeft: indexOnLeft), for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
                     }
@@ -358,7 +358,7 @@ struct LibraryGridView: View {
                             .padding(.bottom, 14)
                         }
                         .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.leftRoom : 16, for: .scrollContent)
-                        .contentMargins(.trailing, letters == nil ? 16 : (indexOnLeft ? EdgeFade.fadeWidth + 16 : EdgeFade.trailingRoom), for: .scrollContent)
+                        .contentMargins(.trailing, EdgeFade.trailingMargin(hasIndex: letters != nil, onLeft: indexOnLeft), for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
                     }
@@ -767,6 +767,9 @@ struct LibraryToolbar: ToolbarContent {
 /// index and its letters stay readable (#65). A mask rather than a painted overlay, so covers and
 /// their shadows fade to whatever is behind them, in light and dark mode alike. The mask stays on
 /// when the index is hidden (just fully opaque), so turning it on or off keeps the row's scroll spot.
+///
+/// On an iPhone the row fades out on both sides, with or without the index. In landscape that is
+/// where the safe area starts, which would otherwise cut the covers off in a straight line.
 struct EdgeFade: ViewModifier {
     let isOn: Bool
     /// The index is on the left (Index on Left), so the fade is on that side.
@@ -785,26 +788,36 @@ struct EdgeFade: ViewModifier {
     static let leftFade: CGFloat = 16
     static let leftClear: CGFloat = leftRoom - leftFade
 
+    /// The row's trailing content margin: enough for the last cover to scroll clear of the fade.
+    static func trailingMargin(hasIndex: Bool, onLeft: Bool) -> CGFloat {
+        if hasIndex { return onLeft ? fadeWidth + 16 : trailingRoom }
+        return DeviceKind.isPhone ? fadeWidth + 2 : 16
+    }
+
     func body(content: Content) -> some View {
+        let isPhone = DeviceKind.isPhone
         content.mask {
             HStack(spacing: 0) {
                 Color.clear
                     .frame(width: isOn && onLeft ? Self.leftClear : 0)
+                // On an iPhone without an index on the left, this fills the row's 16 pt margin,
+                // so here too the first cover at rest is not dimmed.
                 LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: isOn && onLeft ? Self.leftFade : 0)
+                    .frame(width: isPhone || (isOn && onLeft) ? Self.leftFade : 0)
                 Rectangle()
                 // On the trailing edge either way: with the index on the left the row still
                 // fades out at the screen edge, just with no clear strip after it.
                 LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: isOn ? Self.fadeWidth : 0)
+                    .frame(width: isPhone || isOn ? Self.fadeWidth : 0)
                 Color.clear
                     .frame(width: isOn && !onLeft ? Self.clearWidth : 0)
             }
             // Reach past the row above and below, so the icon row and the cover shadows that
             // scrollClipDisabled() lets through are not cut off; and past the leading edge when
-            // the index is on the right (on the left, that edge is the index's clear strip).
+            // the index is on the right (on the left, that edge is the index's clear strip, and
+            // on an iPhone it is the fade).
             .padding(.vertical, -24)
-            .padding(.leading, onLeft ? 0 : -24)
+            .padding(.leading, onLeft || isPhone ? 0 : -24)
         }
     }
 }

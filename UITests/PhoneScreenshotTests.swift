@@ -119,21 +119,40 @@ final class PhoneScreenshotTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         sleep(2)
 
+        // Larger covers, so Continue Reading reaches past the screen and fades out on both sides
+        // once it is scrolled a little.
+        app.buttons["library-options"].firstMatch.tap()
+        let larger = app.buttons["library-cover-larger"].firstMatch
+        XCTAssertTrue(larger.waitForExistence(timeout: 5))
+        for _ in 0..<2 where larger.isEnabled {
+            larger.tap()
+            sleep(1)
+        }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
+        sleep(2)
+        let rowHeading = app.staticTexts["Continue Reading"].firstMatch
+        if rowHeading.exists, rowHeading.isHittable {
+            let start = rowHeading.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: 120))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -60, dy: 0)))
+            sleep(1)
+        }
+        capture(app, "phone-11-row-fades")
+
         // The smallest covers, where the row above them has the least room.
         app.buttons["library-options"].firstMatch.tap()
         let smaller = app.buttons["library-cover-smaller"].firstMatch
         XCTAssertTrue(smaller.waitForExistence(timeout: 5))
-        for _ in 0..<3 where smaller.isEnabled {
+        for _ in 0..<5 where smaller.isEnabled {
             smaller.tap()
             sleep(1)
         }
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
         sleep(2)
-        capture(app, "phone-11-library-small-covers")
+        capture(app, "phone-12-library-small-covers")
         checkGridColumns(app)
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(2)
-        capture(app, "phone-12-library-small-covers-landscape")
+        capture(app, "phone-13-library-small-covers-landscape")
         checkGridColumns(app)
         XCUIDevice.shared.orientation = .portrait
     }
