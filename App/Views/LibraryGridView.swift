@@ -267,7 +267,15 @@ struct LibraryGridView: View {
     }
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: size, maximum: size * 1.35), spacing: 16, alignment: .top)]
+        Self.columns(coverSize: size, spacing: 16)
+    }
+
+    /// The columns of a library grid. On an iPad covers grow only so far, and a grid with few
+    /// columns sits in the middle. On an iPhone the columns always fill the width, so the first
+    /// cover lines up with the section headings and both sides have the same margin.
+    static func columns(coverSize: Double, spacing: CGFloat) -> [GridItem] {
+        let widest: CGFloat = DeviceKind.isPhone ? .infinity : CGFloat(coverSize) * 1.35
+        return [GridItem(.adaptive(minimum: coverSize, maximum: widest), spacing: spacing, alignment: .top)]
     }
 
     /// Subfolders, shown above a folder's own books.
@@ -326,7 +334,7 @@ struct LibraryGridView: View {
                         // Full width, with the usual 16 pt inset as a content margin, so the fade
                         // below can reach the screen edge where the letter index sits (#65).
                         .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.leftRoom : 16, for: .scrollContent)
-                        .contentMargins(.trailing, letters == nil ? 16 : (indexOnLeft ? EdgeFade.fadeWidth + 16 : EdgeFade.trailingRoom), for: .scrollContent)
+                        .contentMargins(.trailing, EdgeFade.trailingMargin(hasIndex: letters != nil, onLeft: indexOnLeft), for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
                     }
@@ -350,7 +358,7 @@ struct LibraryGridView: View {
                             .padding(.bottom, 14)
                         }
                         .contentMargins(.leading, letters != nil && indexOnLeft ? EdgeFade.leftRoom : 16, for: .scrollContent)
-                        .contentMargins(.trailing, letters == nil ? 16 : (indexOnLeft ? EdgeFade.fadeWidth + 16 : EdgeFade.trailingRoom), for: .scrollContent)
+                        .contentMargins(.trailing, EdgeFade.trailingMargin(hasIndex: letters != nil, onLeft: indexOnLeft), for: .scrollContent)
                         .scrollClipDisabled()
                         .modifier(EdgeFade(isOn: letters != nil, onLeft: indexOnLeft))
                     }
@@ -759,6 +767,9 @@ struct LibraryToolbar: ToolbarContent {
 /// index and its letters stay readable (#65). A mask rather than a painted overlay, so covers and
 /// their shadows fade to whatever is behind them, in light and dark mode alike. The mask stays on
 /// when the index is hidden (just fully opaque), so turning it on or off keeps the row's scroll spot.
+///
+/// On an iPhone the row fades out on both sides, with or without the index. In landscape that is
+/// where the safe area starts, which would otherwise cut the covers off in a straight line.
 struct EdgeFade: ViewModifier {
     let isOn: Bool
     /// The index is on the left (Index on Left), so the fade is on that side.
@@ -777,26 +788,36 @@ struct EdgeFade: ViewModifier {
     static let leftFade: CGFloat = 16
     static let leftClear: CGFloat = leftRoom - leftFade
 
+    /// The row's trailing content margin: enough for the last cover to scroll clear of the fade.
+    static func trailingMargin(hasIndex: Bool, onLeft: Bool) -> CGFloat {
+        if hasIndex { return onLeft ? fadeWidth + 16 : trailingRoom }
+        return DeviceKind.isPhone ? fadeWidth + 2 : 16
+    }
+
     func body(content: Content) -> some View {
+        let isPhone = DeviceKind.isPhone
         content.mask {
             HStack(spacing: 0) {
                 Color.clear
                     .frame(width: isOn && onLeft ? Self.leftClear : 0)
+                // On an iPhone without an index on the left, this fills the row's 16 pt margin,
+                // so here too the first cover at rest is not dimmed.
                 LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: isOn && onLeft ? Self.leftFade : 0)
+                    .frame(width: isPhone || (isOn && onLeft) ? Self.leftFade : 0)
                 Rectangle()
                 // On the trailing edge either way: with the index on the left the row still
                 // fades out at the screen edge, just with no clear strip after it.
                 LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: isOn ? Self.fadeWidth : 0)
+                    .frame(width: isPhone || isOn ? Self.fadeWidth : 0)
                 Color.clear
                     .frame(width: isOn && !onLeft ? Self.clearWidth : 0)
             }
             // Reach past the row above and below, so the icon row and the cover shadows that
             // scrollClipDisabled() lets through are not cut off; and past the leading edge when
-            // the index is on the right (on the left, that edge is the index's clear strip).
+            // the index is on the right (on the left, that edge is the index's clear strip, and
+            // on an iPhone it is the fade).
             .padding(.vertical, -24)
-            .padding(.leading, onLeft ? 0 : -24)
+            .padding(.leading, onLeft || isPhone ? 0 : -24)
         }
     }
 }
@@ -996,7 +1017,7 @@ struct SeriesGridView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ScrollTopMarker()
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: coverSize, maximum: coverSize * 1.35), spacing: 20, alignment: .top)], spacing: 24) {
+                    LazyVGrid(columns: LibraryGridView.columns(coverSize: coverSize, spacing: 20), spacing: 24) {
                         ForEach(groups) { group in
                             let item = kind.item(for: group.name)
                             let liftID = "\(kind.prefix):\(group.name)"
@@ -1427,17 +1448,19 @@ struct BookCoverStack: View {
     private var iconRow: some View {
         // Each icon keeps its own slot, shown or not, so a heart, bookmark or tag sits in the
         // same place on every book; the percentage keeps to the right edge.
-        HStack(spacing: iconSize * 0.4) {
+        let compact = LibraryIconSize.isCompact(iconSize)
+        let inset = max(style.cornerRadius, 3) + iconSize * 0.15
+        return HStack(spacing: iconSize * (compact ? 0.2 : 0.4)) {
             slot("heart.fill", .pink, book.favorite)
             slot("bookmark.fill", .orange, book.hasBookmarks)
             slot("tag.fill", .teal, !book.tags.isEmpty)
-            Spacer(minLength: 2)
+            Spacer(minLength: compact ? 0 : 2)
             if book.status == .read {
                 // Finished: a solid tab standing on the cover's top edge, where the percentage
                 // would be. An overlay, so the row keeps the same height as every other book's.
                 Text(verbatim: "72%")
                     .monospacedDigit()
-                    .fixedSize()
+                    .fixedSize(horizontal: !compact, vertical: !compact)
                     .hidden()
                     .overlay(alignment: .bottomTrailing) { readTab }
                     .accessibilityElement()
@@ -1445,7 +1468,9 @@ struct BookCoverStack: View {
             } else if book.status == .reading, let fraction = book.progressFraction {
                 Text("\(Int(fraction * 100))%")
                     .monospacedDigit()
-                    .fixedSize() // never cut short to "…"
+                    // Never cut short to "…": a narrow iPhone cover shrinks "100%" a little instead.
+                    .minimumScaleFactor(compact ? 0.6 : 1)
+                    .fixedSize(horizontal: !compact, vertical: !compact)
                     .foregroundStyle(.secondary)
             }
         }
@@ -1454,8 +1479,11 @@ struct BookCoverStack: View {
         .imageScale(.medium)
         .lineLimit(1)
         // Kept in from the ends so nothing sits over the cover's rounded corners.
-        .padding(.horizontal, max(style.cornerRadius, 3) + iconSize * 0.15)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, compact ? 3 : inset)
+        .padding(.trailing, compact ? max(style.cornerRadius, 3) : inset)
+        // Exactly the cover's width, even if the row does not fit: with no minimum given, a wider
+        // row made the whole cell wider than its column, and the cover moved out of line.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
     /// The Read mark: a check on a tab with rounded top corners (black and white in light mode,

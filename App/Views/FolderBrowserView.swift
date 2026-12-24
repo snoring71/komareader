@@ -66,7 +66,7 @@ struct FolderBrowserView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ScrollTopMarker()
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: coverSize, maximum: coverSize * 1.35), spacing: 16, alignment: .top)], spacing: 22) {
+                    LazyVGrid(columns: LibraryGridView.columns(coverSize: coverSize, spacing: 16), spacing: 22) {
                         ForEach(folders) { FolderLink(folder: $0, showsPath: !search.isEmpty) }
                     }
                     .scrollTargetLayout()
